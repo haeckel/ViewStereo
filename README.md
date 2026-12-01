@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.2.10-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.2.11-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,9 @@ Designed as the archival restoration and geometric alignment companion to **Spla
 ---
 
 ## 🚀 Key Features
+
+### 🥽 v0.2.11 New: DDColor-Large Core ML Export Tooling
+- **DDColor-Large Core ML 変換スクリプト追加 (`tools/export_ddcolor_large_coreml.py`)**: `StereoColorizer.swift` と完全互換の I/O（512×512 Lab L→ab）で DDColor-Large（ConvNeXt-Large）モデルを `.mlpackage` / `.mlmodelc` へ変換する開発ツールを追加。
 
 ### 🥽 v0.2.10 New: Differential Background Verification, 2-Pass Ensemble Vision OCR & EXIF Captioning
 - **バックグラウンド差分初期検証 & OCR全文検索インデックス**: フォルダを開くと未検証のステレオカードのみをバックグラウンドで静かに自動検証し、`ViewStereo_Settings.json` へ保存。抽出テキストをブラウザ全文検索へ即時同期。
