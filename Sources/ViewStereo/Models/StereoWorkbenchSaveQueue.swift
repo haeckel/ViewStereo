@@ -90,7 +90,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
             softProbR: job.softProbR,
             maskW: job.maskW,
             maskH: job.maskH,
-            mode: .cropInner,
+            mode: (job.baseSettings?.stereoCardModeRaw == "keepArchBlack" ? .keepArchBlack : .cropInner),
             overrideArchParams: job.overrideArchParams,
             overrideBoxes: job.overrideBoxes
         ) else {

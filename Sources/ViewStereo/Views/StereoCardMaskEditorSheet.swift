@@ -659,9 +659,13 @@ struct StereoCardMaskEditorSheet: View {
                 let py = (y1 - ryBot) + ryBot * sin(theta)
                 p.addLine(to: CGPoint(x: px, y: py))
             }
+            let topJoinY = (isFullArch || hasTop) ? (y0 + ryTop) : y0
+            p.addLine(to: CGPoint(x: x0, y: topJoinY))
         } else {
             p.addLine(to: CGPoint(x: x1, y: y1))
             p.addLine(to: CGPoint(x: x0, y: y1))
+            let topJoinY = (isFullArch || hasTop) ? (y0 + ryTop) : y0
+            p.addLine(to: CGPoint(x: x0, y: topJoinY))
         }
         p.closeSubpath()
         return p

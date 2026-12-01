@@ -438,10 +438,20 @@ struct StereoCardWorkbenchView: View {
                     Text(String(format: "%.0f%%", session.guideTopArchRatio * 100.0))
                         .appSystemFont(size: 10.5, design: .monospaced)
                 }
-                Slider(value: $session.guideTopArchRatio, in: 0.0...0.45, step: 0.005) { _ in
-                    session.applyDirectGuideMask(recordUndo: false)
-                }
+                Slider(
+                    value: $session.guideTopArchRatio,
+                    in: 0.0...0.45,
+                    step: 0.005,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            session.commitGuideMaskChange()
+                        }
+                    }
+                )
                 .tint(.brightBlue)
+                .onChange(of: session.guideTopArchRatio) { _, _ in
+                    session.applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
+                }
             }
 
             // 下角丸
@@ -454,10 +464,20 @@ struct StereoCardWorkbenchView: View {
                     Text(String(format: "%.0f%%", session.guideBotRoundRatio * 100.0))
                         .appSystemFont(size: 10.5, design: .monospaced)
                 }
-                Slider(value: $session.guideBotRoundRatio, in: 0.0...0.20, step: 0.005) { _ in
-                    session.applyDirectGuideMask(recordUndo: false)
-                }
+                Slider(
+                    value: $session.guideBotRoundRatio,
+                    in: 0.0...0.20,
+                    step: 0.005,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            session.commitGuideMaskChange()
+                        }
+                    }
+                )
                 .tint(.brightBlue)
+                .onChange(of: session.guideBotRoundRatio) { _, _ in
+                    session.applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
+                }
             }
 
             // プレビュースタイル切替
@@ -496,7 +516,8 @@ struct StereoCardWorkbenchView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .onChange(of: session.stereoPreviewMode) { _, _ in
+            .onChange(of: session.stereoPreviewMode) { _, newMode in
+                session.vm.displayMode = (newMode == .anaglyph ? .colorAnaglyph : .sbs)
                 session.updateStereoPreview()
             }
 
@@ -526,8 +547,9 @@ struct StereoCardWorkbenchView: View {
                     }
                 }
                 .tint(.brightAmber)
-                .onChange(of: session.windowShiftX) { _, _ in
+                .onChange(of: session.windowShiftX) { _, newShift in
                     session.isDirty = true
+                    session.vm.windowShiftX = newShift
                     session.updateStereoPreview()
                 }
             }
@@ -539,8 +561,9 @@ struct StereoCardWorkbenchView: View {
             }
             .toggleStyle(.checkbox)
             .controlSize(.small)
-            .onChange(of: session.isSwapped) { _, _ in
+            .onChange(of: session.isSwapped) { _, newSwapped in
                 session.isDirty = true
+                session.vm.isSwapped = newSwapped
                 session.updateStereoPreview()
             }
 
@@ -625,6 +648,7 @@ struct StereoCardWorkbenchView: View {
             // V: 常にウィンドウ側の Anaglyph ↔ SBS 切替
             Button("Toggle Stereo Mode") {
                 session.stereoPreviewMode = (session.stereoPreviewMode == .anaglyph) ? .sbs : .anaglyph
+                session.vm.displayMode = (session.stereoPreviewMode == .anaglyph ? .colorAnaglyph : .sbs)
                 session.updateStereoPreview()
             }
             .keyboardShortcut("v", modifiers: [])
@@ -786,9 +810,13 @@ struct StereoCardWorkbenchView: View {
                 let py = (y1 - ryBot) + ryBot * sin(theta)
                 p.addLine(to: CGPoint(x: px, y: py))
             }
+            let topJoinY = (isFullArch || hasTop) ? (y0 + ryTop) : y0
+            p.addLine(to: CGPoint(x: x0, y: topJoinY))
         } else {
             p.addLine(to: CGPoint(x: x1, y: y1))
             p.addLine(to: CGPoint(x: x0, y: y1))
+            let topJoinY = (isFullArch || hasTop) ? (y0 + ryTop) : y0
+            p.addLine(to: CGPoint(x: x0, y: topJoinY))
         }
         p.closeSubpath()
         return p
@@ -890,7 +918,7 @@ struct StereoCardWorkbenchView: View {
                 session.pushSnapshot(snap)
                 session.isDirty = true
                 if session.isDirectGuideMaskActive {
-                    session.applyDirectGuideMask(recordUndo: false)
+                    session.commitGuideMaskChange()
                 } else {
                     session.rerunBothSidesInference()
                 }

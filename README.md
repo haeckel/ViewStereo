@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.2.8-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.2.9-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,11 @@ Designed as the archival restoration and geometric alignment companion to **Spla
 ---
 
 ## 🚀 Key Features
+
+### 🥽 v0.2.9 New: Real-Time Workbench Synchronization & Shift Preservation
+- **StereoCard Workbench リアルタイム双方向同期**: メイン画面のステレオ表示画像・視差解析情報（近景・遠景視差%、ウィンドウ違反警告）をワークベンチへリアルタイム同期。プレビューモードやウィンドウシフト操作も即時反映。
+- **手動ウィンドウシフト・左右入替状態の厳格な保持**: 再整準処理時にユーザーが手動設定したウィンドウシフト値（`windowShiftX`）および左右入替状態が自動推定値で上書きされないよう改善。
+- **アーチ・角丸ガイドスライダーの操作性最適化**: スライダードラッグ中は軽量プレビューを行い、操作完了時に確定・Undo履歴記録を実行することで滑らかな応答性を実現。
 
 ### 🥽 v0.2.8 New: 1-Click Mask Editor & SAM 2.1 Interactive Masking, Stereo Workbench Window & Folder Settings
 - **1-Click Mask Editor (SAM 2.1 連動)**: 抽出マスクの微小な欠落や誤認識領域を、1クリック（ポジティブ/ネガティブポイント）または矩形指定で直感的に追加・除外補正。

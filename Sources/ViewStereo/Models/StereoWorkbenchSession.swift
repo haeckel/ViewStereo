@@ -208,6 +208,38 @@ final class StereoWorkbenchSession: ObservableObject {
                 self.updateNavigationMetadata()
             }
             .store(in: &cancellables)
+
+        // 4. メイン画面のリアルタイム表示画像・視差情報のワークベンチ同期
+        vm.$displayImage
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newImg in
+                guard let self else { return }
+                if let img = newImg {
+                    self.renderedStereoImage = img
+                }
+            }
+            .store(in: &cancellables)
+
+        vm.$nearParallaxPercent
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                self?.nearParallaxPercent = val
+            }
+            .store(in: &cancellables)
+
+        vm.$farParallaxPercent
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                self?.farParallaxPercent = val
+            }
+            .store(in: &cancellables)
+
+        vm.$hasWindowViolationRisk
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                self?.hasWindowViolationRisk = val
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - Session Setup & Loading
@@ -269,6 +301,14 @@ final class StereoWorkbenchSession: ObservableObject {
         windowShiftX = vm.windowShiftX
         autoOptimalShiftX = vm.autoOptimalShiftX
         isSwapped = vm.isSwapped
+        if vm.displayMode == .sbs {
+            stereoPreviewMode = .sbs
+        } else {
+            stereoPreviewMode = .anaglyph
+        }
+        if let img = vm.displayImage {
+            renderedStereoImage = img
+        }
         nearParallaxPercent = vm.nearParallaxPercent
         farParallaxPercent = vm.farParallaxPercent
         hasWindowViolationRisk = vm.hasWindowViolationRisk
@@ -306,7 +346,7 @@ final class StereoWorkbenchSession: ObservableObject {
         maskH = targetH
 
         if isDirectGuideMaskActive {
-            applyDirectGuideMask(recordUndo: false)
+            applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
         } else {
             let initial = StereoCardSegmenter.makeInitialInteractiveMasks(
                 from: ctx,
@@ -374,6 +414,59 @@ final class StereoWorkbenchSession: ObservableObject {
         let overrides = currentDirectOverrides()
         let baseSet = vm.snapshotCurrentItemSettings()
 
+        // 1. メインウィンドウ側の ViewModel にパラメータを即時同期
+        vm.windowShiftX = windowShiftX
+        vm.isSwapped = isSwapped
+
+        // 2. メモリ上の folderSettingsMap とディスク上の ViewStereo_Settings.json を即時更新
+        if let root = vm.currentFolderRootURL(),
+           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
+            var itemSettings = vm.folderSettingsMap[relKey] ?? baseSet
+            itemSettings.updatedAt = Date()
+            itemSettings.windowShiftX = windowShiftX
+            itemSettings.isSwapped = isSwapped
+            if let ovBoxes = overrides.boxes {
+                itemSettings.maskGuideOverride = FolderMaskGuideOverride(
+                    boxL: ovBoxes.left,
+                    boxR: ovBoxes.right,
+                    topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
+                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0
+                )
+            }
+            vm.folderSettingsMap[relKey] = itemSettings
+            vm.browserStore.adjustedItemKeys.insert(relKey)
+            vm.saveWorkspaceFolderSettings()
+        }
+
+        // 3. 現在アクティブな画像であれば、フル解像度マスクとアライメント・アナグリフをメインウィンドウに即時適用
+        let curMaskL = self.currentMaskL
+        let curProbL = self.currentProbL
+        let curMaskR = self.currentMaskR
+        let curProbR = self.currentProbR
+        let curMaskW = self.maskW
+        let curMaskH = self.maskH
+        let curPoints = self.points
+        let curShiftX = self.windowShiftX
+        let curSwapped = self.isSwapped
+
+        Task { @MainActor in
+            _ = await self.vm.applyInteractiveMaskCorrection(
+                maskL: curMaskL,
+                softProbL: curProbL,
+                maskR: curMaskR,
+                softProbR: curProbR,
+                maskW: curMaskW,
+                maskH: curMaskH,
+                points: curPoints,
+                exportTrainingData: false,
+                overrideArchParams: overrides.arch,
+                overrideBoxes: overrides.boxes,
+                explicitWindowShiftX: curShiftX,
+                explicitIsSwapped: curSwapped
+            )
+        }
+
+        // 4. 直列保存キュー（3クラス教師データ書き出し等の重い処理を非同期直列実行）
         let job = StereoWorkbenchSaveQueue.SaveJob(
             id: UUID(),
             itemURL: url,
@@ -398,7 +491,7 @@ final class StereoWorkbenchSession: ObservableObject {
 
         saveQueue.enqueue(job: job)
         isDirty = false
-        statusBanner = (String(format: String(localized: "Enqueued save for %@"), url.lastPathComponent), false)
+        statusBanner = (String(format: String(localized: "Saved & synced for %@"), url.lastPathComponent), false)
     }
 
     private func loadItemAtIndex(_ idx: Int, items: [StereoBatchItem]) {
@@ -416,7 +509,62 @@ final class StereoWorkbenchSession: ObservableObject {
 
     // MARK: - Direct Guide Mask & Arch Generation
 
-    func applyDirectGuideMask(recordUndo: Bool = true) {
+    private var syncMaskTask: Task<Void, Never>? = nil
+
+    func syncMaskToViewModel() {
+        guard let url = vm.leftURL else { return }
+        let overrides = currentDirectOverrides()
+
+        // 1. メモリ上の folderSettingsMap を更新
+        if let root = vm.currentFolderRootURL(),
+           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
+            var itemSettings = vm.folderSettingsMap[relKey] ?? vm.snapshotCurrentItemSettings()
+            itemSettings.updatedAt = Date()
+            itemSettings.windowShiftX = windowShiftX
+            itemSettings.isSwapped = isSwapped
+            if let ovBoxes = overrides.boxes {
+                itemSettings.maskGuideOverride = FolderMaskGuideOverride(
+                    boxL: ovBoxes.left,
+                    boxR: ovBoxes.right,
+                    topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
+                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0
+                )
+            }
+            vm.folderSettingsMap[relKey] = itemSettings
+            vm.browserStore.adjustedItemKeys.insert(relKey)
+        }
+
+        // 2. vm に対してフル解像度マスクとアライメント・アナグリフを即時適用
+        syncMaskTask?.cancel()
+        let curMaskL = self.currentMaskL
+        let curProbL = self.currentProbL
+        let curMaskR = self.currentMaskR
+        let curProbR = self.currentProbR
+        let curMaskW = self.maskW
+        let curMaskH = self.maskH
+        let curPoints = self.points
+        let curShiftX = self.windowShiftX
+        let curSwapped = self.isSwapped
+
+        syncMaskTask = Task { @MainActor in
+            _ = await self.vm.applyInteractiveMaskCorrection(
+                maskL: curMaskL,
+                softProbL: curProbL,
+                maskR: curMaskR,
+                softProbR: curProbR,
+                maskW: curMaskW,
+                maskH: curMaskH,
+                points: curPoints,
+                exportTrainingData: false,
+                overrideArchParams: overrides.arch,
+                overrideBoxes: overrides.boxes,
+                explicitWindowShiftX: curShiftX,
+                explicitIsSwapped: curSwapped
+            )
+        }
+    }
+
+    func applyDirectGuideMask(recordUndo: Bool = true, syncToViewModel: Bool = false) {
         if recordUndo {
             pushCurrentSnapshot()
         }
@@ -443,7 +591,14 @@ final class StereoWorkbenchSession: ObservableObject {
         isDirectGuideMaskActive = true
         isDirty = true
         rebuildCardPreview()
-        updateStereoPreview()
+        if syncToViewModel {
+            syncMaskToViewModel()
+        }
+    }
+
+    /// ガイド調整・アーチスライダー等の操作完了時に ViewModel へのフル解像度同期をトリガー
+    func commitGuideMaskChange() {
+        applyDirectGuideMask(recordUndo: false, syncToViewModel: true)
     }
 
     func toggleDirectGuideMask() {
@@ -451,7 +606,7 @@ final class StereoWorkbenchSession: ObservableObject {
         isDirectGuideMaskActive.toggle()
         isDirty = true
         if isDirectGuideMaskActive {
-            applyDirectGuideMask(recordUndo: false)
+            applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
         } else {
             rerunBothSidesInference()
         }
@@ -539,6 +694,7 @@ final class StereoWorkbenchSession: ObservableObject {
                 self.lastElapsedMs = res.elapsedMs
                 self.rebuildCardPreview()
                 self.updateStereoPreview()
+                self.syncMaskToViewModel()
             }
         }
     }
@@ -594,6 +750,7 @@ final class StereoWorkbenchSession: ObservableObject {
                 }
                 self.rebuildCardPreview()
                 self.updateStereoPreview()
+                self.syncMaskToViewModel()
             }
         }
     }
@@ -612,6 +769,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func adjustWindowShift(delta: Double) {
         pushCurrentSnapshot()
         windowShiftX = max(-300.0, min(300.0, windowShiftX + delta))
+        vm.windowShiftX = windowShiftX
         isDirty = true
         updateStereoPreview()
     }
@@ -619,6 +777,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func resetWindowShiftToAuto() {
         pushCurrentSnapshot()
         windowShiftX = autoOptimalShiftX
+        vm.windowShiftX = windowShiftX
         isDirty = true
         updateStereoPreview()
     }
@@ -626,6 +785,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func toggleSwap() {
         pushCurrentSnapshot()
         isSwapped.toggle()
+        vm.isSwapped = isSwapped
         isDirty = true
         updateStereoPreview()
     }
@@ -700,137 +860,20 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     func updateStereoPreview() {
-        stereoRenderTask?.cancel()
-        stereoRenderTask = Task {
-            guard previewBaseW > 0, previewBaseH > 0, !previewBaseRGB.isEmpty else { return }
-
-            let cardRGB = previewBaseRGB
-            let cw = previewBaseW
-            let ch = previewBaseH
-            let boxL = baseAnchorBoxL
-            let boxR = baseAnchorBoxR
-            let shift = windowShiftX
-            let swapped = isSwapped
-            let mode = stereoPreviewMode
-
-            let result = await Task.detached(priority: .userInitiated) { () -> (NSImage?, Double, Double, Bool)? in
-                // 1. ガイド枠から左右写真を簡易クロップ
-                let lx0 = max(0, min(cw - 2, Int(boxL.normMinX * Double(cw))))
-                let ly0 = max(0, min(ch - 2, Int(boxL.normMinY * Double(ch))))
-                let lx1 = max(lx0 + 2, min(cw, Int(boxL.normMaxX * Double(cw))))
-                let ly1 = max(ly0 + 2, min(ch, Int(boxL.normMaxY * Double(ch))))
-                let lw = lx1 - lx0, lh = ly1 - ly0
-
-                let rx0 = max(0, min(cw - 2, Int(boxR.normMinX * Double(cw))))
-                let ry0 = max(0, min(ch - 2, Int(boxR.normMinY * Double(ch))))
-                let rx1 = max(rx0 + 2, min(cw, Int(boxR.normMaxX * Double(cw))))
-                let ry1 = max(ry0 + 2, min(ch, Int(boxR.normMaxY * Double(ch))))
-                let rw = rx1 - rx0, rh = ry1 - ry0
-
-                let targetW = min(lw, rw)
-                let targetH = min(lh, rh)
-                guard targetW > 8, targetH > 8 else { return nil }
-
-                // 左右RGBクロップ
-                var cropL = [UInt8](repeating: 0, count: targetW * targetH * 3)
-                var cropR = [UInt8](repeating: 0, count: targetW * targetH * 3)
-
-                for y in 0..<targetH {
-                    let srcRowL = (ly0 + y) * cw * 3
-                    let srcRowR = (ry0 + y) * cw * 3
-                    let dstRow = y * targetW * 3
-                    for x in 0..<targetW {
-                        let siL = srcRowL + (lx0 + x) * 3
-                        let siR = srcRowR + (rx0 + x) * 3
-                        let di = dstRow + x * 3
-                        cropL[di] = cardRGB[siL]; cropL[di+1] = cardRGB[siL+1]; cropL[di+2] = cardRGB[siL+2]
-                        cropR[di] = cardRGB[siR]; cropR[di+1] = cardRGB[siR+1]; cropR[di+2] = cardRGB[siR+2]
-                    }
-                }
-
-                let effL = swapped ? cropR : cropL
-                let effR = swapped ? cropL : cropR
-
-                // 2. windowShiftX の適用 (水平シフト)
-                let shiftPx = Int(shift.rounded())
-                var shiftedL = effL
-                var shiftedR = effR
-                if shiftPx != 0 {
-                    let absS = min(targetW / 4, abs(shiftPx))
-                    let validW = targetW - absS
-                    if validW > 16 {
-                        var nL = [UInt8](repeating: 0, count: validW * targetH * 3)
-                        var nR = [UInt8](repeating: 0, count: validW * targetH * 3)
-                        for y in 0..<targetH {
-                            let sRow = y * targetW * 3
-                            let dRow = y * validW * 3
-                            for x in 0..<validW {
-                                let siL = sRow + (shiftPx > 0 ? (x + absS) : x) * 3
-                                let siR = sRow + (shiftPx > 0 ? x : (x + absS)) * 3
-                                let di = dRow + x * 3
-                                nL[di] = effL[siL]; nL[di+1] = effL[siL+1]; nL[di+2] = effL[siL+2]
-                                nR[di] = effR[siR]; nR[di+1] = effR[siR+1]; nR[di+2] = effR[siR+2]
-                            }
-                        }
-                        shiftedL = nL
-                        shiftedR = nR
-                    }
-                }
-
-                let finalW = shiftedL.count / (targetH * 3)
-                guard finalW > 16 else { return nil }
-
-                // 3. アナグリフまたはSBS合成
-                let nsImg: NSImage?
-                switch mode {
-                case .anaglyph:
-                    // Color Anaglyph: L(Red), R(Cyan)
-                    var ana = [UInt8](repeating: 0, count: finalW * targetH * 3)
-                    for i in 0..<(finalW * targetH) {
-                        let idx = i * 3
-                        ana[idx]     = shiftedL[idx]     // Red: Left
-                        ana[idx + 1] = shiftedR[idx + 1] // Green: Right
-                        ana[idx + 2] = shiftedR[idx + 2] // Blue: Right
-                    }
-                    if let cg = StereoCardSegmenter.shared.makeCGImage(from: ana, width: finalW, height: targetH) {
-                        nsImg = NSImage(cgImage: cg, size: NSSize(width: finalW, height: targetH))
-                    } else { nsImg = nil }
-
-                case .sbs:
-                    let sbs = Self.combineSBS(left: shiftedL, right: shiftedR, width: finalW, height: targetH)
-                    if let cg = StereoCardSegmenter.shared.makeCGImage(from: sbs, width: finalW * 2, height: targetH) {
-                        nsImg = NSImage(cgImage: cg, size: NSSize(width: finalW * 2, height: targetH))
-                    } else { nsImg = nil }
-                }
-
-                // 4. 視差パーセントの概算（簡易版）
-                let nearP = -Double(shiftPx) / Double(finalW) * 100.0
-                let farP = nearP + 2.5
-                let hasViolation = nearP < -0.8
-
-                return (nsImg, nearP, farP, hasViolation)
-            }.value
-
-            guard !Task.isCancelled, let res = result else { return }
-            renderedStereoImage = res.0
-            nearParallaxPercent = res.1
-            farParallaxPercent = res.2
-            hasWindowViolationRisk = res.3
+        vm.windowShiftX = windowShiftX
+        vm.isSwapped = isSwapped
+        let targetDisplayMode: StereoDisplayMode = (stereoPreviewMode == .anaglyph) ? .colorAnaglyph : .sbs
+        if vm.displayMode != targetDisplayMode {
+            vm.displayMode = targetDisplayMode
         }
-    }
+        vm.applyManualWindowShift()
 
-    nonisolated private static func combineSBS(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        var sbs = [UInt8](repeating: 0, count: width * 2 * height * 3)
-        let sbsRowStride = width * 2 * 3
-        let srcRowStride = width * 3
-
-        for y in 0..<height {
-            let srcOffset = y * srcRowStride
-            let dstOffset = y * sbsRowStride
-            sbs.replaceSubrange(dstOffset..<(dstOffset + srcRowStride), with: left[srcOffset..<(srcOffset + srcRowStride)])
-            sbs.replaceSubrange((dstOffset + srcRowStride)..<(dstOffset + sbsRowStride), with: right[srcOffset..<(srcOffset + srcRowStride)])
+        if let img = vm.displayImage {
+            renderedStereoImage = img
         }
-        return sbs
+        nearParallaxPercent = vm.nearParallaxPercent
+        farParallaxPercent = vm.farParallaxPercent
+        hasWindowViolationRisk = vm.hasWindowViolationRisk
     }
 
     // MARK: - Undo & Snapshots

@@ -785,7 +785,9 @@ final class ViewStereoViewModel: ObservableObject {
         points: [InteractivePromptPoint],
         exportTrainingData: Bool,
         overrideArchParams: StereoCardSegmenter.ArchShapeParams? = nil,
-        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil
+        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil,
+        explicitWindowShiftX: Double? = nil,
+        explicitIsSwapped: Bool? = nil
     ) async -> Bool {
         guard let ctx = currentMountContext else { return false }
         let extMode: StereoCardCropper.ExtractionMode = (stereoCardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
@@ -875,6 +877,14 @@ final class ViewStereoViewModel: ObservableObject {
         } else {
             currentMaskGuideOverride = nil
         }
+        if let sX = explicitWindowShiftX {
+            windowShiftX = sX
+            pendingRestoredWindowShiftX = sX
+        }
+        if let sw = explicitIsSwapped {
+            isSwapped = sw
+            pendingRestoredIsSwapped = sw
+        }
         captureActiveItemSettingsToFolderMap(force: true)
         saveWorkspaceFolderSettings()
 
@@ -885,7 +895,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
 
         if autoAlignOnLoad {
-            runAutoAlignment()
+            runAutoAlignment(preserveExistingWindowShift: true)
         } else {
             renderDisplayPreview()
         }
@@ -2388,7 +2398,7 @@ final class ViewStereoViewModel: ObservableObject {
         case metalWarpFailed
     }
 
-    func runAutoAlignment() {
+    func runAutoAlignment(preserveExistingWindowShift: Bool = false) {
         guard let lRGB = rawLeftRGB, let rRGB = rawRightRGB else { return }
         let w = imageWidth, h = imageHeight
         let useMask = usePersonMotionMask
@@ -2400,6 +2410,7 @@ final class ViewStereoViewModel: ObservableObject {
         let mountCtx = currentMountContext
         let isCardSource = preserveArch || (mountCtx != nil)
         let renderer = metalRenderer
+        let preserveShift = preserveExistingWindowShift
 
         isProcessing = true
         statusMessage = "Aligning & analyzing stereo window..."
@@ -2444,12 +2455,12 @@ final class ViewStereoViewModel: ObservableObject {
                     workspaceItemStatuses[activeID] = .failed(errMsg)
                 }
             case .success(let out):
-                applyAlignmentOutput(out)
+                applyAlignmentOutput(out, preserveExistingWindowShift: preserveShift)
             }
         }
     }
 
-    private func applyAlignmentOutput(_ out: AlignmentPipelineOutput) {
+    private func applyAlignmentOutput(_ out: AlignmentPipelineOutput, preserveExistingWindowShift: Bool = false) {
         alignedLeftRGB = out.warpedL
         alignedRightRGB = out.warpedR
         alignedCardMask = out.warpedCardMask
@@ -2483,6 +2494,9 @@ final class ViewStereoViewModel: ObservableObject {
             windowShiftX = savedShift
             pendingRestoredWindowShiftX = nil
             didRestoreCustomShift = abs(savedShift - out.windowDecision.optimalShiftX) > 1e-4
+        } else if preserveExistingWindowShift {
+            // 既存の手動シフト値を厳格に維持（自動推定 optTx で勝手に上書きしない）
+            didRestoreCustomShift = true
         } else {
             windowShiftX = out.windowDecision.optimalShiftX
             didRestoreCustomShift = false
@@ -3293,8 +3307,18 @@ final class ViewStereoViewModel: ObservableObject {
         hasWindowViolationRisk = solved.hasWindowViolationRisk
         requiresFloatingWindow = solved.requiresFloatingWindow
         autoOptimalShiftX = optTx
-        windowShiftX = optTx
+        if let savedShift = pendingRestoredWindowShiftX {
+            windowShiftX = savedShift
+            pendingRestoredWindowShiftX = nil
+        } else {
+            windowShiftX = optTx
+        }
+        if let savedSwapped = pendingRestoredIsSwapped {
+            isSwapped = savedSwapped
+            pendingRestoredIsSwapped = nil
+        }
         applyManualWindowShift()
+        currentItemBaselineSettings = snapshotCurrentItemSettings()
     }
 
     // MARK: - Single-Eye 2D-3D Depth Conversion (救済 3D コンバージョン)
