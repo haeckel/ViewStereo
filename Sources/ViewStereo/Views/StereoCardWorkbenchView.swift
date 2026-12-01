@@ -8,10 +8,12 @@ struct StereoCardWorkbenchView: View {
     @ObservedObject var vm: ViewStereoViewModel
     @StateObject private var session: StereoWorkbenchSession
     @State private var splitRatio: CGFloat = 0.5
-    @Environment(\.dismiss) private var dismiss
+    @State private var hoveredGuide: WorkbenchGuideHandle? = nil
+    var onClose: () -> Void
 
-    init(vm: ViewStereoViewModel) {
+    init(vm: ViewStereoViewModel, onClose: @escaping () -> Void = {}) {
         self.vm = vm
+        self.onClose = onClose
         _session = StateObject(wrappedValue: StereoWorkbenchSession(vm: vm))
     }
 
@@ -38,7 +40,7 @@ struct StereoCardWorkbenchView: View {
             bottomWorkbenchFooter
         }
         .preferredColorScheme(.dark)
-        .frame(minWidth: 1180, minHeight: 760)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             await session.loadCurrentVMState()
         }
@@ -93,19 +95,12 @@ struct StereoCardWorkbenchView: View {
                     .foregroundColor(.white)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: 240, alignment: .leading)
-
-                if session.isDirty {
-                    Circle()
-                        .fill(Color.orange)
-                        .frame(width: 6, height: 6)
-                        .customTooltip(String(localized: "Unsaved Changes"))
-                }
+                    .frame(maxWidth: 260, alignment: .leading)
             }
 
             Divider().frame(height: 18)
 
-            // 表示レイアウト切替（Split / Card / Window）
+            // 表示レイアウト切替（Window / Split / Card Guides）
             Picker("Layout Mode", selection: $session.layoutMode) {
                 ForEach(WorkbenchLayoutMode.allCases) { mode in
                     Label(LocalizedStringKey(mode.rawValue), systemImage: mode.iconName)
@@ -131,44 +126,32 @@ struct StereoCardWorkbenchView: View {
                 .background(Color.brightTeal.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
             }
 
-            // 保存 & 次へ
-            HStack(spacing: 8) {
-                Button {
-                    session.resetWindowShiftToAuto()
-                } label: {
-                    Text("Auto Window")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .customTooltip(String(localized: "Reset Window to Auto Optimal"))
-
-                Button {
+            // 完了ボタン（右端のプライマリアクション）
+            Button {
+                if session.isDirty {
                     session.saveCurrentChangesToQueue()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.and.arrow.down")
-                        Text("Save")
-                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .keyboardShortcut("s", modifiers: .command)
-                .customTooltip(String(localized: "Save Changes to Folder Settings") + " (⌘S)")
-
-                Button {
-                    session.saveAndNext()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.right.circle.fill")
-                        Text("Save & Next")
-                    }
+                onClose()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .bold))
+                    Text("Done")
+                        .appSystemFont(size: 12, weight: .bold)
+                    Text("Esc")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.brightAmber)
-                .controlSize(.small)
-                .keyboardShortcut(.rightArrow, modifiers: .command)
-                .customTooltip(String(localized: "Save & Open Next Image") + " (⌘→)")
+                .foregroundColor(.black)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .background(Color.brightAmber, in: Capsule())
+                .shadow(color: Color.brightAmber.opacity(0.28), radius: 6, y: 1)
             }
+            .buttonStyle(.plain)
+            .customTooltip(String(localized: "Finish Editing & Return to Main View") + " (Esc)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -191,7 +174,7 @@ struct StereoCardWorkbenchView: View {
                 let botH = totalH - topH - 6
 
                 VStack(spacing: 0) {
-                    cardCanvasView(size: CGSize(width: geo.size.width, height: topH))
+                    stereoWindowCanvasView(size: CGSize(width: geo.size.width, height: topH))
                         .frame(height: topH)
 
                     // ドラッグ仕切りバー
@@ -210,7 +193,7 @@ struct StereoCardWorkbenchView: View {
                                 }
                         )
 
-                    stereoWindowCanvasView(size: CGSize(width: geo.size.width, height: botH))
+                    cardCanvasView(size: CGSize(width: geo.size.width, height: botH))
                         .frame(height: botH)
                 }
             }
@@ -253,6 +236,18 @@ struct StereoCardWorkbenchView: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .frame(width: imgRect.width, height: imgRect.height)
+                        .onContinuousHover { phase in
+                            guard session.toolMode == .adjustGuides else {
+                                if hoveredGuide != nil { hoveredGuide = nil }
+                                return
+                            }
+                            switch phase {
+                            case .active(let pt):
+                                hoveredGuide = hitTestGuide(at: pt, size: imgRect.size)
+                            case .ended:
+                                hoveredGuide = nil
+                            }
+                        }
                         .gesture(
                             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                                 .onChanged { value in
@@ -309,6 +304,18 @@ struct StereoCardWorkbenchView: View {
                 }
             }
         }
+        .overlay(alignment: .topLeading) {
+            if session.layoutMode == .split {
+                Text("2. Card Guides (Cyan = L / Green = R)")
+                    .appSystemFont(size: 10, weight: .semibold)
+                    .foregroundColor(.white.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
         .clipped()
     }
 
@@ -322,11 +329,32 @@ struct StereoCardWorkbenchView: View {
                 let imgRect = fitRect(contentSize: img.size, in: size, padding: 12)
 
                 VStack(spacing: 6) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: imgRect.width, height: imgRect.height)
-                        .shadow(color: .black.opacity(0.4), radius: 8, y: 2)
+                    ZStack {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: imgRect.width, height: imgRect.height)
+                            .shadow(color: .black.opacity(0.4), radius: 8, y: 2)
+
+                        if session.stereoPreviewMode == .anaglyph && (session.guideTopArchRatio > 0.005 || session.guideBotRoundRatio > 0.005) {
+                            let archParams = StereoCardSegmenter.makeGuideArchParams(
+                                topRyRatio: session.guideTopArchRatio,
+                                botRyRatio: session.guideBotRoundRatio
+                            )
+                            let contourPath = makeArchContourPath(
+                                in: CGRect(origin: .zero, size: imgRect.size),
+                                params: archParams
+                            )
+                            ZStack {
+                                contourPath
+                                    .stroke(Color.black.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+                                contourPath
+                                    .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
+                            }
+                            .frame(width: imgRect.width, height: imgRect.height)
+                            .allowsHitTesting(false)
+                        }
+                    }
 
                     // ウィンドウ違反アラート
                     if session.hasWindowViolationRisk {
@@ -356,6 +384,18 @@ struct StereoCardWorkbenchView: View {
                     .foregroundColor(.secondary.opacity(0.7))
             }
         }
+        .overlay(alignment: .topLeading) {
+            if session.layoutMode == .split {
+                Text("1. Stereo Window")
+                    .appSystemFont(size: 10, weight: .semibold)
+                    .foregroundColor(.brightAmber)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
         .clipped()
     }
 
@@ -363,16 +403,73 @@ struct StereoCardWorkbenchView: View {
 
     private var workbenchInspectorPanel: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 14) {
-                // Section 1: MASK & GUIDES
-                maskAndGuidesSection
-
-                Divider().opacity(0.3)
-
-                // Section 2: STEREO WINDOW
+            VStack(alignment: .leading, spacing: 12) {
+                // Section 1: STEREO WINDOW
                 stereoWindowSection
+                    .padding(12)
+                    .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+
+                // Section 2: CROP & MASK
+                maskAndGuidesSection
+                    .padding(12)
+                    .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+
+                // Shortcuts quick reference
+                shortcutsHintCard
             }
-            .padding(14)
+            .padding(12)
+        }
+    }
+
+    private var shortcutsHintCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+                Text("SHORTCUTS")
+                    .appSystemFont(size: 10, weight: .bold)
+                    .foregroundColor(.secondary)
+            }
+            VStack(spacing: 4) {
+                shortcutRow(key: "← / →", label: "Shift Window")
+                shortcutRow(key: "⇧← / ⇧→", label: "Fast Shift")
+                shortcutRow(key: "X", label: "Swap Left / Right")
+                shortcutRow(key: "V", label: "Anaglyph / SBS")
+                shortcutRow(key: "Space", label: "Cutout Preview")
+                shortcutRow(key: "⌘← / ⌘→", label: "Previous Image")
+                shortcutRow(key: "⌘Z", label: "Undo")
+                shortcutRow(key: "Esc", label: "Done")
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1)
+        )
+    }
+
+    private func shortcutRow(key: String, label: LocalizedStringKey) -> some View {
+        HStack {
+            Text(label)
+                .appSystemFont(size: 10.5)
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(key)
+                .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                .foregroundColor(.white.opacity(0.8))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
         }
     }
 
@@ -381,7 +478,7 @@ struct StereoCardWorkbenchView: View {
             HStack {
                 Image(systemName: "rectangle.split.2x2")
                     .foregroundColor(.brightBlue)
-                Text("1. MASK & GUIDES (G)")
+                Text("2. CROP & MASK (G)")
                     .appSystemFont(size: 12, weight: .bold)
                 Spacer()
             }
@@ -427,6 +524,11 @@ struct StereoCardWorkbenchView: View {
             }
             .toggleStyle(.checkbox)
             .controlSize(.small)
+            .onChange(of: session.lockEqualGuideWidth) { _, locked in
+                if locked {
+                    session.equalizeGuideWidthsIfNeeded()
+                }
+            }
 
             // 上アーチ
             VStack(alignment: .leading, spacing: 4) {
@@ -441,7 +543,6 @@ struct StereoCardWorkbenchView: View {
                 Slider(
                     value: $session.guideTopArchRatio,
                     in: 0.0...0.45,
-                    step: 0.005,
                     onEditingChanged: { editing in
                         if !editing {
                             session.commitGuideMaskChange()
@@ -467,7 +568,6 @@ struct StereoCardWorkbenchView: View {
                 Slider(
                     value: $session.guideBotRoundRatio,
                     in: 0.0...0.20,
-                    step: 0.005,
                     onEditingChanged: { editing in
                         if !editing {
                             session.commitGuideMaskChange()
@@ -502,7 +602,7 @@ struct StereoCardWorkbenchView: View {
             HStack {
                 Image(systemName: "eyeglasses")
                     .foregroundColor(.brightAmber)
-                Text("2. STEREO WINDOW (←/→)")
+                Text("1. STEREO WINDOW (←/→)")
                     .appSystemFont(size: 12, weight: .bold)
                 Spacer()
             }
@@ -535,15 +635,15 @@ struct StereoCardWorkbenchView: View {
                         range: -300.0...300.0,
                         format: "%.1f"
                     ) {
-                        session.isDirty = true
                         session.updateStereoPreview()
+                        session.autoSaveWindowSettings()
                     }
                 }
 
                 Slider(value: $session.windowShiftX, in: -300.0...300.0) { editing in
                     if !editing {
-                        session.isDirty = true
                         session.updateStereoPreview()
+                        session.autoSaveWindowSettings()
                     }
                 }
                 .tint(.brightAmber)
@@ -555,17 +655,25 @@ struct StereoCardWorkbenchView: View {
             }
 
             // Swap L/R
-            Toggle(isOn: $session.isSwapped) {
-                Text("Swap Left / Right")
-                    .appSystemFont(size: 11)
+            Toggle(isOn: Binding(
+                get: { session.isSwapped },
+                set: { newVal in
+                    if newVal != session.isSwapped {
+                        session.toggleSwapLeftRight()
+                    }
+                }
+            )) {
+                HStack(spacing: 4) {
+                    Text("Swap Left / Right")
+                        .appSystemFont(size: 11)
+                    Text("X")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 4)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
             }
             .toggleStyle(.checkbox)
             .controlSize(.small)
-            .onChange(of: session.isSwapped) { _, newSwapped in
-                session.isDirty = true
-                session.vm.isSwapped = newSwapped
-                session.updateStereoPreview()
-            }
 
             // StereoDepthBudgetMeterView
             StereoDepthBudgetMeterView(
@@ -613,6 +721,15 @@ struct StereoCardWorkbenchView: View {
                         .appSystemFont(size: 10.5)
                         .foregroundColor(banner.isError ? .orange : .secondary)
                 }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.green.opacity(0.8))
+                    Text("Auto-saved")
+                        .appSystemFont(size: 10.5)
+                        .foregroundColor(.secondary)
+                }
             }
 
             Spacer()
@@ -620,7 +737,14 @@ struct StereoCardWorkbenchView: View {
             Button {
                 session.undoLastAction()
             } label: {
-                Label("Undo", systemImage: "arrow.uturn.backward")
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.uturn.backward")
+                    Text("Undo")
+                    Text("⌘Z")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 4)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -635,6 +759,29 @@ struct StereoCardWorkbenchView: View {
 
     private var hiddenShortcutButtons: some View {
         Group {
+            // Esc: 変更があれば保存してメイン画面に戻る
+            Button("Close Workbench") {
+                if session.isDirty {
+                    session.saveCurrentChangesToQueue()
+                }
+                onClose()
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
+
+            // ⌘← / ⌘→: 前後の画像へ移動
+            Button("Previous Image") {
+                session.navigatePrevious()
+            }
+            .keyboardShortcut(.leftArrow, modifiers: .command)
+            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
+
+            Button("Next Image") {
+                session.navigateNext()
+            }
+            .keyboardShortcut(.rightArrow, modifiers: .command)
+            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
+
             // Space: 常にカード側の Overlay ↔ White Cutout 切替
             Button("Toggle Mask Preview Style") {
                 withAnimation(.easeInOut(duration: 0.12)) {
@@ -666,6 +813,13 @@ struct StereoCardWorkbenchView: View {
                 session.toggleDirectGuideMask()
             }
             .keyboardShortcut("d", modifiers: [])
+            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
+
+            // X: 左右画像入れ替え
+            Button("Toggle Swap Left / Right") {
+                session.toggleSwapLeftRight()
+            }
+            .keyboardShortcut("x", modifiers: [])
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             // Left / Right Arrow: windowShiftX 微調整
@@ -709,13 +863,14 @@ struct StereoCardWorkbenchView: View {
 
         return Canvas { context, _ in
             let splitMidX = ((boxL.normMaxX + boxR.normMinX) * 0.5) * w
+            let activeHandle = session.draggingGuide ?? hoveredGuide
 
-            func drawGuide(from p0: CGPoint, to p1: CGPoint, color: Color) {
+            func drawGuide(from p0: CGPoint, to p1: CGPoint, color: Color, isActive: Bool = false) {
                 var path = Path()
                 path.move(to: p0)
                 path.addLine(to: p1)
-                context.stroke(path, with: .color(.black.opacity(0.55)), lineWidth: 2.8)
-                context.stroke(path, with: .color(color), lineWidth: 1.4)
+                context.stroke(path, with: .color(.black.opacity(0.6)), lineWidth: isActive ? 4.4 : 2.8)
+                context.stroke(path, with: .color(isActive ? .yellow : color), lineWidth: isActive ? 2.4 : 1.4)
             }
 
             // 1. アーチ・角丸輪郭
@@ -729,24 +884,97 @@ struct StereoCardWorkbenchView: View {
                 let archPath = makeArchContourPath(in: rect, params: archParams)
                 context.stroke(archPath, with: .color(.black.opacity(0.5)), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
                 context.stroke(archPath, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
+
+                // 1b. 水平シフト (windowShiftX) に連動した実効クロップ範囲
+                let baseW = Double(max(1, vm.imageWidth))
+                let shiftRatio = session.windowShiftX / baseW
+                if abs(shiftRatio) > 0.005 {
+                    let trimPx = min(rect.width * 0.45, rect.width * abs(shiftRatio))
+                    let cropRect: CGRect
+                    let trimRect: CGRect
+                    if shiftRatio < 0 {
+                        // 負シフト時は左枠の左端・右枠の右端方向が削られる
+                        if box == boxL {
+                            trimRect = CGRect(x: rect.minX, y: rect.minY, width: trimPx, height: rect.height)
+                            cropRect = CGRect(x: rect.minX + trimPx, y: rect.minY, width: rect.width - trimPx, height: rect.height)
+                        } else {
+                            trimRect = CGRect(x: rect.maxX - trimPx, y: rect.minY, width: trimPx, height: rect.height)
+                            cropRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width - trimPx, height: rect.height)
+                        }
+                    } else {
+                        // 正シフト時は左枠の右端・右枠の左端方向が削られる
+                        if box == boxL {
+                            trimRect = CGRect(x: rect.maxX - trimPx, y: rect.minY, width: trimPx, height: rect.height)
+                            cropRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width - trimPx, height: rect.height)
+                        } else {
+                            trimRect = CGRect(x: rect.minX, y: rect.minY, width: trimPx, height: rect.height)
+                            cropRect = CGRect(x: rect.minX + trimPx, y: rect.minY, width: rect.width - trimPx, height: rect.height)
+                        }
+                    }
+                    context.fill(Path(trimRect), with: .color(.black.opacity(0.38)))
+                    context.stroke(
+                        Path(cropRect),
+                        with: .color(.brightAmber.opacity(0.85)),
+                        style: StrokeStyle(lineWidth: 1.3, dash: [4, 3])
+                    )
+                }
             }
 
             // 2. 水平ガイド
             let yTL = boxL.normMinY * h
             let yTR = boxR.normMinY * h
-            drawGuide(from: CGPoint(x: 0, y: yTL), to: CGPoint(x: splitMidX, y: yTL), color: .cyan)
-            drawGuide(from: CGPoint(x: splitMidX, y: yTR), to: CGPoint(x: w, y: yTR), color: .green)
+            let isTopActive = {
+                if case .top = activeHandle { return true }
+                return false
+            }()
+            drawGuide(from: CGPoint(x: 0, y: yTL), to: CGPoint(x: splitMidX, y: yTL), color: .cyan, isActive: isTopActive)
+            drawGuide(from: CGPoint(x: splitMidX, y: yTR), to: CGPoint(x: w, y: yTR), color: .green, isActive: isTopActive)
 
             let yBL = boxL.normMaxY * h
             let yBR = boxR.normMaxY * h
-            drawGuide(from: CGPoint(x: 0, y: yBL), to: CGPoint(x: splitMidX, y: yBL), color: .cyan)
-            drawGuide(from: CGPoint(x: splitMidX, y: yBR), to: CGPoint(x: w, y: yBR), color: .green)
+            let isBotActive = {
+                if case .bottom = activeHandle { return true }
+                return false
+            }()
+            drawGuide(from: CGPoint(x: 0, y: yBL), to: CGPoint(x: splitMidX, y: yBL), color: .cyan, isActive: isBotActive)
+            drawGuide(from: CGPoint(x: splitMidX, y: yBR), to: CGPoint(x: w, y: yBR), color: .green, isActive: isBotActive)
 
             // 3. 垂直ガイド
-            drawGuide(from: CGPoint(x: boxL.normMinX * w, y: 0), to: CGPoint(x: boxL.normMinX * w, y: h), color: .cyan)
-            drawGuide(from: CGPoint(x: boxL.normMaxX * w, y: 0), to: CGPoint(x: boxL.normMaxX * w, y: h), color: .cyan)
-            drawGuide(from: CGPoint(x: boxR.normMinX * w, y: 0), to: CGPoint(x: boxR.normMinX * w, y: h), color: .green)
-            drawGuide(from: CGPoint(x: boxR.normMaxX * w, y: 0), to: CGPoint(x: boxR.normMaxX * w, y: h), color: .green)
+            let xLO = boxL.normMinX * w
+            let xLI = boxL.normMaxX * w
+            let xRI = boxR.normMinX * w
+            let xRO = boxR.normMaxX * w
+            drawGuide(from: CGPoint(x: xLO, y: 0), to: CGPoint(x: xLO, y: h), color: .cyan, isActive: activeHandle == .leftOuter)
+            drawGuide(from: CGPoint(x: xLI, y: 0), to: CGPoint(x: xLI, y: h), color: .cyan, isActive: activeHandle == .leftInner)
+            drawGuide(from: CGPoint(x: xRI, y: 0), to: CGPoint(x: xRI, y: h), color: .green, isActive: activeHandle == .rightInner)
+            drawGuide(from: CGPoint(x: xRO, y: 0), to: CGPoint(x: xRO, y: h), color: .green, isActive: activeHandle == .rightOuter)
+
+            // 4. 中央垂直ガイド用の左右オフセットつまみ (近接時も独立して掴める)
+            let tabY = min(max(20.0, yTL + 20.0), h * 0.25)
+            let tabW: CGFloat = 15.0
+            let tabH: CGFloat = 18.0
+            let leftTabRect = CGRect(x: xLI - tabW, y: tabY - tabH * 0.5, width: tabW, height: tabH)
+            let rightTabRect = CGRect(x: xRI, y: tabY - tabH * 0.5, width: tabW, height: tabH)
+
+            let leftTabPath = RoundedRectangle(cornerRadius: 3).path(in: leftTabRect)
+            context.fill(leftTabPath, with: .color((activeHandle == .leftInner ? Color.yellow : Color.cyan).opacity(0.92)))
+            context.stroke(leftTabPath, with: .color(.black.opacity(0.75)), lineWidth: 1.0)
+            var leftArrow = Path()
+            leftArrow.move(to: CGPoint(x: leftTabRect.midX + 2.5, y: leftTabRect.midY - 3.5))
+            leftArrow.addLine(to: CGPoint(x: leftTabRect.midX - 2.5, y: leftTabRect.midY))
+            leftArrow.addLine(to: CGPoint(x: leftTabRect.midX + 2.5, y: leftTabRect.midY + 3.5))
+            leftArrow.closeSubpath()
+            context.fill(leftArrow, with: .color(.black.opacity(0.85)))
+
+            let rightTabPath = RoundedRectangle(cornerRadius: 3).path(in: rightTabRect)
+            context.fill(rightTabPath, with: .color((activeHandle == .rightInner ? Color.yellow : Color.green).opacity(0.92)))
+            context.stroke(rightTabPath, with: .color(.black.opacity(0.75)), lineWidth: 1.0)
+            var rightArrow = Path()
+            rightArrow.move(to: CGPoint(x: rightTabRect.midX - 2.5, y: rightTabRect.midY - 3.5))
+            rightArrow.addLine(to: CGPoint(x: rightTabRect.midX + 2.5, y: rightTabRect.midY))
+            rightArrow.addLine(to: CGPoint(x: rightTabRect.midX - 2.5, y: rightTabRect.midY + 3.5))
+            rightArrow.closeSubpath()
+            context.fill(rightArrow, with: .color(.black.opacity(0.85)))
         }
         .frame(width: w, height: h)
     }
@@ -891,12 +1119,26 @@ struct StereoCardWorkbenchView: View {
             }
         case .leftInner:
             let lo = session.baseAnchorBoxL.normMinX + minW
-            let hi = session.baseAnchorBoxR.normMinX - minW
-            session.baseAnchorBoxL.normMaxX = min(hi, max(lo, nx))
+            let hi = session.baseAnchorBoxR.normMinX
+            let newLeftMaxX = min(hi, max(lo, nx))
+            session.baseAnchorBoxL.normMaxX = newLeftMaxX
+            if useWidthLock {
+                let targetW = newLeftMaxX - session.baseAnchorBoxL.normMinX
+                let clampedW = min(targetW, 1.0 - session.baseAnchorBoxR.normMinX)
+                session.baseAnchorBoxL.normMaxX = session.baseAnchorBoxL.normMinX + clampedW
+                session.baseAnchorBoxR.normMaxX = session.baseAnchorBoxR.normMinX + clampedW
+            }
         case .rightInner:
-            let lo = session.baseAnchorBoxL.normMaxX + minW
+            let lo = session.baseAnchorBoxL.normMaxX
             let hi = session.baseAnchorBoxR.normMaxX - minW
-            session.baseAnchorBoxR.normMinX = min(hi, max(lo, nx))
+            let newRightMinX = min(hi, max(lo, nx))
+            session.baseAnchorBoxR.normMinX = newRightMinX
+            if useWidthLock {
+                let targetW = session.baseAnchorBoxR.normMaxX - newRightMinX
+                let clampedW = min(targetW, session.baseAnchorBoxL.normMaxX)
+                session.baseAnchorBoxR.normMinX = session.baseAnchorBoxR.normMaxX - clampedW
+                session.baseAnchorBoxL.normMinX = session.baseAnchorBoxL.normMaxX - clampedW
+            }
         case .rightOuter:
             if useWidthLock {
                 let maxAllowedW = max(minW, min(session.baseAnchorBoxL.normMaxX, 1.0 - session.baseAnchorBoxR.normMinX))
@@ -940,13 +1182,34 @@ struct StereoCardWorkbenchView: View {
         let xRI = boxR.normMinX * w
         let xRO = boxR.normMaxX * w
 
-        if abs(pt.x - xLO) < tol { return .leftOuter }
-        if abs(pt.x - xLI) < tol { return .leftInner }
-        if abs(pt.x - xRI) < tol { return .rightInner }
-        if abs(pt.x - xRO) < tol { return .rightOuter }
-        if abs(pt.y - yTopL) < tol { return .top(side: .left) }
-        if abs(pt.y - yBotL) < tol { return .bottom(side: .left) }
-        return nil
+        // 1. オフセットつまみ領域の優先判定（近接時・完全一致時でも左右を確実に選択）
+        let tabY = min(max(20.0, yTopL + 20.0), h * 0.25)
+        if abs(pt.y - tabY) <= 14.0 {
+            if pt.x >= xLI - 20.0 && pt.x <= xLI { return .leftInner }
+            if pt.x >= xRI && pt.x <= xRI + 20.0 { return .rightInner }
+        }
+
+        // 2. 全ガイドラインの距離を比較し、最も近いものを選択
+        let midInnerX = (xLI + xRI) * 0.5
+        let candidates: [(WorkbenchGuideHandle, CGFloat)] = [
+            (.leftOuter, abs(pt.x - xLO)),
+            (.leftInner, abs(pt.x - xLI)),
+            (.rightInner, abs(pt.x - xRI)),
+            (.rightOuter, abs(pt.x - xRO)),
+            (.top(side: .left), abs(pt.y - yTopL)),
+            (.bottom(side: .left), abs(pt.y - yBotL))
+        ]
+        guard let best = candidates.min(by: { $0.1 < $1.1 }), best.1 < tol else {
+            return nil
+        }
+
+        // 3. 中央2本が近接している場合は中点より左＝青(leftInner)、右＝緑(rightInner)を保証
+        if best.0 == .leftInner || best.0 == .rightInner {
+            if abs(xRI - xLI) < tol * 2.0 {
+                return (pt.x <= midInnerX) ? .leftInner : .rightInner
+            }
+        }
+        return best.0
     }
 
     private func fitRect(contentSize: CGSize, in bounds: CGSize, padding: CGFloat) -> CGRect {

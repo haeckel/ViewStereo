@@ -7664,11 +7664,31 @@ enum StereoCardMountRenderer {
             for dx in 0..<maxEdgeScanX { if isBlackCol(pw - 1 - dx) { blackEdgeRight = dx + 1 } else { break } }
         }
 
-        let insetX = hasKeepArchBlackFrame ? max(Double(blackEdgeLeft) + 1.0, w * 0.009 + 1.2) : 0.0
-        let insetXRight = hasKeepArchBlackFrame ? max(Double(blackEdgeRight) + 1.0, w * 0.009 + 1.2) : 0.0
-        let insetYTop = hasKeepArchBlackFrame ? max(Double(blackEdgeTop) + 1.0, h * 0.009 + 1.2) : 0.0
-        let insetYBot = hasKeepArchBlackFrame ? max(Double(blackEdgeBot) + 1.0, (hasBotRound ? (h * 0.009) : max(2.2, h * 0.005)) + 1.2) : 0.0
-        let archOff = (hasKeepArchBlackFrame && hasTopRound) ? 2.6 : 0.0
+        let insetX: Double
+        let insetXRight: Double
+        let insetYTop: Double
+        let insetYBot: Double
+        let archOff: Double
+        if hasDirectMask {
+            // 直接マスク利用時も、整準後の片側元台紙混入や黒線ズレを防ぐため左右共通の微細インセット (1.2%) を適用
+            insetX = max(2.0, w * 0.012)
+            insetXRight = max(2.0, w * 0.012)
+            insetYTop = max(2.0, h * 0.012)
+            insetYBot = max(2.0, h * 0.010)
+            archOff = hasTopRound ? 1.5 : 0.0
+        } else if hasKeepArchBlackFrame {
+            insetX = max(Double(blackEdgeLeft) + 1.0, w * 0.009 + 1.2)
+            insetXRight = max(Double(blackEdgeRight) + 1.0, w * 0.009 + 1.2)
+            insetYTop = max(Double(blackEdgeTop) + 1.0, h * 0.009 + 1.2)
+            insetYBot = max(Double(blackEdgeBot) + 1.0, (hasBotRound ? (h * 0.009) : max(2.2, h * 0.005)) + 1.2)
+            archOff = hasTopRound ? 2.6 : 0.0
+        } else {
+            insetX = 0.0
+            insetXRight = 0.0
+            insetYTop = 0.0
+            insetYBot = 0.0
+            archOff = 0.0
+        }
 
         let x0 = insetX
         let x1 = w - insetXRight
@@ -7691,9 +7711,6 @@ enum StereoCardMountRenderer {
                 let ipx = min(pw - 1, max(0, Int(px)))
                 let ipy = min(ph - 1, max(0, Int(py)))
                 let realAlpha = Double(mask[ipy * pw + ipx]) / 255.0
-                if !combineWithParametric {
-                    return realAlpha
-                }
                 let d = StereoCardSegmenter.signedArchShapeDistance(
                     px: px, py: py,
                     ax0: ax0, ax1: ax1, ay0: ay0, y1: y1,
@@ -8070,10 +8087,10 @@ enum StereoCardMountRenderer {
             var bottomText = ""
             if botH >= 12 {
                 let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.leftBox.x0, y0: botY0, cw: ctx.rightBox.x1 - ctx.leftBox.x0, ch: botH)
-                bottomText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ")
+                bottomText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ", minAlnumCount: 2)
             }
 
-            // 2. 中央上部のアーチ谷間領域（例: 594）
+            // 2. 中央上部のアーチ谷間領域（例: 594, 100, 600）
             var topCenterText = ""
             let midX = (ctx.leftBox.x1 + ctx.rightBox.x0) / 2
             let wedgeW = max(24, Int(Double(ctx.leftBox.x1 - ctx.leftBox.x0) * 0.24))
@@ -8081,7 +8098,7 @@ enum StereoCardMountRenderer {
             let topY0 = max(0, min(ctx.leftBox.y0, ctx.rightBox.y0))
             if wedgeW >= 20, wedgeH >= 20 {
                 let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: midX - wedgeW / 2, y0: topY0, cw: wedgeW, ch: wedgeH)
-                topCenterText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ")
+                topCenterText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ", minAlnumCount: 1)
             }
 
             // 3. 左マージン領域（時計回り90°回転して水平化してからOCR、2行は " / " で連結）
@@ -8090,7 +8107,7 @@ enum StereoCardMountRenderer {
             if leftMarginW >= 14 {
                 let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: 0, y0: ctx.leftBox.y0, cw: leftMarginW, ch: ctx.leftBox.y1 - ctx.leftBox.y0)
                 let rotated = rotate90ClockwiseRGB(sub.rgb, width: sub.w, height: sub.h)
-                leftText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ")
+                leftText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ", minAlnumCount: 2)
             }
 
             // 4. 右マージン領域（反時計回り90°回転して水平化してからOCR、2行は " / " で連結）
@@ -8099,24 +8116,50 @@ enum StereoCardMountRenderer {
             if rightMarginW >= 14 {
                 let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.rightBox.x1, y0: ctx.rightBox.y0, cw: rightMarginW, ch: ctx.rightBox.y1 - ctx.rightBox.y0)
                 let rotated = rotate90CounterClockwiseRGB(sub.rgb, width: sub.w, height: sub.h)
-                rightText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ")
+                rightText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ", minAlnumCount: 2)
             }
 
             return (bottomText, topCenterText, leftText, rightText)
         }.value
     }
 
-    /// 暗いグレー台紙上の黒文字でも確実に認識できるよう、背景を白・文字インクを黒にコントラスト正規化＋余白パディングしてOCRを実行
-    private static func performEnhancedVisionOCR(rgb: [UInt8], width: Int, height: Int, joinSeparator: String) -> String {
+    private static let stereoCardCustomWords: [String] = [
+        "Keystone View Company", "Underwood & Underwood", "H. C. White Co.",
+        "Strohmeyer & Wyman", "B. W. Kilburn", "Berry, Kelley & Chadwick",
+        "Griffith & Griffith", "Universal Photo Art Co.", "American Stereoscopic",
+        "Meadville, Pa.", "Manufacturers", "Publishers", "Studios & Offices",
+        "Littleton, N. H.", "Westwood, N. J.", "Arlington, N. J.",
+        "New York", "London", "Toronto", "Ottawa", "Kan.", "Pa.", "N. H.", "N. Y.", "R. I.",
+        "Copyright", "Copyrighted", "Printed in England", "Printed in U. S. A.",
+        "Made in U. S. A.", "Yerkes Observatory", "Thompson's Falls", "Conway",
+        "Providence", "The Arcade", "Interior", "Stereoscopic", "Views"
+    ]
+
+    /// 暗いグレー台紙上の黒文字・色インクスタンプでも確実に認識できるよう、
+    /// 3倍アップサンプリング＋輝度正規化＆色差強調の2パスアンサンブル＋ステレオカード専用辞書でOCRを実行
+    private static func performEnhancedVisionOCR(
+        rgb: [UInt8],
+        width: Int,
+        height: Int,
+        joinSeparator: String,
+        minAlnumCount: Int = 2
+    ) -> String {
         guard width >= 8, height >= 8 else { return "" }
         let count = width * height
         var luma = [Double](repeating: 0, count: count)
+        var rArr = [Double](repeating: 0, count: count)
+        var gArr = [Double](repeating: 0, count: count)
+        var bArr = [Double](repeating: 0, count: count)
         var isRedWatermark = [Bool](repeating: false, count: count)
+
         for i in 0..<count {
             let si = i * 3
             let r = Double(rgb[si])
             let g = Double(rgb[si + 1])
             let b = Double(rgb[si + 2])
+            rArr[i] = r
+            gArr[i] = g
+            bArr[i] = b
             luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
             // Web透かしスタンプ（赤い「PROTECTED IMAGE」等）の高彩度赤・マゼンタ画素を検出
             if r >= 115.0 && (r - max(g, b)) >= 28.0 {
@@ -8125,8 +8168,7 @@ enum StereoCardMountRenderer {
         }
         // 赤スタンプのアンチエイリアス縁も完全に無害化するため 3px 膨張マスクを生成
         var watermarkMask = isRedWatermark
-        let hasRedPixels = isRedWatermark.contains(true)
-        if hasRedPixels {
+        if isRedWatermark.contains(true) {
             for y in 0..<height {
                 let y0 = max(0, y - 3), y1 = min(height - 1, y + 3)
                 for x in 0..<width {
@@ -8142,8 +8184,11 @@ enum StereoCardMountRenderer {
             }
         }
 
-        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景輝度（72%tile）と文字輝度（2%tile）を推定
+        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景RGB・背景輝度（72%tile）と文字輝度（2%tile）を推定
         var innerLumas: [Double] = []
+        var innerRs: [Double] = []
+        var innerGs: [Double] = []
+        var innerBs: [Double] = []
         innerLumas.reserveCapacity(count)
         let mx = max(1, width / 20)
         let my = max(1, height / 10)
@@ -8152,7 +8197,12 @@ enum StereoCardMountRenderer {
                 let idx = y * width + x
                 if watermarkMask[idx] { continue }
                 let v = luma[idx]
-                if v > 12.0 { innerLumas.append(v) }
+                if v > 12.0 {
+                    innerLumas.append(v)
+                    innerRs.append(rArr[idx])
+                    innerGs.append(gArr[idx])
+                    innerBs.append(bArr[idx])
+                }
             }
         }
         let sorted = (innerLumas.isEmpty ? luma : innerLumas).sorted()
@@ -8160,70 +8210,151 @@ enum StereoCardMountRenderer {
         let fg = sorted[max(0, Int(Double(sorted.count) * 0.02))]
         let span = max(16.0, bg - fg)
 
+        let bgR = innerRs.isEmpty ? bg : innerRs.sorted()[innerRs.count / 2]
+        let bgG = innerGs.isEmpty ? bg : innerGs.sorted()[innerGs.count / 2]
+        let bgB = innerBs.isEmpty ? bg : innerBs.sorted()[innerBs.count / 2]
+
+        // 色差強調パス用の背景距離マップ (色インク＝青緑スタンプ等の分離に有効)
+        var colorDist = [Double](repeating: 0, count: count)
+        var innerDists: [Double] = []
+        innerDists.reserveCapacity(count)
+        for i in 0..<count {
+            if watermarkMask[i] { continue }
+            let dr = rArr[i] - bgR
+            let dg = gArr[i] - bgG
+            let db = bArr[i] - bgB
+            let d = sqrt(dr * dr + dg * dg + db * db)
+            colorDist[i] = d
+            if luma[i] > 12.0 {
+                innerDists.append(d)
+            }
+        }
+        let sortedDists = (innerDists.isEmpty ? colorDist : innerDists).sorted()
+        let distPeak = sortedDists[min(sortedDists.count - 1, Int(Double(sortedDists.count) * 0.985))]
+        let distSpan = max(18.0, distPeak)
+
         let pad = 20
         let pw = width + pad * 2
         let ph = height + pad * 2
-        var rgba = [UInt8](repeating: 250, count: pw * ph * 4)
-        for i in 0..<(pw * ph) {
-            rgba[i * 4 + 3] = 255
+
+        func makePaddedCGImage(pixelValueAt: (Int) -> UInt8) -> CGImage? {
+            var rgba = [UInt8](repeating: 250, count: pw * ph * 4)
+            for i in 0..<(pw * ph) {
+                rgba[i * 4 + 3] = 255
+            }
+            for y in 0..<height {
+                for x in 0..<width {
+                    let u8 = pixelValueAt(y * width + x)
+                    let di = ((y + pad) * pw + (x + pad)) * 4
+                    rgba[di]     = u8
+                    rgba[di + 1] = u8
+                    rgba[di + 2] = u8
+                    rgba[di + 3] = 255
+                }
+            }
+            guard let cfData = CFDataCreate(kCFAllocatorDefault, rgba, rgba.count),
+                  let provider = CGDataProvider(data: cfData),
+                  let baseCG = CGImage(
+                      width: pw,
+                      height: ph,
+                      bitsPerComponent: 8,
+                      bitsPerPixel: 32,
+                      bytesPerRow: pw * 4,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                      provider: provider,
+                      decode: nil,
+                      shouldInterpolate: true,
+                      intent: .defaultIntent
+                  ) else { return nil }
+
+            // 小文字・クラシック活字の潰れを防ぐため、最大 3 倍まで高品質アップサンプリング
+            let maxSide = max(pw, ph)
+            let scale = min(3, max(1, 2400 / max(1, maxSide)))
+            guard scale > 1 else { return baseCG }
+            let upW = pw * scale
+            let upH = ph * scale
+            guard let ctx = CGContext(
+                data: nil,
+                width: upW,
+                height: upH,
+                bitsPerComponent: 8,
+                bytesPerRow: upW * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return baseCG }
+            ctx.interpolationQuality = .high
+            ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: upW, height: upH))
+            return ctx.makeImage() ?? baseCG
         }
 
-        for y in 0..<height {
-            for x in 0..<width {
-                let idx = y * width + x
-                let v = watermarkMask[idx] ? bg : luma[idx]
-                let norm = min(1.0, max(0.0, (v - fg) / span))
-                let u8 = UInt8(min(250.0, max(0.0, pow(norm, 0.75) * 250.0)))
-                let di = ((y + pad) * pw + (x + pad)) * 4
-                rgba[di]     = u8
-                rgba[di + 1] = u8
-                rgba[di + 2] = u8
-                rgba[di + 3] = 255
+        func runVisionOCR(on cgImage: CGImage) -> (text: String, score: Double) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.recognitionLanguages = ["en-US", "fr-FR", "de-DE"]
+            request.customWords = stereoCardCustomWords
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+                guard let observations = request.results else { return ("", 0) }
+                let sortedObs = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+                var validLines: [String] = []
+                var confSum = 0.0
+                for obs in sortedObs {
+                    guard let cand = obs.topCandidates(1).first else { continue }
+                    let line = cand.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !line.isEmpty else { continue }
+                    let alnumCount = line.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+                    guard alnumCount >= minAlnumCount else { continue }
+                    let upper = line.uppercased()
+                    if upper.contains("PROTECTED") || upper.contains("TED IMAG") || upper.contains("WATERMARK") || upper.contains("CONTENT COPY") {
+                        continue
+                    }
+                    validLines.append(line)
+                    confSum += Double(cand.confidence)
+                }
+                guard !validLines.isEmpty else { return ("", 0) }
+                let text = validLines.joined(separator: joinSeparator)
+                let avgConf = confSum / Double(validLines.count)
+                let lenBonus = min(1.0, Double(text.count) / 24.0) * 0.25
+                return (text, avgConf + lenBonus)
+            } catch {
+                return ("", 0)
             }
         }
 
-        guard let cfData = CFDataCreate(kCFAllocatorDefault, rgba, rgba.count),
-              let provider = CGDataProvider(data: cfData),
-              let cgImage = CGImage(
-                  width: pw,
-                  height: ph,
-                  bitsPerComponent: 8,
-                  bitsPerPixel: 32,
-                  bytesPerRow: pw * 4,
-                  space: CGColorSpaceCreateDeviceRGB(),
-                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                  provider: provider,
-                  decode: nil,
-                  shouldInterpolate: true,
-                  intent: .defaultIntent
-              ) else { return "" }
-
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["en-US", "fr-FR", "de-DE", "ja-JP"]
-
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-        do {
-            try handler.perform([request])
-            guard let observations = request.results else { return "" }
-            // 上から下（CG座標では maxY の大きい順）にソートして連結
-            let sortedObs = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-            let lines = sortedObs.compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { line in
-                    guard !line.isEmpty else { return false }
-                    let alnumCount = line.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
-                    guard alnumCount >= 2 else { return false }
-                    let upper = line.uppercased()
-                    if upper.contains("PROTECTED") || upper.contains("TED IMAG") || upper.contains("WATERMARK") || upper.contains("CONTENT COPY") {
-                        return false
-                    }
-                    return true
-                }
-            return lines.joined(separator: joinSeparator)
-        } catch {
-            return ""
+        // パス1: 輝度正規化（黒文字・暗インク向け）
+        var bestText = ""
+        var bestScore = -1.0
+        if let lumaCG = makePaddedCGImage(pixelValueAt: { idx in
+            let v = watermarkMask[idx] ? bg : luma[idx]
+            let norm = min(1.0, max(0.0, (v - fg) / span))
+            return UInt8(min(250.0, max(0.0, pow(norm, 0.75) * 250.0)))
+        }) {
+            let res = runVisionOCR(on: lumaCG)
+            if !res.text.isEmpty {
+                bestText = res.text
+                bestScore = res.score
+            }
         }
+
+        // パス2: 色差強調（青緑スタンプ・淡色インク向け）
+        if let colorCG = makePaddedCGImage(pixelValueAt: { idx in
+            if watermarkMask[idx] { return 250 }
+            let norm = min(1.0, max(0.0, colorDist[idx] / distSpan))
+            // 距離が大きい（インク）ほど黒(0)、背景に近いほど白(250)に反転
+            let inv = 1.0 - pow(norm, 0.85)
+            return UInt8(min(250.0, max(0.0, inv * 250.0)))
+        }) {
+            let res = runVisionOCR(on: colorCG)
+            if !res.text.isEmpty && res.score > bestScore + 0.03 {
+                bestText = res.text
+            }
+        }
+
+        return bestText
     }
 
     // MARK: - 画像変換・ユーティリティ

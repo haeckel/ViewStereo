@@ -601,3 +601,27 @@
 "Successfully merged %lld .vstereo file(s) into ViewStereo_Settings.json. All adjusted files now display checkmarks." = "Successfully merged %lld .vstereo file(s) into ViewStereo_Settings.json. All adjusted files now display checkmarks.";
 "No valid .vstereo files were found to import." = "No valid .vstereo files were found to import.";
 "Merged %lld .vstereo sidecar(s) into ViewStereo_Settings.json" = "Merged %lld .vstereo sidecar(s) into ViewStereo_Settings.json";
+
+// MARK: - Stereo Workbench & Initial Verification
+"Split" = "Split";
+"Card Guides" = "Card Guides";
+"Done" = "Done";
+"Finish Editing & Return to Main View" = "Finish Editing & Return to Main View";
+"1. STEREO WINDOW (←/→)" = "1. STEREO WINDOW (←/→)";
+"Anaglyph (V)" = "Anaglyph (V)";
+"2. CROP & MASK (G)" = "2. CROP & MASK (G)";
+"Generate from Guides" = "Generate from Guides";
+"Preview:" = "Preview:";
+"Overlay" = "Overlay";
+"White Cutout" = "White Cutout";
+"Stereo Window Violation Risk: Subject crosses frame edge" = "Stereo Window Violation Risk: Subject crosses frame edge";
+"Initial Verification %d/%d..." = "Initial Verification %d/%d...";
+"Initial Verification Paused (%d/%d)" = "Initial Verification Paused (%d/%d)";
+"1. Stereo Window" = "1. Stereo Window";
+"2. Card Guides (Cyan = L / Green = R)" = "2. Card Guides (Cyan = L / Green = R)";
+"SHORTCUTS" = "SHORTCUTS";
+"Shift Window" = "Shift Window";
+"Fast Shift" = "Fast Shift";
+"Anaglyph / SBS" = "Anaglyph / SBS";
+"Cutout Preview" = "Cutout Preview";
+"Auto-saved" = "Auto-saved";

@@ -508,6 +508,14 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
     /// 手動調整済みの相対キー一覧（ViewStereo_Settings.json に保存されているアイテム）
     @Published var adjustedItemKeys: Set<String> = []
+    /// OCR テキスト検索用インデックス（相対キー -> 小文字化統合テキスト）
+    var ocrSearchTextsByKey: [String: String] = [:] {
+        didSet {
+            if isFilterActive {
+                rebuildFilteredCacheIfNeeded()
+            }
+        }
+    }
     /// 展開中フォルダ ID
     @Published var expandedFolderIDs: Set<String> = []
 
@@ -752,7 +760,15 @@ final class WorkspaceBrowserStore: ObservableObject {
             if !query.isEmpty {
                 let m1 = node.displayName.lowercased().contains(query)
                 let m2 = node.item?.rightURL?.lastPathComponent.lowercased().contains(query) ?? false
-                if !m1 && !m2 { return false }
+                let m3: Bool = {
+                    guard let root = rootFolder,
+                          let key = WorkspaceFolderSettingsStore.relativeKey(for: node.url, in: root),
+                          let ocrText = ocrSearchTextsByKey[key] else {
+                        return false
+                    }
+                    return ocrText.contains(query)
+                }()
+                if !m1 && !m2 && !m3 { return false }
             }
             return true
         }
@@ -762,6 +778,23 @@ final class WorkspaceBrowserStore: ObservableObject {
         guard newSelection != selectedNodeIDs else { return }
         selectedNodeIDs = newSelection
         recomputeSelectedBatchCount()
+    }
+
+    func selectedSingleFileItem() -> StereoBatchItem? {
+        guard selectedNodeIDs.count == 1,
+              let id = selectedNodeIDs.first,
+              let node = nodesByID[id],
+              !node.isDirectory else {
+            return nil
+        }
+        return node.item
+    }
+
+    func firstVisibleFileNode() -> WorkspaceBrowserNode? {
+        guard let root = rootFolder else { return nil }
+        let path = root.standardizedFileURL.path
+        let nodes = isFilterActive ? (filteredChildrenCache[path] ?? []) : (childrenCache[path] ?? [])
+        return nodes.first(where: { !$0.isDirectory && $0.item != nil })
     }
 
     func selectAllVisibleFiles() {

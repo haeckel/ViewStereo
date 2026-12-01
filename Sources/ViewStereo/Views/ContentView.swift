@@ -55,29 +55,40 @@ struct ContentView: View {
                     )
             }
 
-            // メインプレビュー領域（Drop 対応）
-            mainCanvasView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .layoutPriority(1)
-                .background(Color(red: 0.06, green: 0.06, blue: 0.07))
-                .zIndex(0)
-                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                    handleDrop(providers: providers)
+            if vm.isWorkbenchMode {
+                StereoCardWorkbenchView(vm: vm) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        vm.isWorkbenchMode = false
+                    }
                 }
-
-            if vm.isShowingInspector {
-                Divider()
-                    .zIndex(2)
-
-                // 右サイドバー（Anti-Jitter 4層固定幅インスペクター）
-                inspectorPanel
-                    .frame(width: inspectorWidth, alignment: .topLeading)
-                    .layoutPriority(2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+                .zIndex(1)
+            } else {
+                // メインプレビュー領域（Drop 対応）
+                mainCanvasView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
-                    .background(Color(red: 0.11, green: 0.11, blue: 0.13))
-                    .zIndex(2)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .layoutPriority(1)
+                    .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                    .zIndex(0)
+                    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                        handleDrop(providers: providers)
+                    }
+
+                if vm.isShowingInspector {
+                    Divider()
+                        .zIndex(2)
+
+                    // 右サイドバー（Anti-Jitter 4層固定幅インスペクター）
+                    inspectorPanel
+                        .frame(width: inspectorWidth, alignment: .topLeading)
+                        .layoutPriority(2)
+                        .clipped()
+                        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+                        .zIndex(2)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
             }
         }
@@ -251,7 +262,9 @@ struct ContentView: View {
         }
         .onAppear {
             vm.onOpenWorkbenchRequested = {
-                openWindow(id: "workbench")
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    vm.isWorkbenchMode = true
+                }
             }
             if updateManager.updateAvailable {
                 isShowingUpdateSheet = true
@@ -2007,7 +2020,7 @@ struct ContentView: View {
                         Spacer()
                         ResetButton(isModified: abs(vm.windowShiftX) > 0.05) {
                             vm.windowShiftX = 0.0
-                            vm.applyManualWindowShift()
+                            vm.commitManualWindowShiftAndSave()
                         }
                         .disabled(!vm.isAligned || vm.isProcessing)
                         NumericInput(
@@ -2015,14 +2028,14 @@ struct ContentView: View {
                             range: -300.0...300.0,
                             format: "%.1f"
                         ) {
-                            vm.applyManualWindowShift()
+                            vm.commitManualWindowShiftAndSave()
                         }
                         .id("2d3d-\(vm.currentSourceName)-\(vm.isAligned)")
                         .disabled(!vm.isAligned || vm.isProcessing)
                     }
                     Slider(value: $vm.windowShiftX, in: -300.0...300.0, onEditingChanged: { editing in
                         if !editing {
-                            vm.applyManualWindowShift()
+                            vm.commitManualWindowShiftAndSave()
                         }
                     })
                     .tint(.brightAmber)
@@ -2262,7 +2275,7 @@ struct ContentView: View {
                     Spacer()
                     ResetButton(isModified: abs(vm.windowShiftX - vm.autoOptimalShiftX) > 0.05) {
                         vm.windowShiftX = vm.autoOptimalShiftX
-                        vm.applyManualWindowShift()
+                        vm.commitManualWindowShiftAndSave()
                     }
                     .disabled(!vm.isAligned || vm.isProcessing)
                     NumericInput(
@@ -2270,7 +2283,7 @@ struct ContentView: View {
                         range: -300.0...300.0,
                         format: "%.1f"
                     ) {
-                        vm.applyManualWindowShift()
+                        vm.commitManualWindowShiftAndSave()
                     }
                     .id("\(vm.currentSourceName)-\(vm.isAligned)")
                     .disabled(!vm.isAligned || vm.isProcessing)
@@ -2278,7 +2291,7 @@ struct ContentView: View {
 
                 Slider(value: $vm.windowShiftX, in: -300.0...300.0, onEditingChanged: { editing in
                     if !editing {
-                        vm.applyManualWindowShift()
+                        vm.commitManualWindowShiftAndSave()
                     }
                 })
                 .tint(.brightAmber)
@@ -2295,7 +2308,7 @@ struct ContentView: View {
                     compact: false,
                     onAutoOptimize: (!vm.stereoReconstructionMode.isDepthSynthesized && abs(vm.windowShiftX - vm.autoOptimalShiftX) > 0.5) ? {
                         vm.windowShiftX = vm.autoOptimalShiftX
-                        vm.applyManualWindowShift()
+                        vm.commitManualWindowShiftAndSave()
                     } : nil
                 )
                 .padding(.top, 4)
@@ -2332,7 +2345,9 @@ struct ContentView: View {
                     }
                     if vm.hasOriginalCardMount {
                         Button {
-                            openWindow(id: "workbench")
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                vm.isWorkbenchMode = true
+                            }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "wand.and.stars.inverse")
@@ -2856,7 +2871,9 @@ struct ContentView: View {
 
                     if vm.hasOriginalCardMount && vm.stereoCardMode != .off {
                         Button {
-                            openWindow(id: "workbench")
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                vm.isWorkbenchMode = true
+                            }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "wand.and.stars.inverse")

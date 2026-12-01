@@ -64,6 +64,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var depthGamma: Double
     var exportLayoutRaw: String
     var exportImageFormatRaw: String
+    var inputInterpretationRaw: String? = nil
+    var stereoReconstructionModeRaw: String? = nil
 
     /// タイムスタンプ（updatedAt）を除き、すべての調整値・設定値が一致しているかを比較する
     func isSameValues(as other: FolderItemSettings) -> Bool {
@@ -100,8 +102,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && abs(restorationPaperWarmth - other.restorationPaperWarmth) < 1e-4
             && abs(virtualDepthBasePercent - other.virtualDepthBasePercent) < 1e-4
             && abs(depthGamma - other.depthGamma) < 1e-4
-            && exportLayoutRaw == other.exportLayoutRaw
-            && exportImageFormatRaw == other.exportImageFormatRaw
+            && inputInterpretationRaw == other.inputInterpretationRaw
+            && stereoReconstructionModeRaw == other.stereoReconstructionModeRaw
     }
 
     /// .vstereo サイドカーの値で設定を更新・マージする
@@ -132,11 +134,30 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// 起動・フォルダ追加時の自動ステレオ検証による初期設定記録（手動設定とは別枠・不変）
+struct InitialStereoVerificationRecord: Codable, Equatable, Sendable {
+    var verifiedAt: Date
+    var statusKind: String // "ok", "warning", "error"
+    var warningMessage: String?
+    var verticalRMSE: Double
+    var disparityRangePercent: Double
+    var isPseudoscopic: Bool
+    var isStereoMismatch: Bool
+    var autoWindowShiftX: Double
+    var autoIsSwapped: Bool
+    var autoMaskGuide: FolderMaskGuideOverride?
+    var ocrBottomCaption: String? = nil
+    var ocrTopCenter: String? = nil
+    var ocrLeftMargin: String? = nil
+    var ocrRightMargin: String? = nil
+}
+
 /// ワークスペースフォルダ直下の ViewStereo_Settings.json ドキュメント
 struct FolderSettingsDocument: Codable, Sendable {
-    var version: Int = 1
+    var version: Int = 2
     var updatedAt: Date
     var items: [String: FolderItemSettings]
+    var initialVerifications: [String: InitialStereoVerificationRecord]? = nil
 }
 
 /// フォルダ単位設定ファイルの読み書きと相対キー解決を担当するストア

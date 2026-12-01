@@ -7,16 +7,16 @@ import SwiftUI
 // MARK: - Workbench Enums & Models
 
 enum WorkbenchLayoutMode: String, CaseIterable, Identifiable {
+    case windowOnly = "Window"
     case split = "Split"
-    case cardOnly = "Card Only"
-    case windowOnly = "Window Only"
+    case cardOnly = "Card Guides"
 
     var id: String { rawValue }
     var iconName: String {
         switch self {
+        case .windowOnly: return "eyeglasses"
         case .split: return "rectangle.split.2x1"
         case .cardOnly: return "photo.artframe"
-        case .windowOnly: return "eyeglasses"
         }
     }
 }
@@ -77,7 +77,7 @@ final class StereoWorkbenchSession: ObservableObject {
     let saveQueue = StereoWorkbenchSaveQueue.shared
 
     // MARK: - Layout & Navigation
-    @Published var layoutMode: WorkbenchLayoutMode = .split
+    @Published var layoutMode: WorkbenchLayoutMode = .windowOnly
     @Published var currentItemIndex: Int = 0
     @Published var totalItemCount: Int = 0
     @Published var currentFileName: String = ""
@@ -240,6 +240,22 @@ final class StereoWorkbenchSession: ObservableObject {
                 self?.hasWindowViolationRisk = val
             }
             .store(in: &cancellables)
+
+        vm.$isSwapped
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                guard let self, self.isSwapped != val else { return }
+                self.isSwapped = val
+            }
+            .store(in: &cancellables)
+
+        vm.$windowShiftX
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                guard let self, abs(self.windowShiftX - val) > 1e-4 else { return }
+                self.windowShiftX = val
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - Session Setup & Loading
@@ -295,6 +311,9 @@ final class StereoWorkbenchSession: ObservableObject {
 
         initialAnchorBoxL = baseAnchorBoxL
         initialAnchorBoxR = baseAnchorBoxR
+        if lockEqualGuideWidth {
+            equalizeGuideWidthsIfNeeded(rebuild: false)
+        }
         effectiveBoxL = baseAnchorBoxL
         effectiveBoxR = baseAnchorBoxR
 
@@ -547,7 +566,7 @@ final class StereoWorkbenchSession: ObservableObject {
         let curSwapped = self.isSwapped
 
         syncMaskTask = Task { @MainActor in
-            _ = await self.vm.applyInteractiveMaskCorrection(
+            let ok = await self.vm.applyInteractiveMaskCorrection(
                 maskL: curMaskL,
                 softProbL: curProbL,
                 maskR: curMaskR,
@@ -561,6 +580,26 @@ final class StereoWorkbenchSession: ObservableObject {
                 explicitWindowShiftX: curShiftX,
                 explicitIsSwapped: curSwapped
             )
+            if ok {
+                self.isDirty = false
+            }
+        }
+    }
+
+    func equalizeGuideWidthsIfNeeded(rebuild: Bool = true) {
+        let wL = baseAnchorBoxL.normMaxX - baseAnchorBoxL.normMinX
+        let wR = baseAnchorBoxR.normMaxX - baseAnchorBoxR.normMinX
+        guard abs(wL - wR) > 0.002 else { return }
+        let targetW = min(
+            max(wL, wR),
+            min(baseAnchorBoxL.normMaxX, 1.0 - baseAnchorBoxR.normMinX)
+        )
+        baseAnchorBoxL.normMinX = max(0.0, baseAnchorBoxL.normMaxX - targetW)
+        baseAnchorBoxR.normMaxX = min(1.0, baseAnchorBoxR.normMinX + targetW)
+        effectiveBoxL = baseAnchorBoxL
+        effectiveBoxR = baseAnchorBoxR
+        if rebuild {
+            applyDirectGuideMask(recordUndo: true, syncToViewModel: true)
         }
     }
 
@@ -766,20 +805,36 @@ final class StereoWorkbenchSession: ObservableObject {
 
     // MARK: - Stereo Window Operations
 
+    private var autoSaveWindowTask: Task<Void, Never>? = nil
+
+    func autoSaveWindowSettings() {
+        autoSaveWindowTask?.cancel()
+        vm.windowShiftX = windowShiftX
+        vm.isSwapped = isSwapped
+        vm.commitManualWindowShiftAndSave()
+        isDirty = false
+    }
+
     func adjustWindowShift(delta: Double) {
         pushCurrentSnapshot()
         windowShiftX = max(-300.0, min(300.0, windowShiftX + delta))
         vm.windowShiftX = windowShiftX
         isDirty = true
         updateStereoPreview()
+        autoSaveWindowTask?.cancel()
+        autoSaveWindowTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.autoSaveWindowSettings()
+        }
     }
 
     func resetWindowShiftToAuto() {
         pushCurrentSnapshot()
         windowShiftX = autoOptimalShiftX
         vm.windowShiftX = windowShiftX
-        isDirty = true
         updateStereoPreview()
+        autoSaveWindowSettings()
     }
 
     func toggleSwap() {
@@ -874,6 +929,16 @@ final class StereoWorkbenchSession: ObservableObject {
         nearParallaxPercent = vm.nearParallaxPercent
         farParallaxPercent = vm.farParallaxPercent
         hasWindowViolationRisk = vm.hasWindowViolationRisk
+    }
+
+    func toggleSwapLeftRight() {
+        pushCurrentSnapshot()
+        vm.swapLeftRight()
+        isSwapped = vm.isSwapped
+        windowShiftX = vm.windowShiftX
+        autoOptimalShiftX = vm.autoOptimalShiftX
+        isDirty = false
+        updateStereoPreview()
     }
 
     // MARK: - Undo & Snapshots

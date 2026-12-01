@@ -9,7 +9,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.2.9",
+        fallbackVersion: "0.2.10",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -20,10 +20,18 @@ extension AboutBrandInfo {
 }
 
 final class ViewStereoAppDelegate: NSObject, NSApplicationDelegate {
+    weak var vm: ViewStereoViewModel?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSWindow.allowsAutomaticWindowTabbing = false
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            vm?.saveWorkspaceFolderSettings(silent: true)
+        }
     }
 }
 
@@ -57,6 +65,9 @@ struct ViewStereoApp: App {
         // 1. メインウィンドウ
         WindowGroup(id: "main") {
             ContentView(vm: vm)
+                .onAppear {
+                    appDelegate.vm = vm
+                }
                 .onOpenURL { url in
                     vm.handleDroppedURLs([url])
                 }
@@ -145,12 +156,12 @@ struct ViewStereoApp: App {
                 }
 
                 Button("Open Stereo Workbench...") {
-                    openWindow(id: "workbench")
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        vm.isWorkbenchMode.toggle()
+                    }
                 }
                 .keyboardShortcut("m", modifiers: [.command, .option])
                 .disabled(!vm.hasLoadedImages || vm.isProcessing)
-                .keyboardShortcut("i", modifiers: [.command, .shift])
-                .disabled(vm.isBatchRunning)
 
                 Divider()
 
@@ -281,12 +292,6 @@ struct ViewStereoApp: App {
         Settings {
             AppSettingsView()
         }
-
-        // 5. 統合編集ワークベンチウィンドウ
-        Window("Stereo Workbench", id: "workbench") {
-            StereoCardWorkbenchView(vm: vm)
-        }
-        .defaultSize(width: 1440, height: 900)
     }
 }
 

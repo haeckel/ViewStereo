@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.2.9-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.2.10-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,12 @@ Designed as the archival restoration and geometric alignment companion to **Spla
 ---
 
 ## 🚀 Key Features
+
+### 🥽 v0.2.10 New: Differential Background Verification, 2-Pass Ensemble Vision OCR & EXIF Captioning
+- **バックグラウンド差分初期検証 & OCR全文検索インデックス**: フォルダを開くと未検証のステレオカードのみをバックグラウンドで静かに自動検証し、`ViewStereo_Settings.json` へ保存。抽出テキストをブラウザ全文検索へ即時同期。
+- **2パス・アンサンブル高精細 Vision OCR**: 最大3倍アップサンプリング＋「輝度正規化パス」「色差強調パス」の2パス構成により、暗い台紙や青緑スタンプインク文字の認識精度を大幅向上。
+- **書き出し画像への EXIF / IPTC / TIFF メタデータ埋め込み**: OCR 抽出キャプションを書き出しファイルのメタデータへ自動保存。
+- **StereoCard Workbench UI・ショートカット強化**: 上下分割 / カード枠表示切替、ガイド重ね / 白背景切り抜き切替、キーボードショートカットガイド、自動保存ステータス表示を追加。
 
 ### 🥽 v0.2.9 New: Real-Time Workbench Synchronization & Shift Preservation
 - **StereoCard Workbench リアルタイム双方向同期**: メイン画面のステレオ表示画像・視差解析情報（近景・遠景視差%、ウィンドウ違反警告）をワークベンチへリアルタイム同期。プレビューモードやウィンドウシフト操作も即時反映。

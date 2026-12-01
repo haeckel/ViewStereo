@@ -317,7 +317,10 @@ private struct BrowserTreeContainerView: View {
                 currentWorkspaceMode: { vm.workspaceMode },
                 isBatchRunning: { vm.isBatchRunning },
                 onOpenItem: { item in
-                    vm.openBrowserItem(item)
+                    let alreadyLoaded = (vm.leftURL == item.leftURL && vm.rightURL == item.rightURL && (vm.hasLoadedImages || vm.isVideoLoaded))
+                    if !alreadyLoaded {
+                        vm.openBrowserItem(item)
+                    }
                     vm.onOpenWorkbenchRequested?()
                 },
                 onOpenForce2D: { url in
@@ -378,6 +381,21 @@ private struct BrowserBottomActionBar: View {
         let selectedCount = store.selectedNodeIDs.count
 
         VStack(alignment: .leading, spacing: 8) {
+            if vm.isRunningInitialVerification && !vm.initialVerificationProgressText.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(vm.initialVerificationProgressText)
+                        .appSystemFont(size: 10, weight: .medium, design: .monospaced)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            }
+
             if vm.workspaceMode == .stereoRestore && selectedCount == 2 && store.twoSelectedUnpairedFiles() != nil {
                 Button {
                     vm.openTwoSelectedAsLRPair()

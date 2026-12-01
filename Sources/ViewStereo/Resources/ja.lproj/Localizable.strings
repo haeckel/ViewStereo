@@ -608,3 +608,27 @@
 "Successfully merged %lld .vstereo file(s) into ViewStereo_Settings.json. All adjusted files now display checkmarks." = "%lld 件の .vstereo 設定を ViewStereo_Settings.json に統合しました。調整済みファイルにチェックマークが付きました。";
 "No valid .vstereo files were found to import." = "有効な .vstereo ファイルが見つかりませんでした。";
 "Merged %lld .vstereo sidecar(s) into ViewStereo_Settings.json" = "%lld 件の .vstereo 設定を ViewStereo_Settings.json に統合しました";
+
+// MARK: - Stereo Workbench & Initial Verification
+"Split" = "上下分割";
+"Card Guides" = "カード枠";
+"Done" = "完了";
+"Finish Editing & Return to Main View" = "編集を完了してメイン画面に戻る";
+"1. STEREO WINDOW (←/→)" = "1. ステレオウィンドウ (←/→)";
+"Anaglyph (V)" = "アナグリフ (V)";
+"2. CROP & MASK (G)" = "2. クロップ・枠調整 (G)";
+"Generate from Guides" = "ガイド枠で直接切り抜き";
+"Preview:" = "表示:";
+"Overlay" = "ガイド重ね";
+"White Cutout" = "白背景切り抜き";
+"Stereo Window Violation Risk: Subject crosses frame edge" = "ウィンドウ違反の恐れ：手前の被写体が枠端にかかっています";
+"Initial Verification %d/%d..." = "初期検証中 %d/%d...";
+"Initial Verification Paused (%d/%d)" = "初期検証 一時停止 (%d/%d)";
+"1. Stereo Window" = "1. 立体窓";
+"2. Card Guides (Cyan = L / Green = R)" = "2. カード枠（青＝左 / 緑＝右）";
+"SHORTCUTS" = "ショートカット";
+"Shift Window" = "水平シフト微調整";
+"Fast Shift" = "水平シフト大きく移動";
+"Anaglyph / SBS" = "アナグリフ / SBS 切替";
+"Cutout Preview" = "ガイド重ね / 白背景切替";
+"Auto-saved" = "自動保存済み";
