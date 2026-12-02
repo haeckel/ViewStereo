@@ -684,6 +684,11 @@ final class ViewStereoViewModel: ObservableObject {
             UserDefaults.standard.set(cardCenterGapStyle.rawValue, forKey: "VS.cardCenterGapStyle")
         }
     }
+    @Published var cardUniformSlotFill: Bool = false {
+        didSet {
+            UserDefaults.standard.set(cardUniformSlotFill, forKey: "VS.cardUniformSlotFill")
+        }
+    }
     @Published var cardTextMode: StereoCardTextMode = .ocrAuto {
         didSet {
             UserDefaults.standard.set(cardTextMode.rawValue, forKey: "VS.cardTextMode")
@@ -945,7 +950,8 @@ final class ViewStereoViewModel: ObservableObject {
             rightMarginText: cardRightMarginText,
             useFilenameAsCaption: cardUseFilenameAsCaption,
             sourceFilename: filename ?? (leftURL?.lastPathComponent ?? ""),
-            preservedArchFromAI: preservedArch ?? hasPreservedArch
+            preservedArchFromAI: preservedArch ?? hasPreservedArch,
+            uniformSlotFill: cardUniformSlotFill
         )
     }
 
@@ -1082,6 +1088,20 @@ final class ViewStereoViewModel: ObservableObject {
     var effectiveRemoveUnilateralNoise: Bool {
         isRestorationEnabled && removeUnilateralNoise
     }
+    @Published var removeRedStamp: Bool = false {
+        didSet {
+            UserDefaults.standard.set(removeRedStamp, forKey: "VS.removeRedStamp")
+            if oldValue != removeRedStamp && !isApplyingRestorationBatch {
+                renderDisplayPreview()
+            }
+        }
+    }
+    func effectiveRemoveRedStamp(ignorePreviewToggle: Bool = false) -> Bool {
+        if !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
+            return false
+        }
+        return removeRedStamp
+    }
     private var isApplyingRestorationBatch: Bool = false
     @Published var restorationPrintTone: VintagePrintTone = .original
     @Published var restorationAutoLevel: Double = 0.0
@@ -1215,10 +1235,21 @@ final class ViewStereoViewModel: ObservableObject {
         toneOptions: VintageRestorationOptions,
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
+        removeRedStamp: Bool = false,
         progress: (@Sendable (Double) -> Void)? = nil
     ) -> (left: [UInt8], right: [UInt8]) {
         var curL = left
         var curR = right
+        if removeRedStamp {
+            let cleaned = StereoRedStampRemover.removeRedStamp(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height
+            )
+            curL = cleaned.left
+            curR = cleaned.right
+        }
         let hasColor = !colorOptions.isIdentity
         let detailWeight = (toneOptions.isIdentity && !hasColor) ? 1.0 : (hasColor ? 0.55 : 0.85)
 
@@ -1643,6 +1674,9 @@ final class ViewStereoViewModel: ObservableObject {
         if ud.object(forKey: "VS.removeUnilateralNoise") != nil {
             self.removeUnilateralNoise = ud.bool(forKey: "VS.removeUnilateralNoise")
         }
+        if ud.object(forKey: "VS.removeRedStamp") != nil {
+            self.removeRedStamp = ud.bool(forKey: "VS.removeRedStamp")
+        }
         if let cm = ud.string(forKey: "VS.stereoCardMode"), let cardMode = StereoCardMode(rawValue: cm) {
             self.stereoCardMode = cardMode
         }
@@ -1699,6 +1733,9 @@ final class ViewStereoViewModel: ObservableObject {
         }
         if let ccg = ud.string(forKey: "VS.cardCenterGapStyle"), let gap = StereoCardCenterGapStyle(rawValue: ccg) {
             self.cardCenterGapStyle = gap
+        }
+        if ud.object(forKey: "VS.cardUniformSlotFill") != nil {
+            self.cardUniformSlotFill = ud.bool(forKey: "VS.cardUniformSlotFill")
         }
         if let ctm = ud.string(forKey: "VS.cardTextMode") {
             if let tm = StereoCardTextMode(rawValue: ctm) {
@@ -2144,7 +2181,9 @@ final class ViewStereoViewModel: ObservableObject {
             isPseudoscopicSuspected = false
             stereoQualityWarning = nil
             isSwapped = false
-            stereoReconstructionMode = .trueStereo
+            if restoredFolderSettings == nil {
+                stereoReconstructionMode = .trueStereo
+            }
             originalTrueStereoAlignedL = nil
             originalTrueStereoAlignedR = nil
             clearDepthSynthesisCache()
@@ -2289,7 +2328,9 @@ final class ViewStereoViewModel: ObservableObject {
             autoOptimalShiftX = 0
             lastFullResShiftX = 0
             isSwapped = false
-            stereoReconstructionMode = .trueStereo
+            if restoredFolderSettings == nil {
+                stereoReconstructionMode = .trueStereo
+            }
             originalTrueStereoAlignedL = nil
             originalTrueStereoAlignedR = nil
             clearDepthSynthesisCache()
@@ -2511,6 +2552,7 @@ final class ViewStereoViewModel: ObservableObject {
         let isCardSource = preserveArch || (mountCtx != nil)
         let renderer = metalRenderer
         let preserveShift = preserveExistingWindowShift
+        let preservedSingleEyeSide = stereoReconstructionMode.activeSide
 
         isProcessing = true
         statusMessage = "Aligning & analyzing stereo window..."
@@ -2555,12 +2597,20 @@ final class ViewStereoViewModel: ObservableObject {
                     workspaceItemStatuses[activeID] = .failed(errMsg)
                 }
             case .success(let out):
-                applyAlignmentOutput(out, preserveExistingWindowShift: preserveShift)
+                applyAlignmentOutput(
+                    out,
+                    preserveExistingWindowShift: preserveShift,
+                    preservedSingleEyeSide: preservedSingleEyeSide
+                )
             }
         }
     }
 
-    private func applyAlignmentOutput(_ out: AlignmentPipelineOutput, preserveExistingWindowShift: Bool = false) {
+    private func applyAlignmentOutput(
+        _ out: AlignmentPipelineOutput,
+        preserveExistingWindowShift: Bool = false,
+        preservedSingleEyeSide: StereoSingleEyeSide? = nil
+    ) {
         alignedLeftRGB = out.warpedL
         alignedRightRGB = out.warpedR
         alignedCardMask = out.warpedCardMask
@@ -2635,6 +2685,10 @@ final class ViewStereoViewModel: ObservableObject {
             }
         }
         currentItemBaselineSettings = snapshotCurrentItemSettings()
+        if let side = preservedSingleEyeSide {
+            convertSingleEyeToDepth3D(side: side)
+            return
+        }
         if didRestoreCustomShift {
             applyManualWindowShift()
         } else {
@@ -3521,6 +3575,9 @@ final class ViewStereoViewModel: ObservableObject {
                 self.rectifiedPreviewHeight = prevH
 
                 self.stereoReconstructionMode = .singleEyeDepth(side)
+                if let url = self.leftURL, let key = self.currentFolderItemKey(for: url) {
+                    self.browserStore.itemReconstructionModes[key] = .singleEyeDepth(side)
+                }
                 self.isSwapped = false
                 self.lastDisparitySamples = winSetup.samples
                 self.windowShiftX = 0.0
@@ -3868,6 +3925,9 @@ final class ViewStereoViewModel: ObservableObject {
         autoOptimalShiftX = originalTrueStereoWindowShiftX
         maxDisparityPercent = originalTrueStereoMaxDisparityPercent
         stereoReconstructionMode = .trueStereo
+        if let url = leftURL, let key = currentFolderItemKey(for: url) {
+            browserStore.itemReconstructionModes.removeValue(forKey: key)
+        }
         statusMessage = String(localized: "Restored to original stereo pair.")
         renderDisplayPreview()
     }
@@ -5172,6 +5232,7 @@ final class ViewStereoViewModel: ObservableObject {
         let restOpts = makeVintageRestorationOptions()
         let detailOpts = makeDetailRestorationOptions()
         let colorOpts = makeColorizationOptions()
+        let removeStamp = effectiveRemoveRedStamp()
         let colorMode = autoColorMode
         let removeNoise = effectiveRemoveUnilateralNoise
 
@@ -5338,7 +5399,7 @@ final class ViewStereoViewModel: ObservableObject {
 
                 var dispL = warpedPL
                 var dispR = warpedPR
-                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity {
+                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
                     if !detailOpts.isIdentity {
                         await MainActor.run {
                             if self.previewRenderGeneration == gen {
@@ -5362,6 +5423,7 @@ final class ViewStereoViewModel: ObservableObject {
                         toneOptions: restOpts,
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
+                        removeRedStamp: removeStamp,
                         progress: { p in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -5738,6 +5800,7 @@ final class ViewStereoViewModel: ObservableObject {
         let restOpts = makeVintageRestorationOptions()
         let detailOpts = makeDetailRestorationOptions()
         let colorOpts = makeColorizationOptions()
+        let removeStamp = effectiveRemoveRedStamp()
         previewRenderGeneration += 1
         let gen = previewRenderGeneration
         let showHeavyProgress = !detailOpts.isIdentity || !colorOpts.isIdentity
@@ -5753,7 +5816,7 @@ final class ViewStereoViewModel: ObservableObject {
             let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
                 var dispL = l
                 var dispR = r
-                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity {
+                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
                     let restored = Self.applyVintagePipeline(
                         left: dispL,
                         right: dispR,
@@ -5762,6 +5825,7 @@ final class ViewStereoViewModel: ObservableObject {
                         toneOptions: restOpts,
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
+                        removeRedStamp: removeStamp,
                         progress: { p in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -5845,6 +5909,7 @@ final class ViewStereoViewModel: ObservableObject {
             cardLeftMarginText: baseline?.cardLeftMarginText ?? "",
             cardRightMarginText: baseline?.cardRightMarginText ?? "",
             cardUseFilenameAsCaption: baseline?.cardUseFilenameAsCaption ?? false,
+            cardUniformSlotFill: baseline?.cardUniformSlotFill,
             isRestorationEnabled: baseline?.isRestorationEnabled ?? false,
             restorationPrintToneRaw: baseline?.restorationPrintToneRaw ?? VintagePrintTone.original.rawValue,
             restorationAutoLevel: baseline?.restorationAutoLevel ?? 0.0,
@@ -6106,6 +6171,7 @@ final class ViewStereoViewModel: ObservableObject {
             cardLeftMarginText: cardLeftMarginText,
             cardRightMarginText: cardRightMarginText,
             cardUseFilenameAsCaption: cardUseFilenameAsCaption,
+            cardUniformSlotFill: cardUniformSlotFill,
             isRestorationEnabled: isRestorationEnabled,
             restorationPrintToneRaw: restorationPrintTone.rawValue,
             restorationAutoLevel: restorationAutoLevel,
@@ -6139,6 +6205,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
         folderSettingsMap[key] = snap
         browserStore.adjustedItemKeys.insert(key)
+        syncBrowserReconstructionModes()
         hasUnsavedFolderSettings = true
     }
 
@@ -6149,6 +6216,7 @@ final class ViewStereoViewModel: ObservableObject {
             if let doc = WorkspaceFolderSettingsStore.load(from: root) {
                 folderSettingsMap = doc.items
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
+                syncBrowserReconstructionModes()
             }
         }
 
@@ -6194,6 +6262,7 @@ final class ViewStereoViewModel: ObservableObject {
         cardLeftMarginText = s.cardLeftMarginText
         cardRightMarginText = s.cardRightMarginText
         cardUseFilenameAsCaption = s.cardUseFilenameAsCaption
+        if let uniformFill = s.cardUniformSlotFill { cardUniformSlotFill = uniformFill }
 
         isApplyingRestorationBatch = true
         isRestorationEnabled = s.isRestorationEnabled
@@ -6245,6 +6314,7 @@ final class ViewStereoViewModel: ObservableObject {
             if !silent {
                 hasUnsavedFolderSettings = false
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
+                syncBrowserReconstructionModes()
                 syncBrowserOCRSearchIndex()
                 if hasLoadedImages && !isVideoLoaded {
                     currentItemBaselineSettings = snapshotCurrentItemSettings()
@@ -6851,6 +6921,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
         migrateLegacySidecarsIntoFolderSettings(folder: stdFolder)
         browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
+        syncBrowserReconstructionModes()
         syncBrowserOCRSearchIndex()
         ViewStereoSettings.shared.recordWorkspaceFolder(stdFolder)
         browserStore.setRootFolder(
@@ -6872,6 +6943,21 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     /// initialVerifications と items (手動確定値優先) からブラウザの OCR 全文検索インデックスを構築・同期する
+    private func syncBrowserReconstructionModes() {
+        var modes: [String: StereoReconstructionMode] = [:]
+        for (k, item) in folderSettingsMap {
+            if let raw = item.stereoReconstructionModeRaw,
+               let rec = StereoReconstructionMode(storageKey: raw),
+               rec != .trueStereo {
+                modes[k] = rec
+            }
+        }
+        if let url = leftURL, let key = currentFolderItemKey(for: url), stereoReconstructionMode != .trueStereo {
+            modes[key] = stereoReconstructionMode
+        }
+        browserStore.itemReconstructionModes = modes
+    }
+
     private func syncBrowserOCRSearchIndex() {
         var index: [String: String] = [:]
         for (key, rec) in initialVerificationsMap {

@@ -9,6 +9,7 @@ struct StereoCardWorkbenchView: View {
     @StateObject private var session: StereoWorkbenchSession
     @State private var splitRatio: CGFloat = 0.5
     @State private var hoveredGuide: WorkbenchGuideHandle? = nil
+    @State private var initialDisplayMode: StereoDisplayMode? = nil
     var onClose: () -> Void
 
     init(vm: ViewStereoViewModel, onClose: @escaping () -> Void = {}) {
@@ -49,9 +50,15 @@ struct StereoCardWorkbenchView: View {
                 await session.loadCurrentVMState()
             }
         }
+        .onAppear {
+            initialDisplayMode = vm.displayMode
+        }
         .onDisappear {
             if session.isDirty {
                 session.saveCurrentChangesToQueue()
+            }
+            if let savedMode = initialDisplayMode, vm.displayMode != savedMode {
+                vm.displayMode = savedMode
             }
         }
         .overlay(hiddenShortcutButtons)
@@ -532,17 +539,45 @@ struct StereoCardWorkbenchView: View {
 
             // 上アーチ
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
+                HStack(spacing: 4) {
                     Text("Top Arch")
                         .appSystemFont(size: 11, weight: .medium)
                         .foregroundColor(.secondary)
                     Spacer()
-                    Text(String(format: "%.0f%%", session.guideTopArchRatio * 100.0))
+                    Button {
+                        let next = max(0.0, ((session.guideTopArchRatio - 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideTopArchRatio = next
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideTopArchRatio <= 0.0)
+
+                    Text(String(format: "%.1f%%", session.guideTopArchRatio * 100.0))
                         .appSystemFont(size: 10.5, design: .monospaced)
+                        .frame(minWidth: 38, alignment: .trailing)
+
+                    Button {
+                        let next = min(0.45, ((session.guideTopArchRatio + 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideTopArchRatio = next
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideTopArchRatio >= 0.45)
                 }
                 Slider(
                     value: $session.guideTopArchRatio,
                     in: 0.0...0.45,
+                    step: 0.001,
                     onEditingChanged: { editing in
                         if !editing {
                             session.commitGuideMaskChange()
@@ -557,17 +592,45 @@ struct StereoCardWorkbenchView: View {
 
             // 下角丸
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
+                HStack(spacing: 4) {
                     Text("Bottom Round")
                         .appSystemFont(size: 11, weight: .medium)
                         .foregroundColor(.secondary)
                     Spacer()
-                    Text(String(format: "%.0f%%", session.guideBotRoundRatio * 100.0))
+                    Button {
+                        let next = max(0.0, ((session.guideBotRoundRatio - 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideBotRoundRatio = next
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideBotRoundRatio <= 0.0)
+
+                    Text(String(format: "%.1f%%", session.guideBotRoundRatio * 100.0))
                         .appSystemFont(size: 10.5, design: .monospaced)
+                        .frame(minWidth: 38, alignment: .trailing)
+
+                    Button {
+                        let next = min(0.20, ((session.guideBotRoundRatio + 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideBotRoundRatio = next
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideBotRoundRatio >= 0.20)
                 }
                 Slider(
                     value: $session.guideBotRoundRatio,
                     in: 0.0...0.20,
+                    step: 0.001,
                     onEditingChanged: { editing in
                         if !editing {
                             session.commitGuideMaskChange()

@@ -78,7 +78,7 @@
 /* Window Tab */
 "INTELLIGENT STEREO WINDOW" = "インテリジェント・ステレオウィンドウ";
 "Vision Saliency Subject Priority" = "Vision Saliency 主被写体優先";
-"Horizontal Shift (px)" = "水平シフト (px)";
+"Horizontal Shift (px)" = "ステレオウィンドウ (px)";
 "CARD FRAME STYLE" = "ステレオカード枠";
 "Card Frame" = "仕上げフレーム合成（元枠なし時）";
 "Rounded" = "角丸";
@@ -332,7 +332,7 @@
 "Use %@ Instead" = "%@画像で再変換";
 "Left" = "左";
 "Right" = "右";
-"Virtual Baseline (%)" = "仮想視差ベース (%)";
+"Virtual Baseline (%)" = "ステレオベース (%)";
 "Depth Gamma" = "深度ガンマ";
 "Estimating Depth & Generating 3D Stereo Pair..." = "AI 深度推定 ＆ 3D ステレオペアを生成中...";
 "Depth estimation failed." = "深度推定に失敗しました。";
@@ -632,3 +632,12 @@
 "Anaglyph / SBS" = "アナグリフ / SBS 切替";
 "Cutout Preview" = "ガイド重ね / 白背景切替";
 "Auto-saved" = "自動保存済み";
+
+"Mask Edit" = "マスク補正";
+"Edit Left/Right Card Crop Mask" = "元カードの左右写真切り抜き領域を手動補正";
+"Card mount is not used in the current display or export mode." = "現在の表示・書き出し設定では台紙は使用されません。";
+"Switch to StereoView" = "StereoView表示に切り替え";
+"Single-Eye AI 3D Reconstruction" = "片目から AI 3D再生成";
+"Reconstructed from Left image using AI 3D" = "左画像から AI 3D変換を適用中";
+"Reconstructed from Right image using AI 3D" = "右画像から AI 3D変換を適用中";
+"Converted from 2D photo using AI 3D" = "2D写真から AI 3D変換を適用中";

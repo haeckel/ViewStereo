@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.2.11-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.2.12-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,11 @@ Designed as the archival restoration and geometric alignment companion to **Spla
 ---
 
 ## 🚀 Key Features
+
+### 🥽 v0.2.12 New: Red Stamp Auto-Restoration & Single-Eye AI 3D Reconstruction
+- **赤スタンプ・検印の自動検出＆非破壊修復 (`StereoRedStampRemover`)**: 歴史的ステレオ写真の右下等に押された赤いスタンプ印・透かしを自動検出し、反対側の実写テクスチャから非破壊で自然に修復。
+- **片目からの AI 3D 再生成 (`Single-Eye AI 3D Reconstruction`)**: 片側の写真のみが破損・欠損している場合でも、左画像または右画像の単眼から AI 深度推定を用いて高品質な立体ペアを再生成可能に。
+- **インスペクター＆マスク補正 UI の洗練**: 元カードの左右写真切り抜き領域の手動補正導線、StereoView 表示へのワンクリック切り替え、ステレオベース／ステレオウィンドウの日本語表記を改善。
 
 ### 🥽 v0.2.11 New: DDColor-Large Core ML Export Tooling
 - **DDColor-Large Core ML 変換スクリプト追加 (`tools/export_ddcolor_large_coreml.py`)**: `StereoColorizer.swift` と完全互換の I/O（512×512 Lab L→ab）で DDColor-Large（ConvNeXt-Large）モデルを `.mlpackage` / `.mlmodelc` へ変換する開発ツールを追加。

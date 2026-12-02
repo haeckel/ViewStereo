@@ -713,12 +713,9 @@ extension StereoCardSegmenter {
         if topRyRatio < 0.01 {
             topRx = 0.0
             topRy = 0.0
-        } else if topRyRatio >= 0.20 {
-            topRx = 0.50
-            topRy = min(0.45, topRyRatio)
         } else {
-            topRx = min(0.48, max(0.08, topRyRatio * 1.35))
-            topRy = topRyRatio
+            topRx = min(0.50, max(0.08, topRyRatio * 1.35))
+            topRy = min(0.45, topRyRatio)
         }
 
         let botRx: Double

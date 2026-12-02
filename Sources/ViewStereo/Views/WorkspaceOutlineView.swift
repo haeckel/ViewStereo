@@ -129,6 +129,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         private var lastActiveItemID: String? = nil
         private var lastItemStatuses: [String: WorkspaceItemStatus] = [:]
         private var lastAdjustedItemKeys: Set<String> = []
+        private var lastReconstructionModes: [String: StereoReconstructionMode] = [:]
 
         private var isSyncingSelectionFromOutline = false
         private var isSyncingSelectionFromStore = false
@@ -163,19 +164,21 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 }
                 .store(in: &cancellables)
 
-            Publishers.Merge3(
+            Publishers.Merge4(
                 store.$activeItemID.dropFirst().map { _ in () },
                 store.$itemStatuses.dropFirst().map { _ in () },
-                store.$adjustedItemKeys.dropFirst().map { _ in () }
+                store.$adjustedItemKeys.dropFirst().map { _ in () },
+                store.$itemReconstructionModes.dropFirst().map { _ in () }
             )
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 guard let self, let outline = self.outlineView else { return }
                 let s = self.parent.store
-                if self.lastActiveItemID != s.activeItemID || self.lastItemStatuses != s.itemStatuses || self.lastAdjustedItemKeys != s.adjustedItemKeys {
+                if self.lastActiveItemID != s.activeItemID || self.lastItemStatuses != s.itemStatuses || self.lastAdjustedItemKeys != s.adjustedItemKeys || self.lastReconstructionModes != s.itemReconstructionModes {
                     self.lastActiveItemID = s.activeItemID
                     self.lastItemStatuses = s.itemStatuses
                     self.lastAdjustedItemKeys = s.adjustedItemKeys
+                    self.lastReconstructionModes = s.itemReconstructionModes
                     self.refreshVisibleRowStates(in: outline)
                 }
             }
@@ -208,6 +211,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 lastActiveItemID = store.activeItemID
                 lastItemStatuses = store.itemStatuses
                 lastAdjustedItemKeys = store.adjustedItemKeys
+                lastReconstructionModes = store.itemReconstructionModes
 
                 isSyncingExpansion = true
                 outline.reloadData()
@@ -222,10 +226,11 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 applyStoreSelection(to: outline)
             }
 
-            if lastActiveItemID != store.activeItemID || lastItemStatuses != store.itemStatuses || lastAdjustedItemKeys != store.adjustedItemKeys {
+            if lastActiveItemID != store.activeItemID || lastItemStatuses != store.itemStatuses || lastAdjustedItemKeys != store.adjustedItemKeys || lastReconstructionModes != store.itemReconstructionModes {
                 lastActiveItemID = store.activeItemID
                 lastItemStatuses = store.itemStatuses
                 lastAdjustedItemKeys = store.adjustedItemKeys
+                lastReconstructionModes = store.itemReconstructionModes
                 refreshVisibleRowStates(in: outline)
             }
         }
@@ -279,7 +284,8 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 let isActive = node.item.map { $0.id == store.activeItemID } ?? false
                 let status = node.item.flatMap { store.itemStatuses[$0.id] } ?? .idle
                 let isAdjusted = store.isNodeAdjusted(node)
-                cell.updateVisualState(isActive: isActive, status: status, isAdjusted: isAdjusted)
+                let recMode = store.nodeReconstructionMode(node)
+                cell.updateVisualState(isActive: isActive, status: status, isAdjusted: isAdjusted, reconstructionMode: recMode)
             }
         }
 
@@ -408,11 +414,13 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             let isActive = node.item.map { $0.id == parent.store.activeItemID } ?? false
             let status = node.item.flatMap { parent.store.itemStatuses[$0.id] } ?? .idle
             let isAdjusted = parent.store.isNodeAdjusted(node)
+            let recMode = parent.store.nodeReconstructionMode(node)
             cell.configure(
                 node: node,
                 isActive: isActive,
                 status: status,
                 isAdjusted: isAdjusted,
+                reconstructionMode: recMode,
                 isLargeText: parent.isLargeText
             )
             return cell
@@ -763,6 +771,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
     private let titleField = NSTextField(labelWithString: "")
     private let subtitleField = NSTextField(labelWithString: "")
     private let adjustedBadge = PillBadgeView()
+    private let depth3DBadge = PillBadgeView()
     private let lrBadge = PillBadgeView()
     private let outputBadge = PillBadgeView()
     private let statusPill = PillBadgeView()
@@ -794,6 +803,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         currentURL = nil
         thumbView.image = nil
         adjustedBadge.isHidden = true
+        depth3DBadge.isHidden = true
         warningHoverView.resetHover()
     }
 
@@ -874,7 +884,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
             textStack.translatesAutoresizingMaskIntoConstraints = false
             addSubview(textStack)
 
-            let rightAccessoryStack = NSStackView(views: [adjustedBadge, lrBadge, statusPill, spinner, warningHoverView])
+            let rightAccessoryStack = NSStackView(views: [adjustedBadge, depth3DBadge, lrBadge, statusPill, spinner, warningHoverView])
             rightAccessoryStack.orientation = .horizontal
             rightAccessoryStack.spacing = 4
             rightAccessoryStack.alignment = .centerY
@@ -902,12 +912,13 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         case .largeThumbnail:
             thumbView.imageScaling = .scaleProportionallyUpOrDown
             addSubview(adjustedBadge)
+            addSubview(depth3DBadge)
             addSubview(lrBadge)
             addSubview(statusPill)
             addSubview(spinner)
             addSubview(warningHoverView)
 
-            let overlayBadges = NSStackView(views: [adjustedBadge, lrBadge, statusPill, spinner, warningHoverView])
+            let overlayBadges = NSStackView(views: [adjustedBadge, depth3DBadge, lrBadge, statusPill, spinner, warningHoverView])
             overlayBadges.orientation = .horizontal
             overlayBadges.spacing = 4
             overlayBadges.alignment = .centerY
@@ -930,7 +941,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         }
     }
 
-    func configure(node: WorkspaceBrowserNode, isActive: Bool, status: WorkspaceItemStatus, isAdjusted: Bool, isLargeText: Bool) {
+    func configure(node: WorkspaceBrowserNode, isActive: Bool, status: WorkspaceItemStatus, isAdjusted: Bool, reconstructionMode: StereoReconstructionMode, isLargeText: Bool) {
         let fontScale: CGFloat = isLargeText ? 1.2 : 1.0
         titleField.stringValue = node.displayName
 
@@ -948,6 +959,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
             outputBadge.isHidden = !node.isOutputFolder
             activeBar.isHidden = true
             adjustedBadge.isHidden = true
+            depth3DBadge.isHidden = true
             return
         }
 
@@ -973,7 +985,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         } else {
             lrBadge.isHidden = true
         }
-        updateVisualState(isActive: isActive, status: status, isAdjusted: isAdjusted)
+        updateVisualState(isActive: isActive, status: status, isAdjusted: isAdjusted, reconstructionMode: reconstructionMode)
 
         if currentURL != node.url {
             thumbnailOp?.cancel()
@@ -995,7 +1007,12 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         }
     }
 
-    func updateVisualState(isActive: Bool, status: WorkspaceItemStatus, isAdjusted: Bool = false) {
+    func updateVisualState(
+        isActive: Bool,
+        status: WorkspaceItemStatus,
+        isAdjusted: Bool = false,
+        reconstructionMode: StereoReconstructionMode = .trueStereo
+    ) {
         activeBar.isHidden = !isActive
         layer?.backgroundColor = isActive
             ? NSColor(calibratedRed: 0.96, green: 0.66, blue: 0.18, alpha: 0.14).cgColor
@@ -1012,6 +1029,30 @@ final class WorkspaceOutlineCellView: NSTableCellView {
             adjustedBadge.toolTip = String(localized: "Adjusted (ViewStereo_Settings.json)")
         } else {
             adjustedBadge.isHidden = true
+        }
+
+        switch reconstructionMode {
+        case .singleEyeDepth(let side):
+            depth3DBadge.isHidden = false
+            let label = side == .left ? "L→3D" : "R→3D"
+            depth3DBadge.configure(
+                text: label,
+                color: NSColor(calibratedRed: 0.16, green: 0.85, blue: 0.78, alpha: 1.0),
+                showDot: false
+            )
+            depth3DBadge.toolTip = side == .left
+                ? String(localized: "Reconstructed from Left image using AI 3D")
+                : String(localized: "Reconstructed from Right image using AI 3D")
+        case .fullFrame2DDepth:
+            depth3DBadge.isHidden = false
+            depth3DBadge.configure(
+                text: "2D→3D",
+                color: NSColor(calibratedRed: 0.16, green: 0.85, blue: 0.78, alpha: 1.0),
+                showDot: false
+            )
+            depth3DBadge.toolTip = String(localized: "Converted from 2D photo using AI 3D")
+        case .trueStereo:
+            depth3DBadge.isHidden = true
         }
 
         spinner.stopAnimation(nil)

@@ -654,12 +654,21 @@ struct ContentView: View {
                     topBeforeAfterButton
                 }
             }
+            .layoutPriority(1)
+
+            Spacer(minLength: 0)
 
             if !vm.statusMessage.isEmpty {
                 Text(vm.statusMessage)
                     .appSystemFont(size: 11, weight: .medium, design: .monospaced)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 260, alignment: .trailing)
+            }
+
+            if vm.hasOriginalCardMount {
+                topMaskEditButton
             }
         }
         .padding(.horizontal, 14)
@@ -724,6 +733,38 @@ struct ContentView: View {
         .disabled(!canCompare)
         .opacity(canCompare ? 1.0 : 0.40)
         .customTooltip(String(localized: "Compare Before / After Restoration"))
+    }
+
+    private var topMaskEditButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                vm.isWorkbenchMode = true
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "wand.and.stars.inverse")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("Mask Edit")
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .fixedSize()
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.brightBlue.opacity(0.85))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color.brightBlue, lineWidth: 1)
+            )
+            .shadow(color: Color.brightBlue.opacity(0.35), radius: 4, x: 0, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(vm.isProcessing)
+        .opacity(vm.isProcessing ? 0.5 : 1.0)
+        .customTooltip(String(localized: "Edit Left/Right Card Crop Mask"))
     }
 
     @ViewBuilder
@@ -1946,6 +1987,69 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder((isDepthMode ? Color.brightTeal : Color.brightAmber).opacity(0.45), lineWidth: 1)
                     )
+                } else if vm.workspaceMode == .stereoRestore && vm.hasLoadedImages {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    vm.convertSingleEyeToDepth3D(side: .left)
+                                } label: {
+                                    Label(String(localized: "Convert Left"), systemImage: "l.square")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.brightTeal)
+                                .disabled(vm.isProcessing)
+
+                                Button {
+                                    vm.convertSingleEyeToDepth3D(side: .right)
+                                } label: {
+                                    Label(String(localized: "Convert Right"), systemImage: "r.square")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.brightTeal)
+                                .disabled(vm.isProcessing)
+                            }
+
+                            HStack(spacing: 6) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(.secondary)
+                                Text(settings.preferredDepthEngine.shortLabel)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .lineLimit(1)
+                                Spacer()
+                                SettingsLink {
+                                    Label(String(localized: "Model Settings…"), systemImage: "gearshape")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundColor(.brightBlue)
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.brightTeal)
+                            Text("Single-Eye AI 3D Reconstruction")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.9))
+                        }
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+                    )
                 }
             }
             .padding(10)
@@ -2331,6 +2435,45 @@ struct ContentView: View {
             isExpanded: $vm.isCardMountSectionExpanded
         ) {
             VStack(alignment: .leading, spacing: 10) {
+                if !isCardActive {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(.brightAmber)
+                            Text(LocalizedStringKey("Card mount is not used in the current display or export mode."))
+                                .appSystemFont(size: 10.5, weight: .medium)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                vm.displayMode = .stereoviewCard
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(LocalizedStringKey("Switch to StereoView"))
+                                    .appSystemFont(size: 10.5, weight: .semibold)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(.brightBlue)
+                    }
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.brightAmber.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color.brightAmber.opacity(0.28), lineWidth: 1)
+                    )
+                }
+
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Mount Style")
@@ -2342,23 +2485,6 @@ struct ContentView: View {
                                 .appSystemFont(size: 10, weight: .semibold)
                                 .foregroundColor(.brightBlue)
                         }
-                    }
-                    if vm.hasOriginalCardMount {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                vm.isWorkbenchMode = true
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "wand.and.stars.inverse")
-                                Text("1-Click Mask Edit")
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(.brightBlue)
-                        .disabled(vm.isProcessing)
                     }
                     Picker("Mount Style", selection: $vm.cardMountPreset) {
                         ForEach(StereoCardMountPreset.allCases) { preset in
@@ -2404,6 +2530,13 @@ struct ContentView: View {
                         }
                         .labelsHidden()
                     }
+
+                    Toggle("余白幅を統一（枠にフィット / Aspect Fill）", isOn: $vm.cardUniformSlotFill)
+                        .appSystemFont(size: 11.5)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(.brightBlue)
+                        .disabled(vm.isProcessing)
                 }
 
                 Divider().opacity(0.3)
@@ -2557,6 +2690,13 @@ struct ContentView: View {
                     }
 
                     Toggle("Remove Unilateral Noise & Dust", isOn: $vm.removeUnilateralNoise)
+                        .appSystemFont(size: 11.5)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(.brightPink)
+                        .disabled(vm.isProcessing)
+
+                    Toggle("赤いスタンプ自動除去 (ステレオ修復・試作)", isOn: $vm.removeRedStamp)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
                         .controlSize(.small)
@@ -2868,24 +3008,6 @@ struct ContentView: View {
                         .toggleStyle(.switch)
                         .tint(.brightPurple)
                         .disabled(vm.stereoCardMode == .off)
-
-                    if vm.hasOriginalCardMount && vm.stereoCardMode != .off {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                vm.isWorkbenchMode = true
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "wand.and.stars.inverse")
-                                Text("1-Click Mask Edit")
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(.brightPurple)
-                        .disabled(vm.isProcessing)
-                    }
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Card Frame")

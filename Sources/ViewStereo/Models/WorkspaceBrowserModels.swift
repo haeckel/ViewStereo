@@ -508,6 +508,8 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
     /// 手動調整済みの相対キー一覧（ViewStereo_Settings.json に保存されているアイテム）
     @Published var adjustedItemKeys: Set<String> = []
+    /// 各アイテムの再構成モード（片目3D変換など）の相対キーマップ
+    @Published var itemReconstructionModes: [String: StereoReconstructionMode] = [:]
     /// OCR テキスト検索用インデックス（相対キー -> 小文字化統合テキスト）
     var ocrSearchTextsByKey: [String: String] = [:] {
         didSet {
@@ -743,6 +745,13 @@ final class WorkspaceBrowserStore: ObservableObject {
         guard !node.isDirectory, let root = rootFolder else { return false }
         guard let key = WorkspaceFolderSettingsStore.relativeKey(for: node.url, in: root) else { return false }
         return adjustedItemKeys.contains(key)
+    }
+
+    /// ノードの再構成モード（片目3D変換など）を返す
+    func nodeReconstructionMode(_ node: WorkspaceBrowserNode) -> StereoReconstructionMode {
+        guard !node.isDirectory, let root = rootFolder else { return .trueStereo }
+        guard let key = WorkspaceFolderSettingsStore.relativeKey(for: node.url, in: root) else { return .trueStereo }
+        return itemReconstructionModes[key] ?? .trueStereo
     }
 
     private func filterNodes(_ nodes: [WorkspaceBrowserNode], query: String, warnOnly: Bool) -> [WorkspaceBrowserNode] {

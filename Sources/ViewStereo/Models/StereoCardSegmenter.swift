@@ -7213,6 +7213,7 @@ struct StereoCardMountConfig: Equatable, Sendable {
     var useFilenameAsCaption: Bool = false
     var sourceFilename: String = ""
     var preservedArchFromAI: Bool = false
+    var uniformSlotFill: Bool = false
 
     /// 印字すべきテキスト（OCR抽出または手動入力）が存在するかどうか
     var hasPrintableText: Bool {
@@ -7379,18 +7380,43 @@ enum StereoCardMountRenderer {
         let slotW = max(32, availTotalW / 2)
         let slotH = max(32, cardH - topMarginPx - bottomMarginPx)
 
-        // SBS表示のアスペクト比・全構図を100%維持（拡大クロップによる切断をゼロに抑える Aspect Fit 配置）
+        // SBS表示のアスペクト比・全構図を維持（Aspect Fit）するか、スロット枠に合わせて余白を統一（Aspect Fill）するかを決定
         let printAspect = Double(printWidth) / Double(printHeight)
         let slotAspect = Double(slotW) / Double(slotH)
 
+        let srcCropX: Int
+        let srcCropY: Int
+        let srcCropW: Int
+        let srcCropH: Int
         let dstPrintW: Int
         let dstPrintH: Int
-        if printAspect > slotAspect {
+
+        if config.uniformSlotFill {
             dstPrintW = slotW
-            dstPrintH = max(16, Int((Double(slotW) / printAspect).rounded()))
-        } else {
             dstPrintH = slotH
-            dstPrintW = max(16, Int((Double(slotH) * printAspect).rounded()))
+            if printAspect > slotAspect {
+                srcCropH = printHeight
+                srcCropW = max(16, min(printWidth, Int((Double(printHeight) * slotAspect).rounded())))
+                srcCropX = (printWidth - srcCropW) / 2
+                srcCropY = 0
+            } else {
+                srcCropW = printWidth
+                srcCropH = max(16, min(printHeight, Int((Double(printWidth) / slotAspect).rounded())))
+                srcCropX = 0
+                srcCropY = (printHeight - srcCropH) / 2
+            }
+        } else {
+            srcCropX = 0
+            srcCropY = 0
+            srcCropW = printWidth
+            srcCropH = printHeight
+            if printAspect > slotAspect {
+                dstPrintW = slotW
+                dstPrintH = max(16, Int((Double(slotW) / printAspect).rounded()))
+            } else {
+                dstPrintH = slotH
+                dstPrintW = max(16, Int((Double(slotH) * printAspect).rounded()))
+            }
         }
 
         let centerX = cardW / 2
@@ -7413,21 +7439,40 @@ enum StereoCardMountRenderer {
         )
 
         // 3. 左右プリントの変倍 & 実輪郭（または指定カット）貼付合成
-        let scaledL = resizeBilinearRGB(leftRGB, sw: printWidth, sh: printHeight, dw: dstPrintW, dh: dstPrintH)
-        let scaledR = resizeBilinearRGB(rightRGB, sw: printWidth, sh: printHeight, dw: dstPrintW, dh: dstPrintH)
+        let croppedL = (srcCropW == printWidth && srcCropH == printHeight)
+            ? leftRGB
+            : cropRectRGB(leftRGB, sw: printWidth, sh: printHeight, x0: srcCropX, y0: srcCropY, cw: srcCropW, ch: srcCropH)
+        let croppedR = (srcCropW == printWidth && srcCropH == printHeight)
+            ? rightRGB
+            : cropRectRGB(rightRGB, sw: printWidth, sh: printHeight, x0: srcCropX, y0: srcCropY, cw: srcCropW, ch: srcCropH)
+        let scaledL = resizeBilinearRGB(croppedL, sw: srcCropW, sh: srcCropH, dw: dstPrintW, dh: dstPrintH)
+        let scaledR = resizeBilinearRGB(croppedR, sw: srcCropW, sh: srcCropH, dw: dstPrintW, dh: dstPrintH)
         let scaledAlphaMask: [UInt8]? = (printAlphaMask.flatMap { mask in
             guard mask.count >= printWidth * printHeight else { return nil }
-            return resizeBilinearMask8(mask, sw: printWidth, sh: printHeight, dw: dstPrintW, dh: dstPrintH)
+            let croppedMask = (srcCropW == printWidth && srcCropH == printHeight)
+                ? mask
+                : cropRectMask8(mask, sw: printWidth, sh: printHeight, x0: srcCropX, y0: srcCropY, cw: srcCropW, ch: srcCropH)
+            return resizeBilinearMask8(croppedMask, sw: srcCropW, sh: srcCropH, dw: dstPrintW, dh: dstPrintH)
         })
         let combineWithParametric = (config.printCutStyle != .autoFromPreset)
 
-        let cutStyle: StereoCardPrintCutStyle = (config.printCutStyle == .autoFromPreset)
-            ? effectivePreset.defaultPrintCutStyle
-            : config.printCutStyle
+        let hasPreservedOriginalMask = (mountContext != nil) && (config.preservedArchFromAI || scaledAlphaMask != nil)
+        let cutStyle: StereoCardPrintCutStyle
+        if config.printCutStyle == .autoFromPreset {
+            if effectivePreset == .autoSampleColor && !hasPreservedOriginalMask {
+                // 元カードの色を継承モードで元枠がない（2D写真・通常SBS・矩形クロップ等）場合はスクエア（直角）
+                cutStyle = .square
+            } else {
+                cutStyle = effectivePreset.defaultPrintCutStyle
+            }
+        } else {
+            cutStyle = config.printCutStyle
+        }
+        let useAIArch = (config.printCutStyle == .autoFromPreset) && hasPreservedOriginalMask
         let archParams = resolveArchParams(
             cutStyle: cutStyle,
             aiArchParams: mountContext?.archParams,
-            useAIArch: config.printCutStyle == .autoFromPreset && mountContext != nil
+            useAIArch: useAIArch
         )
 
         pastePrintOntoMount(
@@ -8573,6 +8618,39 @@ enum StereoCardMountRenderer {
                         let val = (v00 * (1 - ax) + v10 * ax) * (1 - ay) + (v01 * (1 - ax) + v11 * ax) * ay
                         d[dRow + x] = UInt8(min(255, max(0, Int(val + 0.5))))
                     }
+                }
+            }
+        }
+        return dst
+    }
+
+    private static func cropRectRGB(_ src: [UInt8], sw: Int, sh: Int, x0: Int, y0: Int, cw: Int, ch: Int) -> [UInt8] {
+        guard cw > 0, ch > 0, x0 >= 0, y0 >= 0, x0 + cw <= sw, y0 + ch <= sh else { return src }
+        var dst = [UInt8](repeating: 0, count: cw * ch * 3)
+        let rowBytes = cw * 3
+        src.withUnsafeBytes { sRaw in
+            dst.withUnsafeMutableBytes { dRaw in
+                guard let sBase = sRaw.baseAddress, let dBase = dRaw.baseAddress else { return }
+                for y in 0..<ch {
+                    let sOff = ((y0 + y) * sw + x0) * 3
+                    let dOff = y * rowBytes
+                    memcpy(dBase.advanced(by: dOff), sBase.advanced(by: sOff), rowBytes)
+                }
+            }
+        }
+        return dst
+    }
+
+    private static func cropRectMask8(_ src: [UInt8], sw: Int, sh: Int, x0: Int, y0: Int, cw: Int, ch: Int) -> [UInt8] {
+        guard cw > 0, ch > 0, x0 >= 0, y0 >= 0, x0 + cw <= sw, y0 + ch <= sh else { return src }
+        var dst = [UInt8](repeating: 0, count: cw * ch)
+        src.withUnsafeBytes { sRaw in
+            dst.withUnsafeMutableBytes { dRaw in
+                guard let sBase = sRaw.baseAddress, let dBase = dRaw.baseAddress else { return }
+                for y in 0..<ch {
+                    let sOff = (y0 + y) * sw + x0
+                    let dOff = y * cw
+                    memcpy(dBase.advanced(by: dOff), sBase.advanced(by: sOff), cw)
                 }
             }
         }
