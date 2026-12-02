@@ -250,7 +250,6 @@ final class StereoWorkbenchSession: ObservableObject {
             .store(in: &cancellables)
 
         vm.$windowShiftX
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
                 guard let self, abs(self.windowShiftX - val) > 1e-4 else { return }
                 self.windowShiftX = val

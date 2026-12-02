@@ -27,13 +27,16 @@ struct StereoCardWorkbenchView: View {
                 // 左メイン領域（同時分割／Card／Window）
                 workbenchCanvasArea
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
                     .background(Color(red: 0.08, green: 0.08, blue: 0.09))
 
                 Divider().opacity(0.35)
 
                 // 右インスペクター（Anti-Jitter 固定幅）
                 workbenchInspectorPanel
-                    .frame(width: 325)
+                    .frame(width: 325, alignment: .topLeading)
+                    .layoutPriority(2)
+                    .clipped()
                     .background(Color(red: 0.11, green: 0.11, blue: 0.13))
             }
 
@@ -409,7 +412,7 @@ struct StereoCardWorkbenchView: View {
     // MARK: - Right Inspector Panel (Anti-Jitter)
 
     private var workbenchInspectorPanel: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 // Section 1: STEREO WINDOW
                 stereoWindowSection
@@ -432,8 +435,10 @@ struct StereoCardWorkbenchView: View {
                 // Shortcuts quick reference
                 shortcutsHintCard
             }
+            .frame(width: 325 - 24, alignment: .topLeading)
             .padding(12)
         }
+        .frame(width: 325, alignment: .topLeading)
     }
 
     private var shortcutsHintCard: some View {

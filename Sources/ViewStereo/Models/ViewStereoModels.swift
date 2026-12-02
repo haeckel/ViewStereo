@@ -5006,7 +5006,8 @@ final class ViewStereoViewModel: ObservableObject {
         let rw = rectifiedPreviewWidth
         let rh = rectifiedPreviewHeight
         let tx = windowShiftX
-        let sx = Double(rw) / Double(imageWidth)
+        let baseW = (stereoReconstructionMode.isDepthSynthesized && cachedBaseW > 0) ? cachedBaseW : imageWidth
+        let sx = Double(rw) / Double(baseW)
         let dxL = Int((-0.5 * tx * sx).rounded())
         let dxR = Int((+0.5 * tx * sx).rounded())
 
@@ -5154,7 +5155,7 @@ final class ViewStereoViewModel: ObservableObject {
     private func runNextPreviewWarp() {
         guard isAligned else { return }
 
-        if lastRectResult == nil && stereoReconstructionMode.isDepthSynthesized {
+        if stereoReconstructionMode.isDepthSynthesized {
             guard let rL = rectifiedPreviewLeftRGB,
                   let rR = rectifiedPreviewRightRGB,
                   rectifiedPreviewWidth > 0,
@@ -5518,7 +5519,7 @@ final class ViewStereoViewModel: ObservableObject {
            alignedRightRGB != nil {
             return true
         }
-        if lastRectResult == nil && stereoReconstructionMode.isDepthSynthesized {
+        if stereoReconstructionMode.isDepthSynthesized {
             guard let fullL = cachedSynthFullLeftRGB,
                   let fullR = cachedSynthFullRightRGB,
                   cachedBaseW > 0,
