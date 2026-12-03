@@ -1031,6 +1031,7 @@ final class ViewStereoViewModel: ObservableObject {
             UserDefaults.standard.set(useCoreMLCardSegmentation, forKey: "VS.useCoreMLCardSegmentation")
         }
     }
+    @Published var latestCardSegReport: SegV3GateReport? = nil
     @Published var frameStyle: StereoFrameStyle = .off {
         didSet {
             UserDefaults.standard.set(frameStyle.rawValue, forKey: "VS.frameStyle")
@@ -2060,6 +2061,10 @@ final class ViewStereoViewModel: ObservableObject {
                 let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
                 if cardMode != .off,
                    var card = Self.extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
+                    let segReport = StereoCardSegmenter.shared.latestGateReport
+                    Task { @MainActor in
+                        self.latestCardSegReport = segReport
+                    }
                     if Task.isCancelled { return nil }
                     var mountCtx = StereoCardSegmenter.shared.currentMountContext
                     if let ov = pendingMaskOverride, let baseCtx = mountCtx {

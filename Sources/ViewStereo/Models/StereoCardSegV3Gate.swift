@@ -53,11 +53,18 @@ struct SegV3GateReport: Codable, Sendable {
     let modelVersion: String
     let decision: SegV3GateDecision
     let usedSAM2Fallback: Bool
+    let usedSAM3Fallback: Bool
     let v3InferenceMs: Double
     let totalElapsedMs: Double
     let tier1: SegV3Tier1Metrics
     let tier2: SegV3Tier2Metrics
     let tier3: SegV3Tier3Metrics?
+
+    var engineDisplayName: String {
+        if usedSAM3Fallback { return "SAM 3" }
+        if usedSAM2Fallback { return "SAM 2.1" }
+        return "Seg v3"
+    }
 }
 
 struct SegV3SAMSeedHints: Sendable {

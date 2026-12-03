@@ -530,6 +530,31 @@ struct StereoCardWorkbenchView: View {
             .tint(session.isDirectGuideMaskActive ? .green : .secondary)
             .controlSize(.small)
 
+            // SAM 3 による自動再検出
+            Button {
+                session.runSAM3Redetect()
+            } label: {
+                HStack(spacing: 5) {
+                    if session.isInferring {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: "sparkles.rectangle.stack")
+                    }
+                    Text("Re-detect with SAM 3")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(.brightAmber)
+            .controlSize(.small)
+            .disabled(session.isInferring || !session.isSAM3Available)
+            .customTooltip(
+                session.isSAM3Available
+                    ? String(localized: "Re-detect left/right photo regions using SAM 3 (\"photo\" prompt)")
+                    : String(localized: "SAM 3 models not found in Application Support/ViewStereo/Models/")
+            )
+
             Toggle(isOn: $session.lockEqualGuideWidth) {
                 Text("Lock Equal Width")
                     .appSystemFont(size: 11)

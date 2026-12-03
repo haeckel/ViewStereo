@@ -365,6 +365,59 @@ final class StereoCardSegmenter: @unchecked Sendable {
         }
         let tPipelineStart = CFAbsoluteTimeGetCurrent()
 
+        if StereoCardSAM3Fallback.shared.segmentationMode == .primary && StereoCardSAM3Fallback.shared.isAvailable {
+            let cleanSAM = neutralizeRedWatermarkForSegmentation(
+                rgb: rgb, width: width, height: height, fallbackCGImage: baseCGImage
+            )
+            if let sam3 = StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cleanSAM.cgImage) {
+                let sam3Crop = finalizeExtractedPair(
+                    rgb: rgb,
+                    segRGB: cleanSAM.rgb,
+                    width: width,
+                    height: height,
+                    finalMaskL: sam3.maskL,
+                    finalMaskR: sam3.maskR,
+                    probL: sam3.probL,
+                    probR: sam3.probR,
+                    mw: sam3.width,
+                    mh: sam3.height,
+                    mountAnalysis: mountAnalysis,
+                    mode: mode
+                )
+                let totMs = (CFAbsoluteTimeGetCurrent() - tPipelineStart) * 1000.0
+                let dummyTier1 = SegV3Tier1Metrics(
+                    passed: true, reasons: ["SAM3Primary"],
+                    areaLPct: 0, areaRPct: 0, lrSymmetry: 1,
+                    fragL: 0, fragR: 0, xOverlapRatio: 0, yDiffRatio: 0,
+                    solidityL: 1, solidityR: 1, aspectRealL: 1, aspectRealR: 1,
+                    cxOrderValid: true
+                )
+                let dummyTier2 = SegV3Tier2Metrics(
+                    status: .pass, reasons: ["SAM3Primary"],
+                    coreConfidence: (sam3.scoreL + sam3.scoreR) * 0.5,
+                    boundaryLow75Ratio: 0, boundaryMargin35Ratio: 0,
+                    boundaryNormEntropy: 0, lrConfusionRatio: 0
+                )
+                let rep = SegV3GateReport(
+                    modelVersion: "sam3",
+                    decision: .pass,
+                    usedSAM2Fallback: false,
+                    usedSAM3Fallback: true,
+                    v3InferenceMs: 0,
+                    totalElapsedMs: totMs,
+                    tier1: dummyTier1,
+                    tier2: dummyTier2,
+                    tier3: nil
+                )
+                lock.lock()
+                _latestGateReport = rep
+                lock.unlock()
+                NSLog("[StereoCardSegV3] decision=Pass sam3_primary=1 tot=%.1fms (scoreL=%.3f, scoreR=%.3f)",
+                      totMs, sam3.scoreL, sam3.scoreR)
+                return sam3Crop
+            }
+        }
+
         do {
             var pixelBuffer: CVPixelBuffer?
             let attrs: [CFString: Any] = [
@@ -572,29 +625,59 @@ final class StereoCardSegmenter: @unchecked Sendable {
                     var finalProbL: [Float]? = raw.probL
                     var finalProbR: [Float]? = raw.probR
                     var mw = W, mh = H
-                    if let refined = refineWithSAM21Tiny(
-                        cgImage: cleanSAM.cgImage,
-                        rgb: cleanSAM.rgb,
-                        cardRGB: prelimRGB,
-                        barrier: mountAnalysis?.barrier,
-                        srcW: width,
-                        srcH: height,
-                        boxL: roughBoxL,
-                        boxR: roughBoxR,
-                        refMaskL: raw.ccMaskL,
-                        refMaskR: raw.ccMaskR,
-                        probPhoto: probPhotoV3,
-                        splitX: raw.splitX,
-                        refW: W,
-                        refH: H,
-                        v3SeedHints: hints
-                    ) {
-                        finalMaskL = refined.maskL
-                        finalMaskR = refined.maskR
-                        finalProbL = refined.probL
-                        finalProbR = refined.probR
-                        mw = refined.w
-                        mh = refined.h
+                    var sam2Applied = false
+                    var sam3Applied = false
+
+                    // Tier1 不合格（U-Net 粗ボックスが信頼できない重度失敗）時は、ボックス不要の SAM 3 を優先試行
+                    if !tier1.passed,
+                       StereoCardSAM3Fallback.shared.isAutoFallbackEnabled,
+                       StereoCardSAM3Fallback.shared.isAvailable,
+                       let sam3 = StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cleanSAM.cgImage) {
+                        finalMaskL = sam3.maskL
+                        finalMaskR = sam3.maskR
+                        finalProbL = sam3.probL
+                        finalProbR = sam3.probR
+                        mw = sam3.width
+                        mh = sam3.height
+                        sam3Applied = true
+                    }
+
+                    if !sam3Applied {
+                        if let refined = refineWithSAM21Tiny(
+                            cgImage: cleanSAM.cgImage,
+                            rgb: cleanSAM.rgb,
+                            cardRGB: prelimRGB,
+                            barrier: mountAnalysis?.barrier,
+                            srcW: width,
+                            srcH: height,
+                            boxL: roughBoxL,
+                            boxR: roughBoxR,
+                            refMaskL: raw.ccMaskL,
+                            refMaskR: raw.ccMaskR,
+                            probPhoto: probPhotoV3,
+                            splitX: raw.splitX,
+                            refW: W,
+                            refH: H,
+                            v3SeedHints: hints
+                        ) {
+                            finalMaskL = refined.maskL
+                            finalMaskR = refined.maskR
+                            finalProbL = refined.probL
+                            finalProbR = refined.probR
+                            mw = refined.w
+                            mh = refined.h
+                            sam2Applied = true
+                        } else if StereoCardSAM3Fallback.shared.isAutoFallbackEnabled,
+                                  StereoCardSAM3Fallback.shared.isAvailable,
+                                  let sam3 = StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cleanSAM.cgImage) {
+                            finalMaskL = sam3.maskL
+                            finalMaskR = sam3.maskR
+                            finalProbL = sam3.probL
+                            finalProbR = sam3.probR
+                            mw = sam3.width
+                            mh = sam3.height
+                            sam3Applied = true
+                        }
                     }
 
                     let samCrop = finalizeExtractedPair(
@@ -615,7 +698,8 @@ final class StereoCardSegmenter: @unchecked Sendable {
                     let rep = SegV3GateReport(
                         modelVersion: "v3",
                         decision: .fallback,
-                        usedSAM2Fallback: true,
+                        usedSAM2Fallback: sam2Applied,
+                        usedSAM3Fallback: sam3Applied,
                         v3InferenceMs: v3InferMs,
                         totalElapsedMs: totMs,
                         tier1: tier1,
@@ -625,7 +709,8 @@ final class StereoCardSegmenter: @unchecked Sendable {
                     lock.lock()
                     _latestGateReport = rep
                     lock.unlock()
-                    NSLog("[StereoCardSegV3] decision=Fallback sam2=1 v3=%.2fms tot=%.1fms T1=%d(%@) T2=%@(%@) T3=%@",
+                    NSLog("[StereoCardSegV3] decision=Fallback sam2=%d sam3=%d v3=%.2fms tot=%.1fms T1=%d(%@) T2=%@(%@) T3=%@",
+                          sam2Applied ? 1 : 0, sam3Applied ? 1 : 0,
                           v3InferMs, totMs, tier1.passed ? 1 : 0, tier1.reasons.joined(separator: ";"),
                           tier2.status.rawValue, tier2.reasons.joined(separator: ";"),
                           tier3Metrics?.reasons.joined(separator: ";") ?? "-")
@@ -675,6 +760,7 @@ final class StereoCardSegmenter: @unchecked Sendable {
                             modelVersion: "v3",
                             decision: finalDecision,
                             usedSAM2Fallback: false,
+                            usedSAM3Fallback: false,
                             v3InferenceMs: v3InferMs,
                             totalElapsedMs: totMs,
                             tier1: tier1,

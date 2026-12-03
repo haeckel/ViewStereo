@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var isShowingUpdateSheet = false
     @State private var isHoveringWelcomeIcon = false
     @State private var isShowingBatchSettingsPopover = false
+    @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
 
     private var inspectorWidth: CGFloat {
         settings.useLargeTextMode ? 450 : 400
@@ -3008,6 +3009,48 @@ struct ContentView: View {
                         .toggleStyle(.switch)
                         .tint(.brightPurple)
                         .disabled(vm.stereoCardMode == .off)
+
+                    if vm.useCoreMLCardSegmentation && vm.stereoCardMode != .off && StereoCardSAM3Fallback.shared.isAvailable {
+                        HStack(spacing: 6) {
+                            Text("SAM 3")
+                                .appSystemFont(size: 11, weight: .semibold)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Picker("SAM 3 Mode", selection: $sam3ModeRaw) {
+                                ForEach(SAM3SegmentationMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode.rawValue)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if vm.useCoreMLCardSegmentation && vm.stereoCardMode != .off,
+                       let report = vm.latestCardSegReport {
+                        let badgeColor: Color = report.usedSAM3Fallback
+                            ? .brightAmber
+                            : (report.usedSAM2Fallback ? .brightBlue : .brightPurple)
+                        HStack(spacing: 6) {
+                            Text("Engine")
+                                .appSystemFont(size: 10, weight: .medium)
+                                .foregroundColor(.secondary)
+                            Text(report.engineDisplayName)
+                                .appSystemFont(size: 10, weight: .bold, design: .monospaced)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule().fill(badgeColor.opacity(0.85))
+                                )
+                            Spacer()
+                            Text("\(Int(report.totalElapsedMs.rounded())) ms")
+                                .appSystemFont(size: 10, weight: .medium, design: .monospaced)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.top, 2)
+                    }
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Card Frame")

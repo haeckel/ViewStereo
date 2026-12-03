@@ -9,7 +9,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.2.13",
+        fallbackVersion: "0.2.14",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -338,6 +338,8 @@ struct AppSettingsView: View {
 }
 
 private struct AIModelsSettingsTab: View {
+    @StateObject private var sam3Downloader = SAM3ModelDownloader()
+    @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
@@ -492,6 +494,91 @@ private struct AIModelsSettingsTab: View {
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+
+                // MARK: - Optional High-Precision Segmentation (SAM 3)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles.rectangle.stack")
+                            .font(.title3)
+                            .foregroundColor(.brightAmber)
+                            .frame(width: 28)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Optional High-Precision Segmentation (SAM 3)")
+                                .font(.headline)
+                            HStack(spacing: 6) {
+                                Text("~1.69 GB · SAM License")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                if let licenseURL = URL(string: "https://huggingface.co/heypatkay/solume-sam3-coreml/blob/main/sam3/LICENSE") {
+                                    Link("License", destination: licenseURL)
+                                        .font(.caption)
+                                }
+                            }
+                        }
+
+                        Spacer()
+
+                        if sam3Downloader.isInstalled {
+                            Text("Installed")
+                                .font(.system(.caption, design: .rounded).bold())
+                                .foregroundColor(.brightTeal)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.brightTeal.opacity(0.14)))
+                        }
+                    }
+
+                    if sam3Downloader.isDownloading {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProgressView(value: sam3Downloader.progress)
+                                .tint(.brightAmber)
+                            Text(sam3Downloader.statusText)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    } else if sam3Downloader.isInstalled {
+                        HStack {
+                            Picker("SAM 3 Mode", selection: $sam3ModeRaw) {
+                                ForEach(SAM3SegmentationMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode.rawValue)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: 260)
+                            Spacer()
+                            Button("Delete", role: .destructive) {
+                                sam3Downloader.deleteModels()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    } else {
+                        HStack {
+                            Text("Used as high-precision fallback when StereoCardSeg / SAM 2.1 fails, or via Workbench \"Re-detect with SAM 3\".")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Button("Download (~1.69 GB)") {
+                                sam3Downloader.downloadModels()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.brightAmber)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if let err = sam3Downloader.errorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+                .onAppear {
+                    sam3Downloader.refreshStatus()
+                }
             }
             .padding(18)
         }

@@ -737,6 +737,147 @@ final class StereoWorkbenchSession: ObservableObject {
         }
     }
 
+    var isSAM3Available: Bool {
+        StereoCardSAM3Fallback.shared.isAvailable
+    }
+
+    /// SAM 3 (`"photo"` プロンプト) で現在のカードを再検出し、左右マスクとガイド枠を更新する
+    func runSAM3Redetect() {
+        guard !isInferring,
+              isSAM3Available,
+              let ctx = vm.currentMountContext else { return }
+
+        let targetW = max(1, maskW)
+        let targetH = max(1, maskH)
+        let cardRGB = ctx.cardRGB
+        let cardW = ctx.cardWidth
+        let cardH = ctx.cardHeight
+
+        pushCurrentSnapshot()
+        isDirectGuideMaskActive = false
+        isInferring = true
+        statusBanner = (String(localized: "Detecting photo regions with SAM 3..."), false)
+
+        inferenceTask?.cancel()
+        inferenceTask = Task {
+            let res = await Task.detached(priority: .userInitiated) { () -> StereoCardSAM3Fallback.PairMaskResult? in
+                guard cardW > 0, cardH > 0, cardRGB.count >= cardW * cardH * 3 else { return nil }
+                var rgba = [UInt8](repeating: 255, count: cardW * cardH * 4)
+                for i in 0..<(cardW * cardH) {
+                    rgba[i * 4 + 0] = cardRGB[i * 3 + 0]
+                    rgba[i * 4 + 1] = cardRGB[i * 3 + 1]
+                    rgba[i * 4 + 2] = cardRGB[i * 3 + 2]
+                }
+                let data = Data(rgba)
+                guard let provider = CGDataProvider(data: data as CFData),
+                      let cgImage = CGImage(
+                        width: cardW,
+                        height: cardH,
+                        bitsPerComponent: 8,
+                        bitsPerPixel: 32,
+                        bytesPerRow: cardW * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                        provider: provider,
+                        decode: nil,
+                        shouldInterpolate: true,
+                        intent: .defaultIntent
+                      ) else {
+                    return nil
+                }
+                return StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cgImage)
+            }.value
+
+            guard !Task.isCancelled else { return }
+
+            guard let sam3 = res else {
+                await MainActor.run {
+                    self.isInferring = false
+                    self.statusBanner = (String(localized: "SAM 3 could not detect left/right photos"), true)
+                }
+                return
+            }
+
+            // 288x288 の確率マップを現在の maskW x maskH へバイリニア補間
+            func resizeMask(srcProb: [Float], srcW: Int, srcH: Int, dstW: Int, dstH: Int) -> (mask: [Bool], prob: [Float], box: InteractivePromptBox?) {
+                var outProb = [Float](repeating: 0, count: dstW * dstH)
+                var outMask = [Bool](repeating: false, count: dstW * dstH)
+                var minX = dstW, minY = dstH, maxX = -1, maxY = -1
+
+                for y in 0..<dstH {
+                    let sy = (Double(y) + 0.5) * Double(srcH) / Double(dstH) - 0.5
+                    let y0 = max(0, min(srcH - 1, Int(floor(sy))))
+                    let y1 = max(0, min(srcH - 1, y0 + 1))
+                    let fy = Float(max(0.0, min(1.0, sy - Double(y0))))
+                    for x in 0..<dstW {
+                        let sx = (Double(x) + 0.5) * Double(srcW) / Double(dstW) - 0.5
+                        let x0 = max(0, min(srcW - 1, Int(floor(sx))))
+                        let x1 = max(0, min(srcW - 1, x0 + 1))
+                        let fx = Float(max(0.0, min(1.0, sx - Double(x0))))
+
+                        let p00 = srcProb[y0 * srcW + x0]
+                        let p10 = srcProb[y0 * srcW + x1]
+                        let p01 = srcProb[y1 * srcW + x0]
+                        let p11 = srcProb[y1 * srcW + x1]
+                        let p0 = p00 + (p10 - p00) * fx
+                        let p1 = p01 + (p11 - p01) * fx
+                        let p = p0 + (p1 - p0) * fy
+
+                        let idx = y * dstW + x
+                        outProb[idx] = p
+                        if p > 0.5 {
+                            outMask[idx] = true
+                            if x < minX { minX = x }
+                            if x > maxX { maxX = x }
+                            if y < minY { minY = y }
+                            if y > maxY { maxY = y }
+                        }
+                    }
+                }
+
+                let box: InteractivePromptBox?
+                if maxX >= minX && maxY >= minY {
+                    box = InteractivePromptBox(
+                        normMinX: Double(minX) / Double(max(1, dstW)),
+                        normMinY: Double(minY) / Double(max(1, dstH)),
+                        normMaxX: Double(maxX + 1) / Double(max(1, dstW)),
+                        normMaxY: Double(maxY + 1) / Double(max(1, dstH))
+                    )
+                } else {
+                    box = nil
+                }
+                return (outMask, outProb, box)
+            }
+
+            let resL = resizeMask(srcProb: sam3.probL, srcW: sam3.width, srcH: sam3.height, dstW: targetW, dstH: targetH)
+            let resR = resizeMask(srcProb: sam3.probR, srcW: sam3.width, srcH: sam3.height, dstW: targetW, dstH: targetH)
+
+            await MainActor.run {
+                self.isInferring = false
+                self.currentMaskL = resL.mask
+                self.currentProbL = resL.prob
+                self.currentMaskR = resR.mask
+                self.currentProbR = resR.prob
+                if let bL = resL.box {
+                    self.baseAnchorBoxL = bL
+                    self.effectiveBoxL = bL
+                    self.hasCustomBoxL = true
+                }
+                if let bR = resR.box {
+                    self.baseAnchorBoxR = bR
+                    self.effectiveBoxR = bR
+                    self.hasCustomBoxR = true
+                }
+                self.lastElapsedMs = sam3.elapsedMs
+                self.isDirty = true
+                self.statusBanner = (String(format: "SAM 3 Re-detect OK (%d ms)", Int(sam3.elapsedMs.rounded())), false)
+                self.rebuildCardPreview()
+                self.updateStereoPreview()
+                self.syncMaskToViewModel()
+            }
+        }
+    }
+
     func rerunBothSidesInference() {
         guard let cache = embeddingCache else { return }
         let boxL = baseAnchorBoxL
