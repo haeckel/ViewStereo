@@ -410,6 +410,25 @@ private struct BrowserBottomActionBar: View {
                 .disabled(vm.isBatchRunning)
             }
 
+            if vm.workspaceMode == .stereoRestore && vm.workspaceRootFolder != nil && !vm.isBatchRunning {
+                Button {
+                    vm.startManualAutoRestore(selectedOnly: batchCount > 0)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wand.and.stars")
+                        Text(batchCount > 0
+                             ? "選択項目を一括自動復元 (\(batchCount)件)"
+                             : "フォルダ全件を一括自動復元")
+                            .appSystemFont(size: 11.5, weight: .bold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.brightAmber)
+                .disabled(vm.isRunningInitialVerification || vm.isProcessing)
+            }
+
             if vm.isBatchRunning {
                 Button {
                     vm.cancelBatchProcessing()
@@ -426,25 +445,6 @@ private struct BrowserBottomActionBar: View {
                 .tint(.palestineRed)
             } else {
                 VStack(spacing: 6) {
-                    if vm.workspaceMode == .stereoRestore {
-                        Button {
-                            vm.startStereoVerificationFromBrowser()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.shield.fill")
-                                Text(verifyButtonTitle(itemCount: batchCount, selectionCount: selectedCount))
-                                    .appSystemFont(size: 11, weight: .semibold)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.brightAmber)
-                        .disabled(batchCount == 0 || vm.isProcessing)
-                        .customTooltip(String(localized: "Check stereo alignment & warnings without exporting") + " (⇧⌘V)")
-                    }
-
                     let is2D3D = vm.workspaceMode == .convert2DTo3D
                     let isBatchDisabled = batchCount == 0 || vm.isProcessing
                     let btnGradient: [Color] = is2D3D

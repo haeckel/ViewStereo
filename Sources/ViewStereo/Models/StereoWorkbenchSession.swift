@@ -147,6 +147,7 @@ final class StereoWorkbenchSession: ObservableObject {
     private var stereoRenderTask: Task<Void, Never>? = nil
 
     private var currentLoadedItem: StereoBatchItem? = nil
+    private var loadedImageURL: URL? = nil
     private var cancellables = Set<AnyCancellable>()
 
     init(vm: ViewStereoViewModel) {
@@ -200,8 +201,18 @@ final class StereoWorkbenchSession: ObservableObject {
             .sink { [weak self] newURL in
                 guard let self else { return }
                 if let url = newURL {
-                    if self.isDirty && !self.currentFileName.isEmpty && self.currentFileName != url.lastPathComponent {
-                        self.saveCurrentChangesToQueue()
+                    if self.loadedImageURL != nil && self.loadedImageURL != url {
+                        if self.isDirty {
+                            self.saveCurrentChangesToQueue()
+                        }
+                        // 画像切替直後に前の画像の枠・状態・プレビューが次の画像へ漏れ出さないよう即時リセット
+                        self.isDirty = false
+                        self.loadedImageURL = nil
+                        self.isLoadingCard = true
+                        self.renderedCardImage = nil
+                        self.renderedStereoImage = nil
+                        self.guideTopArchRatio = 0.0
+                        self.guideBotRoundRatio = 0.0
                     }
                     self.currentFileName = url.lastPathComponent
                 }
@@ -274,6 +285,7 @@ final class StereoWorkbenchSession: ObservableObject {
         }
 
         isLoadingCard = false
+        loadedImageURL = vm.leftURL
 
         isPreparingEmbedding = true
         let cardW = max(1, ctx.cardWidth)
@@ -428,7 +440,7 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     func saveCurrentChangesToQueue() {
-        guard let ctx = vm.currentMountContext, let url = vm.leftURL else { return }
+        guard let ctx = vm.currentMountContext, let url = loadedImageURL else { return }
         let overrides = currentDirectOverrides()
         let baseSet = vm.snapshotCurrentItemSettings()
 
@@ -454,6 +466,7 @@ final class StereoWorkbenchSession: ObservableObject {
             vm.folderSettingsMap[relKey] = itemSettings
             vm.browserStore.adjustedItemKeys.insert(relKey)
             vm.saveWorkspaceFolderSettings()
+            StereoPreviewCache.invalidate(folderURL: root, relKey: relKey)
         }
 
         // 3. 現在アクティブな画像であれば、フル解像度マスクとアライメント・アナグリフをメインウィンドウに即時適用

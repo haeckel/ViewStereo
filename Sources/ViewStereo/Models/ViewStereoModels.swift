@@ -727,6 +727,10 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var folderSettingsMap: [String: FolderItemSettings] = [:]
     @Published var initialVerificationsMap: [String: InitialStereoVerificationRecord] = [:]
     @Published var isRunningInitialVerification: Bool = false
+    @Published var initialVerificationCompletedCount: Int = 0
+    @Published var initialVerificationTotalCount: Int = 0
+    @Published var initialVerificationCurrentFile: String = ""
+    @Published var isBlockingInitialVerification: Bool = false
     @Published var initialVerificationProgressText: String = ""
     private var initialVerificationTask: Task<Void, Never>? = nil
     @Published var hasUnsavedFolderSettings: Bool = false
@@ -1141,6 +1145,8 @@ final class ViewStereoViewModel: ObservableObject {
         let restorationActive = isRestorationEnabled && (
             !appliedRestorationOptions.isIdentity
             || !appliedDetailOptions.isIdentity
+            || removeRedStamp
+            || removeUnilateralNoise
         )
         return restorationActive || hasActiveColorization
     }
@@ -2011,6 +2017,9 @@ final class ViewStereoViewModel: ObservableObject {
         let interp = interpretationOverride ?? (workspaceMode == .convert2DTo3D ? .force2D : inputInterpretation)
         statusMessage = "Loading image..."
 
+        let cacheRootFolder = (!isWorkbenchMode && restoredFolderSettings?.maskGuideOverride == nil) ? workspaceRootFolder : nil
+        let cacheRelKey = cacheRootFolder.flatMap { WorkspaceFolderSettingsStore.relativeKey(for: url, in: $0) }
+
         currentImageLoadTask = Task {
             struct LoadedSingleResult: Sendable {
                 let left: [UInt8]
@@ -2025,10 +2034,30 @@ final class ViewStereoViewModel: ObservableObject {
                 let preservedArch: Bool
                 let mountCtx: StereoCardSegmenter.OriginalCardMountContext?
                 let is2DPhoto: Bool
+                let cachedMeta: StereoPreviewCache.Metadata?
             }
 
             let loaded = await Task.detached(priority: .userInitiated) { () -> LoadedSingleResult? in
                 if Task.isCancelled { return nil }
+                if let cRoot = cacheRootFolder,
+                   let cKey = cacheRelKey,
+                   let cached = StereoPreviewCache.load(folderURL: cRoot, relKey: cKey) {
+                    return LoadedSingleResult(
+                        left: cached.leftRGB,
+                        right: cached.rightRGB,
+                        width: cached.metadata.width,
+                        height: cached.metadata.height,
+                        prevL: cached.leftRGB,
+                        prevR: cached.rightRGB,
+                        prevW: cached.metadata.width,
+                        prevH: cached.metadata.height,
+                        isContainerStereo: false,
+                        preservedArch: cached.metadata.preservedArch,
+                        mountCtx: nil,
+                        is2DPhoto: false,
+                        cachedMeta: cached.metadata
+                    )
+                }
                 // 1. MPO / Apple 空間写真 HEIC のマルチフレームステレオコンテナを優先判定
                 if interp != .force2D, let (lPair, rPair, pw0, ph0) = Self.loadStereoPairFromContainer(url: url) {
                     if Task.isCancelled { return nil }
@@ -2037,7 +2066,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: lPair, right: rPair, width: pw0, height: ph0,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: true, preservedArch: false, mountCtx: nil, is2DPhoto: false
+                        isContainerStereo: true, preservedArch: false, mountCtx: nil, is2DPhoto: false, cachedMeta: nil
                     )
                 }
 
@@ -2053,7 +2082,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true
+                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cachedMeta: nil
                     )
                 }
 
@@ -2100,7 +2129,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: card.leftRGB, right: card.rightRGB, width: card.width, height: card.height,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: card.preservedArch, mountCtx: mountCtx, is2DPhoto: false
+                        isContainerStereo: false, preservedArch: card.preservedArch, mountCtx: mountCtx, is2DPhoto: false, cachedMeta: nil
                     )
                 }
 
@@ -2111,7 +2140,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true
+                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cachedMeta: nil
                     )
                 }
 
@@ -2131,7 +2160,7 @@ final class ViewStereoViewModel: ObservableObject {
                 return LoadedSingleResult(
                     left: tmpL, right: tmpR, width: w, height: h,
                     prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                    isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: false
+                    isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: false, cachedMeta: nil
                 )
             }.value
 
@@ -2219,7 +2248,26 @@ final class ViewStereoViewModel: ObservableObject {
             }
             let forceAutoAlign = pendingForceAutoAlignOnLoad
             pendingForceAutoAlignOnLoad = false
-            if autoAlignOnLoad || forceAutoAlign {
+            if let loadedUnwrapped = loaded, let cMeta = loadedUnwrapped.cachedMeta {
+                alignedLeftRGB = loadedUnwrapped.left
+                alignedRightRGB = loadedUnwrapped.right
+                croppedWidth = cMeta.width
+                croppedHeight = cMeta.height
+                previewAlignedLeftRGB = loadedUnwrapped.prevL
+                previewAlignedRightRGB = loadedUnwrapped.prevR
+                previewCroppedWidth = loadedUnwrapped.prevW
+                previewCroppedHeight = loadedUnwrapped.prevH
+                windowShiftX = cMeta.windowShiftX
+                isSwapped = cMeta.isSwapped
+                verticalRMSE = cMeta.verticalRMSE
+                maxDisparityPercent = cMeta.disparityRangePercent
+                isAligned = true
+                isProcessing = false
+                workspaceItemStatuses[url.path] = .completed
+                statusMessage = String(format: "Cached preview (%dx%d)", cMeta.width, cMeta.height)
+                currentItemBaselineSettings = snapshotCurrentItemSettings()
+                renderDisplayPreview()
+            } else if autoAlignOnLoad || forceAutoAlign {
                 runAutoAlignment()
             } else {
                 if let savedShift = pendingRestoredWindowShiftX {
@@ -6945,7 +6993,65 @@ final class ViewStereoViewModel: ObservableObject {
         } else {
             statusMessage = "Workspace: \(stdFolder.lastPathComponent)"
         }
-        scheduleDifferentialInitialVerification(in: stdFolder)
+        let settingsFileURL = stdFolder.appendingPathComponent(WorkspaceFolderSettingsStore.filename)
+        let hasExistingSettingsFile = FileManager.default.fileExists(atPath: settingsFileURL.path)
+        if hasExistingSettingsFile {
+            // 既存設定があるフォルダのみ、保存済みステータスをファイルブラウザへ反映（自動一括復元は走らせない）
+            syncExistingVerificationStatuses(in: stdFolder)
+        }
+    }
+
+    /// 既存設定ファイルがあるフォルダの保存済み検証ステータスだけをファイルブラウザへ即時反映する
+    private func syncExistingVerificationStatuses(in folder: URL) {
+        let stdFolder = folder.standardizedFileURL
+        let pairingMode = effectiveBrowserPairingMode
+        let includeSub = batchIncludeSubfolders
+        let outFolder = batchOutputFolder
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let allItems = await Task.detached(priority: .utility) {
+                WorkspaceScanner.collectBatchItems(
+                    from: [],
+                    rootFolder: stdFolder,
+                    pairingMode: pairingMode,
+                    includeSubfolders: includeSub,
+                    customOutputFolder: outFolder
+                ).filter { !$0.isVideo }
+            }.value
+            guard self.workspaceRootFolder?.standardizedFileURL == stdFolder else { return }
+            for item in allItems {
+                guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: stdFolder),
+                      let existing = self.initialVerificationsMap[relKey] else { continue }
+                switch existing.statusKind {
+                case "ok":
+                    self.workspaceItemStatuses[item.id] = .completed
+                case "warning":
+                    self.workspaceItemStatuses[item.id] = .warning(existing.warningMessage ?? String(localized: "Warning"))
+                case "error":
+                    self.workspaceItemStatuses[item.id] = .failed(existing.warningMessage ?? String(localized: "Error"))
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// 手動ボタンからフォルダ全件または選択項目の一括自動復元を実行する（完了まで全画面操作ブロック）
+    func startManualAutoRestore(selectedOnly: Bool) {
+        guard let folder = workspaceRootFolder, !isRunningInitialVerification, !isBatchRunning else { return }
+        let targetURLs: Set<URL>? = selectedOnly
+            ? Set(resolveSelectedBatchItems().map { $0.leftURL.standardizedFileURL })
+            : nil
+        scheduleDifferentialInitialVerification(in: folder, targetURLs: targetURLs, blocking: true)
+    }
+
+    func cancelInitialVerification() {
+        initialVerificationTask?.cancel()
+        initialVerificationTask = nil
+        isRunningInitialVerification = false
+        isBlockingInitialVerification = false
+        initialVerificationProgressText = ""
+        initialVerificationCurrentFile = ""
     }
 
     /// initialVerifications と items (手動確定値優先) からブラウザの OCR 全文検索インデックスを構築・同期する
@@ -6991,7 +7097,7 @@ final class ViewStereoViewModel: ObservableObject {
     /// フォルダを開いた際、初期検証未実施のステレオファイルのみをバックグラウンドで静かに検証し、
     /// ViewStereo_Settings.json の initialVerifications（別枠・不変）に保存する。
     /// ユーザーが画像読み込み・ワークベンチ編集・一括処理を行っている間は自動的に一時停止する。
-    private func scheduleDifferentialInitialVerification(in folder: URL) {
+    private func scheduleDifferentialInitialVerification(in folder: URL, targetURLs: Set<URL>? = nil, blocking: Bool = false) {
         initialVerificationTask?.cancel()
         let stdFolder = folder.standardizedFileURL
         let pairingMode = effectiveBrowserPairingMode
@@ -7025,6 +7131,15 @@ final class ViewStereoViewModel: ObservableObject {
             // 未検証または OCR 未抽出のアイテムだけを差分対象にする
             var pendingItems: [(item: StereoBatchItem, relKey: String, ocrOnly: Bool)] = []
             for item in allItems {
+                if let targets = targetURLs {
+                    if targets.contains(item.leftURL.standardizedFileURL) {
+                        guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: stdFolder) else {
+                            continue
+                        }
+                        pendingItems.append((item, relKey, false))
+                    }
+                    continue
+                }
                 guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: stdFolder) else {
                     continue
                 }
@@ -7049,16 +7164,23 @@ final class ViewStereoViewModel: ObservableObject {
 
             guard !pendingItems.isEmpty else {
                 self.isRunningInitialVerification = false
+                self.isBlockingInitialVerification = false
                 self.initialVerificationProgressText = ""
+                self.initialVerificationCurrentFile = ""
                 return
             }
 
             self.isRunningInitialVerification = true
+            self.isBlockingInitialVerification = blocking
             let total = pendingItems.count
+            self.initialVerificationTotalCount = total
+            self.initialVerificationCompletedCount = 0
             var dirtySinceLastSave = 0
 
             for (idx, entry) in pendingItems.enumerated() {
                 if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != stdFolder { break }
+                self.initialVerificationCompletedCount = idx
+                self.initialVerificationCurrentFile = entry.item.leftURL.lastPathComponent
 
                 // 一括処理・動画書き出し中のみ一時停止し、手動設定やワークベンチ操作中はバックグラウンドで継続する
                 while !Task.isCancelled &&
@@ -7187,6 +7309,23 @@ final class ViewStereoViewModel: ObservableObject {
                             ?? (out.salvageAdvisory.shouldShowSalvagePrompt ? (out.salvageAdvisory.mismatchReasonText ?? String(localized: "Stereo Salvage Recommended")) : nil)
                         let statusKind = (warnMsg != nil) ? "warning" : "ok"
                         let didAutoSwap = out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic
+                        let cacheMeta = StereoPreviewCache.Metadata(
+                            width: out.prevCW,
+                            height: out.prevCH,
+                            windowShiftX: out.windowDecision.optimalShiftX,
+                            isSwapped: didAutoSwap,
+                            preservedArch: loaded.preservedArch,
+                            verticalRMSE: out.rectRes.verticalRMSEPixels,
+                            disparityRangePercent: out.dispRangePct,
+                            savedAt: Date()
+                        )
+                        StereoPreviewCache.save(
+                            folderURL: stdFolder,
+                            relKey: relKey,
+                            leftRGB: out.prevWarpedL,
+                            rightRGB: out.prevWarpedR,
+                            metadata: cacheMeta
+                        )
                         return InitialStereoVerificationRecord(
                             verifiedAt: Date(),
                             statusKind: statusKind,
@@ -7246,7 +7385,10 @@ final class ViewStereoViewModel: ObservableObject {
                 self.saveWorkspaceFolderSettings(silent: true)
             }
             self.isRunningInitialVerification = false
+            self.isBlockingInitialVerification = false
+            self.initialVerificationCompletedCount = total
             self.initialVerificationProgressText = ""
+            self.initialVerificationCurrentFile = ""
         }
     }
 

@@ -369,7 +369,8 @@ final class StereoCardSegmenter: @unchecked Sendable {
             let cleanSAM = neutralizeRedWatermarkForSegmentation(
                 rgb: rgb, width: width, height: height, fallbackCGImage: baseCGImage
             )
-            if let sam3 = StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cleanSAM.cgImage) {
+            if let sam3 = StereoCardSAM3Fallback.shared.detectStereoPair(cgImage: cleanSAM.cgImage),
+               sam3.scoreL >= 0.60, sam3.scoreR >= 0.60 {
                 let sam3Crop = finalizeExtractedPair(
                     rgb: rgb,
                     segRGB: cleanSAM.rgb,
@@ -1996,28 +1997,21 @@ final class StereoCardSegmenter: @unchecked Sendable {
                 let botOuterMean = (botRatios[0] + botRatios[1]) * 0.5
                 let botAllMean = botRatios.reduce(0.0, +) * 0.25
                 if hasUpperArch {
-                    let hasSymmetricBotRound = (botOuterMin >= 0.40 && botOuterMean >= 0.52 && botAllMean >= 0.45)
+                    // 深いドームアーチ (topRyRatio >= 0.34) は下部が必ず90度直角（明るい床を台紙と誤認するのを防ぐ）
+                    let hasSymmetricBotRound = (archParams.topRyRatio < 0.34 && botOuterMin >= 0.40 && botOuterMean >= 0.52 && botAllMean >= 0.45)
                     if hasSymmetricBotRound,
                        let measured = Self.measureOuterCornerArchShapeRGB(leftRGB: fullOutL, rightRGB: fullOutR, width: cw, height: ch, cardRGB: bgB, isTop: false),
                        measured.rxRatio >= 0.06 && measured.ryRatio >= 0.05 {
-                        archParams.botRxRatio = min(0.24, measured.rxRatio)
-                        archParams.botRyRatio = min(0.18, measured.ryRatio)
+                        archParams.botRxRatio = min(0.26, measured.rxRatio)
+                        archParams.botRyRatio = min(0.22, measured.ryRatio)
                     } else {
                         archParams.botRxRatio = 0.0
                         archParams.botRyRatio = 0.0
                     }
                 } else {
-                    let botSquare = botOuterMean < 0.30
-                    if botSquare {
-                        archParams.botRxRatio = 0.0
-                        archParams.botRyRatio = 0.0
-                    } else if let measured = Self.measureOuterCornerArchShapeRGB(leftRGB: fullOutL, rightRGB: fullOutR, width: cw, height: ch, cardRGB: bgB, isTop: false) {
-                        archParams.botRxRatio = min(0.24, measured.rxRatio)
-                        archParams.botRyRatio = min(0.18, measured.ryRatio)
-                    } else {
-                        archParams.botRxRatio = 0.0
-                        archParams.botRyRatio = 0.0
-                    }
+                    // 上部が矩形（アーチなし）のカードは下部も90度直角を維持
+                    archParams.botRxRatio = 0.0
+                    archParams.botRyRatio = 0.0
                 }
             } else {
                 archParams.botRxRatio = 0.0
@@ -2026,8 +2020,8 @@ final class StereoCardSegmenter: @unchecked Sendable {
 
             let finalTopRx = (archParams.topRxRatio < 0.03 || archParams.topRyRatio < 0.03) ? 0.0 : min(0.50, archParams.topRxRatio)
             let finalTopRy = (archParams.topRxRatio < 0.03 || archParams.topRyRatio < 0.03) ? 0.0 : min(0.45, archParams.topRyRatio)
-            let finalBotRx = (archParams.botRxRatio < 0.04 || archParams.botRyRatio < 0.04) ? 0.0 : min(0.24, archParams.botRxRatio)
-            let finalBotRy = (archParams.botRxRatio < 0.04 || archParams.botRyRatio < 0.04) ? 0.0 : min(0.18, archParams.botRyRatio)
+            let finalBotRx = (archParams.botRxRatio < 0.04 || archParams.botRyRatio < 0.04) ? 0.0 : min(0.26, archParams.botRxRatio)
+            let finalBotRy = (archParams.botRxRatio < 0.04 || archParams.botRyRatio < 0.04) ? 0.0 : min(0.22, archParams.botRyRatio)
             let finalTopExp = max(2.0, min(3.5, archParams.topArchExp))
             archParams = ArchShapeParams(
                 topRxRatio: finalTopRx,

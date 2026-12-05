@@ -9,7 +9,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.2.14",
+        fallbackVersion: "0.2.15",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -340,6 +340,7 @@ struct AppSettingsView: View {
 private struct AIModelsSettingsTab: View {
     @StateObject private var sam3Downloader = SAM3ModelDownloader()
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
+    @State private var previewCacheBytes: Int64 = 0
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
@@ -578,7 +579,36 @@ private struct AIModelsSettingsTab: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
                 .onAppear {
                     sam3Downloader.refreshStatus()
+                    previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
                 }
+
+                // MARK: - プレビューキャッシュ管理
+                HStack(spacing: 12) {
+                    Image(systemName: "internaldrive")
+                        .font(.title3)
+                        .foregroundColor(.secondary)
+                        .frame(width: 28)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("プレビューキャッシュ")
+                            .font(.headline)
+                        Text("一括自動復元で生成された低解像度 L/R キャッシュ: \(ByteCountFormatter.string(fromByteCount: previewCacheBytes, countStyle: .file))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button("プレビューキャッシュを削除", role: .destructive) {
+                        StereoPreviewCache.clearAll()
+                        previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(previewCacheBytes == 0)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
             }
             .padding(18)
         }

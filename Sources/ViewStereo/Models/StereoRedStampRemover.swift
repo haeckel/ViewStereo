@@ -73,7 +73,7 @@ enum StereoRedStampRemover {
                 let rbExcess = (r - b) - baseRB
 
                 // 赤スタンプ条件：基準セピアより明確に赤が強く、かつ純粋な黄・緑ではない
-                if rgExcess >= 16 && rbExcess >= 10 && r > g + 14 && r > 60 {
+                if rgExcess >= 12 && rbExcess >= 8 && r > g + 11 && r > 55 {
                     // 黄色寄り（Gが高くBだけ低い）を除外するため、GとBのバランスを確認
                     let gbDiff = g - b
                     if gbDiff < (r - g) {
@@ -84,29 +84,57 @@ enum StereoRedStampRemover {
             }
         }
 
-        // 検出数が極端に少ない場合はスタンプなしと判定（誤検出防止）
-        let minRequiredPixels = max(40, pixelCount / 4000)
+        // 検出数が極端に少ない場合はスタンプなしと判定（誤検出防止・右下隅の小面積スタンプにも対応）
+        let minRequiredPixels = max(25, pixelCount / 10000)
         guard rawCount >= minRequiredPixels else {
             return Result(left: leftRGB, right: rightRGB, detectedPixelCount: 0, estimatedDisparityX: 0)
         }
 
-        // 3. ステレオ整合性チェック：左画像の同じ右下エリアにも同程度の赤がある場合は「本物の赤い被写体」とみなしてスキップ
-        var leftRedCount = 0
+        // 3. 局所ステレオ整合性チェック（手彩色ドレス等への誤爆防止）：
+        //    左画像の同一行・視差探索範囲内にも同程度の赤があるピクセルは「本物の赤い被写体」として除外し、
+        //    右画像にしか存在しない片側赤スタンプのみを抽出する。
+        let stereoSearchX = max(20, min(80, width / 10))
+        var leftRedRowPrefix = [Int](repeating: 0, count: width + 1)
+        var filteredCount = 0
+
         for y in roiY0..<height {
             let rowOffset = y * width
+            var hasCandidateInRow = false
             for x in roiX0..<width {
+                if rawMask[rowOffset + x] != 0 {
+                    hasCandidateInRow = true
+                    break
+                }
+            }
+            guard hasCandidateInRow else { continue }
+
+            // 左画像のこの行の赤ピクセル累積和を作成（O(W) で高速判定）
+            leftRedRowPrefix[0] = 0
+            for x in 0..<width {
                 let idx = (rowOffset + x) * 3
                 let r = Int(leftRGB[idx])
                 let g = Int(leftRGB[idx + 1])
                 let b = Int(leftRGB[idx + 2])
                 let rgExcess = (r - g) - baseRG
                 let rbExcess = (r - b) - baseRB
-                if rgExcess >= 16 && rbExcess >= 10 && r > g + 14 && r > 60 && (g - b) < (r - g) {
-                    leftRedCount += 1
+                let isLeftRed = (rgExcess >= 10 && rbExcess >= 6 && r > g + 9 && r > 50 && (g - b) < (r - g)) ? 1 : 0
+                leftRedRowPrefix[x + 1] = leftRedRowPrefix[x] + isLeftRed
+            }
+
+            for x in roiX0..<width {
+                if rawMask[rowOffset + x] == 0 { continue }
+                let lx0 = max(0, x - stereoSearchX)
+                let lx1 = min(width - 1, x + stereoSearchX)
+                let leftRedNearby = leftRedRowPrefix[lx1 + 1] - leftRedRowPrefix[lx0]
+                if leftRedNearby >= 4 {
+                    // 左右両方にある赤い被写体（手彩色ドレス等）なので保護
+                    rawMask[rowOffset + x] = 0
+                } else {
+                    filteredCount += 1
                 }
             }
         }
-        if leftRedCount > (rawCount * 45) / 100 {
+        guard filteredCount >= minRequiredPixels else {
             return Result(left: leftRGB, right: rightRGB, detectedPixelCount: 0, estimatedDisparityX: 0)
         }
 

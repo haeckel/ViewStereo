@@ -93,6 +93,70 @@ struct ContentView: View {
             }
             }
         }
+        .overlay {
+            if vm.isBlockingInitialVerification {
+                ZStack {
+                    Color.black.opacity(0.68)
+                        .ignoresSafeArea()
+
+                    VStack(spacing: 14) {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .controlSize(.regular)
+                            Text("一括自動復元を実行中...")
+                                .appSystemFont(size: 15, weight: .bold)
+                                .foregroundColor(.white)
+                        }
+
+                        Text("全てのファイルの復元作業が終了するまで、他の操作はできません。")
+                            .appSystemFont(size: 12)
+                            .foregroundColor(.white.opacity(0.85))
+                            .multilineTextAlignment(.center)
+
+                        let total = max(1, vm.initialVerificationTotalCount)
+                        let done = min(total, vm.initialVerificationCompletedCount)
+                        ProgressView(value: Double(done), total: Double(total))
+                            .tint(.brightAmber)
+                            .frame(maxWidth: 340)
+
+                        HStack {
+                            Text(vm.initialVerificationCurrentFile)
+                                .appSystemFont(size: 11, weight: .medium)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text("\(done) / \(total)")
+                                .appSystemFont(size: 11.5, weight: .bold, design: .monospaced)
+                                .foregroundColor(.brightAmber)
+                        }
+                        .frame(maxWidth: 340)
+
+                        Button(role: .destructive) {
+                            vm.cancelInitialVerification()
+                        } label: {
+                            Text("中断")
+                                .appSystemFont(size: 12, weight: .semibold)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .padding(.top, 4)
+                    }
+                    .padding(24)
+                    .frame(width: 420)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(Color.brightAmber.opacity(0.45), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.6), radius: 24, x: 0, y: 10)
+                }
+                .contentShape(Rectangle())
+                .allowsHitTesting(true)
+                .zIndex(999)
+            }
+        }
         .preferredColorScheme(.dark)
         .frame(minWidth: 1180, minHeight: 680)
         .toolbar {

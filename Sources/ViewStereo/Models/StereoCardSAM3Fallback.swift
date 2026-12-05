@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreML
 import Foundation
 import StereoStudioCore
+import Vision
 
 enum SAM3SegmentationMode: String, CaseIterable, Identifiable, Sendable {
     case fallback = "Auto (Fallback)"
@@ -39,6 +40,7 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private let inferenceLock = NSLock()
     private var cachedImageEncoder: MLModel?
     private var cachedTextEncoder: MLModel?
     private var cachedDetector: MLModel?
@@ -82,6 +84,9 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
 
     /// ステレオカード画像から `"photo"` プロンプトで左右2枚の写真マスクを抽出する
     func detectStereoPair(cgImage: CGImage) -> PairMaskResult? {
+        inferenceLock.lock()
+        defer { inferenceLock.unlock() }
+
         let tStart = CFAbsoluteTimeGetCurrent()
         guard let models = loadModelsIfNeeded() else { return nil }
 
@@ -91,7 +96,7 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
                 pixelsWide: Self.modelInputSize,
                 pixelsHigh: Self.modelInputSize,
                 pixelFormatType: kCVPixelFormatType_32BGRA,
-                options: nil
+                options: [.cropAndScale: VNImageCropAndScaleOption.scaleFill.rawValue]
             )
             let imgIn = try MLDictionaryFeatureProvider(dictionary: ["image": imgFeat])
             let imgOut = try models.imageEncoder.prediction(from: imgIn)
@@ -124,6 +129,13 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
             let mw = Self.maskSize
             let maskPixels = mw * mh
 
+            let logitStrideQ = logitsArr.strides.count > 1 ? logitsArr.strides[1].intValue : 1
+            let boxStrideQ = boxesArr.strides.count > 1 ? boxesArr.strides[1].intValue : 4
+            let boxStrideC = boxesArr.strides.count > 2 ? boxesArr.strides[2].intValue : 1
+            let maskStrideQ = masksArr.strides.count > 1 ? masksArr.strides[1].intValue : maskPixels
+            let maskStrideY = masksArr.strides.count > 2 ? masksArr.strides[2].intValue : mw
+            let maskStrideX = masksArr.strides.count > 3 ? masksArr.strides[3].intValue : 1
+
             struct Candidate {
                 let index: Int
                 let score: Double
@@ -142,15 +154,15 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
 
             // クエリごとにスコアとバウンディングボックスを評価し、左右写真候補を絞る
             for q in 0..<numQueries {
-                let logit = readFloat(logitsArr, flatIndex: q)
+                let logit = readFloat(logitsArr, flatIndex: q * logitStrideQ)
                 let score = sigmoid(Double(logit)) * presenceProb
                 guard score >= 0.30 else { continue }
 
-                let bBase = q * 4
-                let x0 = Double(readFloat(boxesArr, flatIndex: bBase + 0))
-                let y0 = Double(readFloat(boxesArr, flatIndex: bBase + 1))
-                let x1 = Double(readFloat(boxesArr, flatIndex: bBase + 2))
-                let y1 = Double(readFloat(boxesArr, flatIndex: bBase + 3))
+                let bBase = q * boxStrideQ
+                let x0 = Double(readFloat(boxesArr, flatIndex: bBase + 0 * boxStrideC))
+                let y0 = Double(readFloat(boxesArr, flatIndex: bBase + 1 * boxStrideC))
+                let x1 = Double(readFloat(boxesArr, flatIndex: bBase + 2 * boxStrideC))
+                let y1 = Double(readFloat(boxesArr, flatIndex: bBase + 3 * boxStrideC))
                 let bw = x1 - x0
                 let bh = y1 - y0
 
@@ -160,14 +172,19 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
                 var prob = [Float](repeating: 0, count: maskPixels)
                 var mask = [Bool](repeating: false, count: maskPixels)
                 var fgCount = 0
-                let mBase = q * maskPixels
-                for p in 0..<maskPixels {
-                    let ml = readFloat(masksArr, flatIndex: mBase + p)
-                    let mp = Float(sigmoid(Double(ml)))
-                    prob[p] = mp
-                    if mp > 0.5 {
-                        mask[p] = true
-                        fgCount += 1
+                let mBaseQ = q * maskStrideQ
+                for y in 0..<mh {
+                    let mBaseY = mBaseQ + y * maskStrideY
+                    let dstRow = y * mw
+                    for x in 0..<mw {
+                        let ml = readFloat(masksArr, flatIndex: mBaseY + x * maskStrideX)
+                        let mp = Float(sigmoid(Double(ml)))
+                        let dstIdx = dstRow + x
+                        prob[dstIdx] = mp
+                        if mp > 0.5 {
+                            mask[dstIdx] = true
+                            fgCount += 1
+                        }
                     }
                 }
 
@@ -218,15 +235,51 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
             }
 
             guard let chosen = bestPair else { return nil }
+
+            // 左右幅の対称性補正（右下の赤スタンプ中和跡などで片側だけ外側へわずかに広がった場合、狭い側の幅へ揃える）
+            var outMaskL = chosen.left.mask
+            var outProbL = chosen.left.prob
+            var outMaskR = chosen.right.mask
+            var outProbR = chosen.right.prob
+
+            let wL = chosen.left.x1 - chosen.left.x0
+            let wR = chosen.right.x1 - chosen.right.x0
+            let diffW = abs(wL - wR)
+            if diffW > 0.012 && diffW < 0.08 {
+                if wR > wL {
+                    // 右写真の右端が広い → 左写真と同じ幅になるよう右端をトリミング
+                    let maxXNorm = chosen.right.x0 + wL
+                    let maxXCol = max(0, min(mw - 1, Int((maxXNorm * Double(mw)).rounded())))
+                    for y in 0..<mh {
+                        let row = y * mw
+                        for x in (maxXCol + 1)..<mw {
+                            outMaskR[row + x] = false
+                            outProbR[row + x] = 0.0
+                        }
+                    }
+                } else {
+                    // 左写真の左端が広い → 右写真と同じ幅になるよう左端をトリミング
+                    let minXNorm = chosen.left.x1 - wR
+                    let minXCol = max(0, min(mw - 1, Int((minXNorm * Double(mw)).rounded())))
+                    for y in 0..<mh {
+                        let row = y * mw
+                        for x in 0..<minXCol {
+                            outMaskL[row + x] = false
+                            outProbL[row + x] = 0.0
+                        }
+                    }
+                }
+            }
+
             let elapsedMs = (CFAbsoluteTimeGetCurrent() - tStart) * 1000.0
-            NSLog("[StereoCardSAM3Fallback] Detected pair in %.1fms (scoreL=%.3f, scoreR=%.3f)",
-                  elapsedMs, chosen.left.score, chosen.right.score)
+            NSLog("[StereoCardSAM3Fallback] Detected pair in %.1fms (scoreL=%.3f, scoreR=%.3f, wL=%.3f, wR=%.3f)",
+                  elapsedMs, chosen.left.score, chosen.right.score, wL, wR)
 
             return PairMaskResult(
-                maskL: chosen.left.mask,
-                maskR: chosen.right.mask,
-                probL: chosen.left.prob,
-                probR: chosen.right.prob,
+                maskL: outMaskL,
+                maskR: outMaskR,
+                probL: outProbL,
+                probR: outProbR,
                 width: mw,
                 height: mh,
                 scoreL: chosen.left.score,
