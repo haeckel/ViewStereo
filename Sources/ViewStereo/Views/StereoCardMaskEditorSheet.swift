@@ -92,6 +92,7 @@ struct StereoCardMaskEditorSheet: View {
     @State private var isProgrammaticArchUpdate: Bool = false
 
     @State private var undoStack: [MaskEditorSnapshot] = []
+    @State private var redoStack: [MaskEditorSnapshot] = []
 
     @State private var maskW: Int = 256
     @State private var maskH: Int = 128
@@ -204,9 +205,7 @@ struct StereoCardMaskEditorSheet: View {
                             .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(isDirectGuideMaskActive ? .green : .brightBlue)
-                .controlSize(.small)
+                .buttonStyle(StereoTintedButtonStyle(accent: isDirectGuideMaskActive ? .green : .brightBlue, compact: true))
                 .keyboardShortcut("d", modifiers: [])
                 .disabled(isPreparingEmbedding || isSavingOrApplying)
 
@@ -369,6 +368,16 @@ struct StereoCardMaskEditorSheet: View {
                 .controlSize(.small)
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(undoStack.isEmpty || isInferring || isPreparingEmbedding)
+
+                Button {
+                    redoLastAction()
+                } label: {
+                    Label("Redo", systemImage: "arrow.uturn.forward")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(redoStack.isEmpty || isInferring || isPreparingEmbedding)
 
                 Button {
                     resetSidePoints(activeSide)
@@ -1068,8 +1077,7 @@ struct StereoCardMaskEditorSheet: View {
                         Text("Apply & Re-align")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.brightBlue)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightBlue))
                 .keyboardShortcut(.defaultAction)
                 .disabled(isPreparingEmbedding || isSavingOrApplying || currentProbL.isEmpty)
             }
@@ -1105,6 +1113,7 @@ struct StereoCardMaskEditorSheet: View {
         if undoStack.count > 30 {
             undoStack.removeFirst()
         }
+        redoStack.removeAll()
     }
 
     private func pushCurrentSnapshot() {
@@ -1122,21 +1131,38 @@ struct StereoCardMaskEditorSheet: View {
 
     private func undoLastAction() {
         guard let prev = undoStack.popLast() else { return }
+        redoStack.append(captureSnapshot())
+        if redoStack.count > 30 {
+            redoStack.removeFirst()
+        }
+        applySnapshot(prev)
+    }
+
+    private func redoLastAction() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(captureSnapshot())
+        if undoStack.count > 30 {
+            undoStack.removeFirst()
+        }
+        applySnapshot(next)
+    }
+
+    private func applySnapshot(_ snap: MaskEditorSnapshot) {
         inferenceTask?.cancel()
         isInferring = false
-        points = prev.points
-        baseAnchorBoxL = prev.baseAnchorBoxL
-        baseAnchorBoxR = prev.baseAnchorBoxR
-        effectiveBoxL = prev.effectiveBoxL
-        effectiveBoxR = prev.effectiveBoxR
-        hasCustomBoxL = prev.hasCustomBoxL
-        hasCustomBoxR = prev.hasCustomBoxR
-        currentMaskL = prev.maskL
-        currentProbL = prev.probL
-        currentMaskR = prev.maskR
-        currentProbR = prev.probR
-        setArchRatiosProgrammatically(top: prev.guideTopArchRatio, bot: prev.guideBotRoundRatio)
-        isDirectGuideMaskActive = prev.isDirectGuideMaskActive
+        points = snap.points
+        baseAnchorBoxL = snap.baseAnchorBoxL
+        baseAnchorBoxR = snap.baseAnchorBoxR
+        effectiveBoxL = snap.effectiveBoxL
+        effectiveBoxR = snap.effectiveBoxR
+        hasCustomBoxL = snap.hasCustomBoxL
+        hasCustomBoxR = snap.hasCustomBoxR
+        currentMaskL = snap.maskL
+        currentProbL = snap.probL
+        currentMaskR = snap.maskR
+        currentProbR = snap.probR
+        setArchRatiosProgrammatically(top: snap.guideTopArchRatio, bot: snap.guideBotRoundRatio)
+        isDirectGuideMaskActive = snap.isDirectGuideMaskActive
         rebuildRenderedPreview()
     }
 
@@ -1176,6 +1202,7 @@ struct StereoCardMaskEditorSheet: View {
         setArchRatiosProgrammatically(top: initialTopArchRatio, bot: initialBotRoundRatio)
         isDirectGuideMaskActive = false
         undoStack.removeAll()
+        redoStack.removeAll()
 
         let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(ctx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
         previewBaseRGB = prevRGB

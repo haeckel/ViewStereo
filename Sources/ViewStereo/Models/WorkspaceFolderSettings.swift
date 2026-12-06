@@ -8,6 +8,7 @@ struct FolderMaskGuideOverride: Codable, Equatable, Sendable {
     let boxR: InteractivePromptBox
     let topArchRatio: Double
     let botRoundRatio: Double
+    var insetRatio: Double? = nil
 }
 
 /// フォルダ内の 1 アイテム（画像ファイル）に対する個別設定スナップショット
@@ -51,6 +52,7 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
 
     // 退色復元・彩色
     var isRestorationEnabled: Bool
+    var removeRedStamp: Bool? = nil
     var restorationPrintToneRaw: String
     var restorationAutoLevel: Double
     var restorationLocalContrast: Double
@@ -94,6 +96,7 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && cardUseFilenameAsCaption == other.cardUseFilenameAsCaption
             && (cardUniformSlotFill ?? false) == (other.cardUniformSlotFill ?? false)
             && isRestorationEnabled == other.isRestorationEnabled
+            && (removeRedStamp ?? false) == (other.removeRedStamp ?? false)
             && restorationPrintToneRaw == other.restorationPrintToneRaw
             && abs(restorationAutoLevel - other.restorationAutoLevel) < 1e-4
             && abs(restorationLocalContrast - other.restorationLocalContrast) < 1e-4
@@ -104,6 +107,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && abs(restorationPaperWarmth - other.restorationPaperWarmth) < 1e-4
             && abs(virtualDepthBasePercent - other.virtualDepthBasePercent) < 1e-4
             && abs(depthGamma - other.depthGamma) < 1e-4
+            && exportLayoutRaw == other.exportLayoutRaw
+            && exportImageFormatRaw == other.exportImageFormatRaw
             && inputInterpretationRaw == other.inputInterpretationRaw
             && stereoReconstructionModeRaw == other.stereoReconstructionModeRaw
     }
@@ -166,8 +171,16 @@ struct FolderSettingsDocument: Codable, Sendable {
 enum WorkspaceFolderSettingsStore {
     static let filename = "ViewStereo_Settings.json"
 
-    static func fileURL(in folder: URL) -> URL {
+    static func legacyFileURL(in folder: URL) -> URL {
         folder.standardizedFileURL.appendingPathComponent(filename, isDirectory: false)
+    }
+
+    static func fileURL(in folder: URL) -> URL {
+        let lib = ViewStereoLibraryManager.shared
+        if lib.useCentralLibrary {
+            return lib.settingsFileURL(for: folder)
+        }
+        return legacyFileURL(in: folder)
     }
 
     static func relativeKey(for fileURL: URL, in folder: URL) -> String? {
@@ -181,28 +194,50 @@ enum WorkspaceFolderSettingsStore {
 
     static func load(from folder: URL) -> FolderSettingsDocument? {
         let url = fileURL(in: folder)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        do {
-            let data = try Data(contentsOf: url)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return try decoder.decode(FolderSettingsDocument.self, from: data)
-        } catch {
-            NSLog("[WorkspaceFolderSettings] Failed to load %@: %@", url.path, error.localizedDescription)
-            return nil
+        if FileManager.default.fileExists(atPath: url.path) {
+            do {
+                let data = try Data(contentsOf: url)
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                return try decoder.decode(FolderSettingsDocument.self, from: data)
+            } catch {
+                NSLog("[WorkspaceFolderSettings] Failed to load %@: %@", url.path, error.localizedDescription)
+                return nil
+            }
         }
+
+        // 一元管理ライブラリ有効時に元フォルダ直下のレガシー設定があれば自動取り込み
+        if ViewStereoLibraryManager.shared.useCentralLibrary {
+            let legacyURL = legacyFileURL(in: folder)
+            if FileManager.default.fileExists(atPath: legacyURL.path) {
+                do {
+                    let data = try Data(contentsOf: legacyURL)
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .iso8601
+                    let doc = try decoder.decode(FolderSettingsDocument.self, from: data)
+                    _ = try? save(doc, to: folder)
+                    return doc
+                } catch {
+                    NSLog("[WorkspaceFolderSettings] Failed to migrate legacy %@: %@", legacyURL.path, error.localizedDescription)
+                }
+            }
+        }
+        return nil
     }
 
     @discardableResult
     static func save(_ document: FolderSettingsDocument, to folder: URL) throws -> URL {
-        let stdFolder = folder.standardizedFileURL
-        try FileManager.default.createDirectory(at: stdFolder, withIntermediateDirectories: true)
-        let url = fileURL(in: stdFolder)
+        let url = fileURL(in: folder)
+        let parentDir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(document)
         try data.write(to: url, options: [.atomic])
+        if ViewStereoLibraryManager.shared.useCentralLibrary {
+            ViewStereoLibraryManager.shared.recordFolderAccess(folder)
+        }
         return url
     }
 }

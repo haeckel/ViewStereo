@@ -39,6 +39,7 @@
 		SW0100360000000000000001 /* StereoWorkbenchSaveQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */; };
 		SW0100370000000000000001 /* StereoWorkbenchSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200370000000000000001 /* StereoWorkbenchSession.swift */; };
 		SW0100380000000000000001 /* WorkspaceFolderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200380000000000000001 /* WorkspaceFolderSettings.swift */; };
+		SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200990000000000000001 /* ViewStereoLibraryManager.swift */; };
 		SW0100390000000000000001 /* StereoCardSAM3Fallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */; };
 		SW0100400000000000000001 /* StereoPreviewCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200400000000000000001 /* StereoPreviewCache.swift */; };
 		SW0100410000000000000001 /* StereoCardMaskEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */; };
@@ -79,6 +80,7 @@
 		SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWorkbenchSaveQueue.swift; sourceTree = "<group>"; };
 		SW0200370000000000000001 /* StereoWorkbenchSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWorkbenchSession.swift; sourceTree = "<group>"; };
 		SW0200380000000000000001 /* WorkspaceFolderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderSettings.swift; sourceTree = "<group>"; };
+		SW0200990000000000000001 /* ViewStereoLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLibraryManager.swift; sourceTree = "<group>"; };
 		SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSAM3Fallback.swift; sourceTree = "<group>"; };
 		SW0200400000000000000001 /* StereoPreviewCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoPreviewCache.swift; sourceTree = "<group>"; };
 		SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMaskEditorSheet.swift; sourceTree = "<group>"; };
@@ -153,6 +155,7 @@
 				SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */,
 				SW0200370000000000000001 /* StereoWorkbenchSession.swift */,
 				SW0200380000000000000001 /* WorkspaceFolderSettings.swift */,
+				SW0200990000000000000001 /* ViewStereoLibraryManager.swift */,
 				SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */,
 				SW0200400000000000000001 /* StereoPreviewCache.swift */,
 			);
@@ -304,6 +307,7 @@
 				SW0100360000000000000001 /* StereoWorkbenchSaveQueue.swift in Sources */,
 				SW0100370000000000000001 /* StereoWorkbenchSession.swift in Sources */,
 				SW0100380000000000000001 /* WorkspaceFolderSettings.swift in Sources */,
+				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100390000000000000001 /* StereoCardSAM3Fallback.swift in Sources */,
 				SW0100400000000000000001 /* StereoPreviewCache.swift in Sources */,
 				SW0100410000000000000001 /* StereoCardMaskEditorSheet.swift in Sources */,
@@ -369,7 +373,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.15;
+				MARKETING_VERSION = 0.2.16;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -393,7 +397,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.15;
+				MARKETING_VERSION = 0.2.16;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

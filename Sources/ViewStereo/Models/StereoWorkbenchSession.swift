@@ -99,8 +99,30 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published var hasCustomBoxL: Bool = false
     @Published var hasCustomBoxR: Bool = false
 
-    @Published var guideTopArchRatio: Double = 0.0
-    @Published var guideBotRoundRatio: Double = 0.0
+    @Published var guideTopArchRatio: Double = 0.0 {
+        didSet {
+            if oldValue != guideTopArchRatio && !isPreparingEmbedding {
+                isDirectGuideMaskActive = true
+                isDirty = true
+            }
+        }
+    }
+    @Published var guideBotRoundRatio: Double = 0.0 {
+        didSet {
+            if oldValue != guideBotRoundRatio && !isPreparingEmbedding {
+                isDirectGuideMaskActive = true
+                isDirty = true
+            }
+        }
+    }
+    @Published var guideInsetRatio: Double = 0.006 {
+        didSet {
+            if oldValue != guideInsetRatio && !isPreparingEmbedding {
+                isDirectGuideMaskActive = true
+                isDirty = true
+            }
+        }
+    }
     @Published var isDirectGuideMaskActive: Bool = true
 
     @Published var points: [InteractivePromptPoint] = []
@@ -113,7 +135,13 @@ final class StereoWorkbenchSession: ObservableObject {
 
     // Guide Dragging State
     var hoveredGuide: WorkbenchGuideHandle? = nil
-    var draggingGuide: WorkbenchGuideHandle? = nil
+    var draggingGuide: WorkbenchGuideHandle? = nil {
+        didSet {
+            if (oldValue == nil) != (draggingGuide == nil), previewStyle == .overlay {
+                rebuildCardPreview()
+            }
+        }
+    }
     var draggingGuideIndependent: Bool = false
     var pendingDragSnapshot: WorkbenchSnapshot? = nil
 
@@ -128,6 +156,8 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published var renderedStereoImage: NSImage? = nil
 
     // MARK: - Internal Buffers
+    private var initialWindowShiftX: Double = 0.0
+    private var initialIsSwapped: Bool = false
     private var initialAnchorBoxL = InteractivePromptBox(normMinX: 0.04, normMinY: 0.08, normMaxX: 0.48, normMaxY: 0.92)
     private var initialAnchorBoxR = InteractivePromptBox(normMinX: 0.52, normMinY: 0.08, normMaxX: 0.96, normMaxY: 0.92)
     private var maskW: Int = 256
@@ -142,7 +172,12 @@ final class StereoWorkbenchSession: ObservableObject {
     private var previewBaseH: Int = 0
 
     private var embeddingCache: SAMImageEmbeddingCache? = nil
-    private var undoStack: [WorkbenchSnapshot] = []
+    private let history = StudioSnapshotUndoStack<WorkbenchSnapshot>(maxDepth: 30)
+    private var initialSnapshot: WorkbenchSnapshot? = nil
+    @Published private(set) var canUndo: Bool = false
+    @Published private(set) var canRedo: Bool = false
+    @Published private(set) var undoActionName: String? = nil
+    @Published private(set) var redoActionName: String? = nil
     private var inferenceTask: Task<Void, Never>? = nil
     private var stereoRenderTask: Task<Void, Never>? = nil
 
@@ -285,6 +320,7 @@ final class StereoWorkbenchSession: ObservableObject {
         }
 
         isLoadingCard = false
+        let isSameImage = (loadedImageURL != nil && loadedImageURL == vm.leftURL)
         loadedImageURL = vm.leftURL
 
         isPreparingEmbedding = true
@@ -297,6 +333,7 @@ final class StereoWorkbenchSession: ObservableObject {
             baseAnchorBoxR = ov.boxR
             guideTopArchRatio = ov.topArchRatio
             guideBotRoundRatio = ov.botRoundRatio
+            guideInsetRatio = ov.insetRatio ?? 0.006
             hasCustomBoxL = true
             hasCustomBoxR = true
             isDirectGuideMaskActive = true
@@ -315,6 +352,7 @@ final class StereoWorkbenchSession: ObservableObject {
             )
             guideTopArchRatio = ctx.archParams.topRyRatio
             guideBotRoundRatio = ctx.archParams.botRyRatio
+            guideInsetRatio = 0.006
             hasCustomBoxL = false
             hasCustomBoxR = false
             isDirectGuideMaskActive = true
@@ -322,7 +360,7 @@ final class StereoWorkbenchSession: ObservableObject {
 
         initialAnchorBoxL = baseAnchorBoxL
         initialAnchorBoxR = baseAnchorBoxR
-        if lockEqualGuideWidth {
+        if lockEqualGuideWidth && !(hasCustomBoxL && hasCustomBoxR) {
             equalizeGuideWidthsIfNeeded(rebuild: false)
         }
         effectiveBoxL = baseAnchorBoxL
@@ -331,6 +369,8 @@ final class StereoWorkbenchSession: ObservableObject {
         windowShiftX = vm.windowShiftX
         autoOptimalShiftX = vm.autoOptimalShiftX
         isSwapped = vm.isSwapped
+        initialWindowShiftX = vm.windowShiftX
+        initialIsSwapped = vm.isSwapped
         if vm.displayMode == .sbs {
             stereoPreviewMode = .sbs
         } else {
@@ -343,7 +383,11 @@ final class StereoWorkbenchSession: ObservableObject {
         farParallaxPercent = vm.farParallaxPercent
         hasWindowViolationRisk = vm.hasWindowViolationRisk
         isDirty = false
-        undoStack.removeAll()
+        if !isSameImage {
+            history.clear()
+            updateUndoRedoFlags()
+            initialSnapshot = captureSnapshot()
+        }
 
         updateNavigationMetadata()
 
@@ -408,10 +452,23 @@ final class StereoWorkbenchSession: ObservableObject {
 
     // MARK: - Navigation: Prev / Next / Save & Next
 
+    func cancelAndDiscardChanges() {
+        isDirty = false
+        if let initSnap = initialSnapshot {
+            applySnapshot(initSnap)
+            syncMaskToViewModel()
+        }
+        windowShiftX = initialWindowShiftX
+        isSwapped = initialIsSwapped
+        vm.windowShiftX = initialWindowShiftX
+        vm.isSwapped = initialIsSwapped
+        vm.applyManualWindowShift()
+    }
+
     func navigatePrevious() {
         guard !isPreparingEmbedding else { return }
         if isDirty {
-            saveCurrentChangesToQueue()
+            saveCurrentChangesToQueue(applyToMainVM: false)
         }
         let items = vm.browserStore.allFlattenedItems()
         guard !items.isEmpty else { return }
@@ -422,7 +479,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func navigateNext() {
         guard !isPreparingEmbedding else { return }
         if isDirty {
-            saveCurrentChangesToQueue()
+            saveCurrentChangesToQueue(applyToMainVM: false)
         }
         let items = vm.browserStore.allFlattenedItems()
         guard !items.isEmpty else { return }
@@ -432,21 +489,23 @@ final class StereoWorkbenchSession: ObservableObject {
 
     func saveAndNext() {
         guard !isPreparingEmbedding else { return }
-        saveCurrentChangesToQueue()
+        saveCurrentChangesToQueue(applyToMainVM: false)
         let items = vm.browserStore.allFlattenedItems()
         guard !items.isEmpty else { return }
         let nextIdx = (currentItemIndex + 1 < items.count) ? currentItemIndex + 1 : 0
         loadItemAtIndex(nextIdx, items: items)
     }
 
-    func saveCurrentChangesToQueue() {
+    func saveCurrentChangesToQueue(applyToMainVM: Bool = true) {
         guard let ctx = vm.currentMountContext, let url = loadedImageURL else { return }
         let overrides = currentDirectOverrides()
         let baseSet = vm.snapshotCurrentItemSettings()
 
-        // 1. メインウィンドウ側の ViewModel にパラメータを即時同期
-        vm.windowShiftX = windowShiftX
-        vm.isSwapped = isSwapped
+        // 1. メインウィンドウ側の ViewModel にパラメータを即時同期（別画像へ移動する直前は上書き不要）
+        if applyToMainVM {
+            vm.windowShiftX = windowShiftX
+            vm.isSwapped = isSwapped
+        }
 
         // 2. メモリ上の folderSettingsMap とディスク上の ViewStereo_Settings.json を即時更新
         if let root = vm.currentFolderRootURL(),
@@ -460,7 +519,8 @@ final class StereoWorkbenchSession: ObservableObject {
                     boxL: ovBoxes.left,
                     boxR: ovBoxes.right,
                     topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
-                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0
+                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0,
+                    insetRatio: guideInsetRatio
                 )
             }
             vm.folderSettingsMap[relKey] = itemSettings
@@ -470,31 +530,34 @@ final class StereoWorkbenchSession: ObservableObject {
         }
 
         // 3. 現在アクティブな画像であれば、フル解像度マスクとアライメント・アナグリフをメインウィンドウに即時適用
-        let curMaskL = self.currentMaskL
-        let curProbL = self.currentProbL
-        let curMaskR = self.currentMaskR
-        let curProbR = self.currentProbR
-        let curMaskW = self.maskW
-        let curMaskH = self.maskH
-        let curPoints = self.points
-        let curShiftX = self.windowShiftX
-        let curSwapped = self.isSwapped
+        if applyToMainVM {
+            let curMaskL = self.currentMaskL
+            let curProbL = self.currentProbL
+            let curMaskR = self.currentMaskR
+            let curProbR = self.currentProbR
+            let curMaskW = self.maskW
+            let curMaskH = self.maskH
+            let curPoints = self.points
+            let curShiftX = self.windowShiftX
+            let curSwapped = self.isSwapped
 
-        Task { @MainActor in
-            _ = await self.vm.applyInteractiveMaskCorrection(
-                maskL: curMaskL,
-                softProbL: curProbL,
-                maskR: curMaskR,
-                softProbR: curProbR,
-                maskW: curMaskW,
-                maskH: curMaskH,
-                points: curPoints,
-                exportTrainingData: false,
-                overrideArchParams: overrides.arch,
-                overrideBoxes: overrides.boxes,
-                explicitWindowShiftX: curShiftX,
-                explicitIsSwapped: curSwapped
-            )
+            Task { @MainActor in
+                _ = await self.vm.applyInteractiveMaskCorrection(
+                    maskL: curMaskL,
+                    softProbL: curProbL,
+                    maskR: curMaskR,
+                    softProbR: curProbR,
+                    maskW: curMaskW,
+                    maskH: curMaskH,
+                    points: curPoints,
+                    exportTrainingData: false,
+                    overrideArchParams: overrides.arch,
+                    overrideBoxes: overrides.boxes,
+                    overrideInsetRatio: guideInsetRatio,
+                    explicitWindowShiftX: curShiftX,
+                    explicitIsSwapped: curSwapped
+                )
+            }
         }
 
         // 4. 直列保存キュー（3クラス教師データ書き出し等の重い処理を非同期直列実行）
@@ -525,16 +588,29 @@ final class StereoWorkbenchSession: ObservableObject {
         statusBanner = (String(format: String(localized: "Saved & synced for %@"), url.lastPathComponent), false)
     }
 
+    private var itemLoadWaitTask: Task<Void, Never>? = nil
+
     private func loadItemAtIndex(_ idx: Int, items: [StereoBatchItem]) {
         guard idx >= 0 && idx < items.count else { return }
         let item = items[idx]
         currentItemIndex = idx
         currentLoadedItem = item
+        isLoadingCard = true
+        itemLoadWaitTask?.cancel()
         vm.openBrowserItem(item)
-        Task {
-            // ロード完了待ち
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            await loadCurrentVMState()
+        itemLoadWaitTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let targetURL = item.leftURL
+            // 新しい画像の読み込みが完了するまで待機（最大 30 秒）
+            for _ in 0..<600 {
+                if Task.isCancelled { return }
+                if self.vm.leftURL == targetURL && !self.vm.isProcessing {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if Task.isCancelled { return }
+            await self.loadCurrentVMState()
         }
     }
 
@@ -558,7 +634,8 @@ final class StereoWorkbenchSession: ObservableObject {
                     boxL: ovBoxes.left,
                     boxR: ovBoxes.right,
                     topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
-                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0
+                    botRoundRatio: overrides.arch?.botRyRatio ?? 0.0,
+                    insetRatio: guideInsetRatio
                 )
             }
             vm.folderSettingsMap[relKey] = itemSettings
@@ -629,7 +706,8 @@ final class StereoWorkbenchSession: ObservableObject {
             boxR: baseAnchorBoxR,
             archParams: arch,
             maskW: maskW,
-            maskH: maskH
+            maskH: maskH,
+            insetRatio: guideInsetRatio
         )
         currentMaskL = direct.maskL
         currentProbL = direct.probL
@@ -1015,6 +1093,13 @@ final class StereoWorkbenchSession: ObservableObject {
         let mw = maskW
         let mh = maskH
 
+        if style == .overlay && draggingGuide != nil {
+            if let cgImg = StereoCardSegmenter.shared.makeCGImage(from: outRGB, width: w, height: h) {
+                renderedCardImage = NSImage(cgImage: cgImg, size: NSSize(width: w, height: h))
+            }
+            return
+        }
+
         for y in 0..<h {
             let fy = (Double(y) + 0.5) / Double(h) * Double(mh) - 0.5
             let y0 = max(0, min(mh - 1, Int(floor(fy))))
@@ -1070,7 +1155,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func updateStereoPreview() {
         vm.windowShiftX = windowShiftX
         vm.isSwapped = isSwapped
-        let targetDisplayMode: StereoDisplayMode = (stereoPreviewMode == .anaglyph) ? .colorAnaglyph : .sbs
+        let targetDisplayMode: StereoDisplayMode = (stereoPreviewMode == .anaglyph) ? .grayAnaglyph : .sbs
         if vm.displayMode != targetDisplayMode {
             vm.displayMode = targetDisplayMode
         }
@@ -1094,21 +1179,23 @@ final class StereoWorkbenchSession: ObservableObject {
         updateStereoPreview()
     }
 
-    // MARK: - Undo & Snapshots
+    // MARK: - Undo / Redo & Snapshots
 
-    func pushCurrentSnapshot() {
-        let snap = captureSnapshot()
-        undoStack.append(snap)
-        if undoStack.count > 30 {
-            undoStack.removeFirst()
-        }
+    private func updateUndoRedoFlags() {
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+        undoActionName = history.undoActionName
+        redoActionName = history.redoActionName
     }
 
-    func pushSnapshot(_ snap: WorkbenchSnapshot) {
-        undoStack.append(snap)
-        if undoStack.count > 30 {
-            undoStack.removeFirst()
-        }
+    func pushCurrentSnapshot(actionName: String? = nil) {
+        let snap = captureSnapshot()
+        pushSnapshot(snap, actionName: actionName)
+    }
+
+    func pushSnapshot(_ snap: WorkbenchSnapshot, actionName: String? = nil) {
+        history.push(snap, actionName: actionName)
+        updateUndoRedoFlags()
     }
 
     func captureSnapshot() -> WorkbenchSnapshot {
@@ -1133,7 +1220,18 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     func undoLastAction() {
-        guard let snap = undoStack.popLast() else { return }
+        guard let snap = history.undo(currentSnapshot: captureSnapshot()) else { return }
+        applySnapshot(snap)
+        updateUndoRedoFlags()
+    }
+
+    func redoLastAction() {
+        guard let snap = history.redo(currentSnapshot: captureSnapshot()) else { return }
+        applySnapshot(snap)
+        updateUndoRedoFlags()
+    }
+
+    private func applySnapshot(_ snap: WorkbenchSnapshot) {
         points = snap.points
         baseAnchorBoxL = snap.baseAnchorBoxL
         baseAnchorBoxR = snap.baseAnchorBoxR
@@ -1153,6 +1251,7 @@ final class StereoWorkbenchSession: ObservableObject {
         isDirty = true
         rebuildCardPreview()
         updateStereoPreview()
-        isDirty = false
+        syncMaskToViewModel()
+        autoSaveWindowSettings()
     }
 }

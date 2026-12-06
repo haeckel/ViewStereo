@@ -268,6 +268,9 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                     }
                 }
                 outline.selectRowIndexes(indexes, byExtendingSelection: false)
+                if indexes.count == 1, let row = indexes.first {
+                    outline.scrollRowToVisible(row)
+                }
             }
             isSyncingSelectionFromStore = false
         }

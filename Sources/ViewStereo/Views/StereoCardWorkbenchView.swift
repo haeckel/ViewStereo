@@ -7,10 +7,15 @@ import SwiftUI
 struct StereoCardWorkbenchView: View {
     @ObservedObject var vm: ViewStereoViewModel
     @StateObject private var session: StereoWorkbenchSession
+    @ObservedObject private var settings = ViewStereoSettings.shared
     @State private var splitRatio: CGFloat = 0.5
     @State private var hoveredGuide: WorkbenchGuideHandle? = nil
     @State private var initialDisplayMode: StereoDisplayMode? = nil
     var onClose: () -> Void
+
+    private var inspectorWidth: CGFloat {
+        settings.useLargeTextMode ? 450 : 400
+    }
 
     init(vm: ViewStereoViewModel, onClose: @escaping () -> Void = {}) {
         self.vm = vm
@@ -34,7 +39,7 @@ struct StereoCardWorkbenchView: View {
 
                 // 右インスペクター（Anti-Jitter 固定幅）
                 workbenchInspectorPanel
-                    .frame(width: 325, alignment: .topLeading)
+                    .frame(width: inspectorWidth, alignment: .topLeading)
                     .layoutPriority(2)
                     .clipped()
                     .background(Color(red: 0.11, green: 0.11, blue: 0.13))
@@ -55,8 +60,12 @@ struct StereoCardWorkbenchView: View {
         }
         .onAppear {
             initialDisplayMode = vm.displayMode
+            vm.activeWorkbenchSession = session
         }
         .onDisappear {
+            if vm.activeWorkbenchSession === session {
+                vm.activeWorkbenchSession = nil
+            }
             if session.isDirty {
                 session.saveCurrentChangesToQueue()
             }
@@ -136,6 +145,29 @@ struct StereoCardWorkbenchView: View {
                 .background(Color.brightTeal.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
             }
 
+            // キャンセルボタン
+            Button {
+                session.cancelAndDiscardChanges()
+                onClose()
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Cancel")
+                        .appSystemFont(size: 12, weight: .semibold)
+                    Text("Esc")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
+                .foregroundColor(.white.opacity(0.9))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.1), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .customTooltip(String(localized: "Discard Changes & Close") + " (Esc)")
+
             // 完了ボタン（右端のプライマリアクション）
             Button {
                 if session.isDirty {
@@ -145,10 +177,10 @@ struct StereoCardWorkbenchView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .appSystemFont(size: 12.5, weight: .bold)
                     Text("Done")
                         .appSystemFont(size: 12, weight: .bold)
-                    Text("Esc")
+                    Text("⌘↵")
                         .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -161,7 +193,8 @@ struct StereoCardWorkbenchView: View {
                 .shadow(color: Color.brightAmber.opacity(0.28), radius: 6, y: 1)
             }
             .buttonStyle(.plain)
-            .customTooltip(String(localized: "Finish Editing & Return to Main View") + " (Esc)")
+            .keyboardShortcut(.return, modifiers: .command)
+            .customTooltip(String(localized: "Finish Editing & Return to Main View") + " (⌘↵)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -357,9 +390,9 @@ struct StereoCardWorkbenchView: View {
                             )
                             ZStack {
                                 contourPath
-                                    .stroke(Color.black.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+                                    .stroke(Color.black.opacity(0.9), lineWidth: 2.2)
                                 contourPath
-                                    .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
+                                    .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
                             }
                             .frame(width: imgRect.width, height: imgRect.height)
                             .allowsHitTesting(false)
@@ -435,17 +468,17 @@ struct StereoCardWorkbenchView: View {
                 // Shortcuts quick reference
                 shortcutsHintCard
             }
-            .frame(width: 325 - 24, alignment: .topLeading)
+            .frame(width: inspectorWidth - 24, alignment: .topLeading)
             .padding(12)
         }
-        .frame(width: 325, alignment: .topLeading)
+        .frame(width: inspectorWidth, alignment: .topLeading)
     }
 
     private var shortcutsHintCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: "keyboard")
-                    .font(.system(size: 10.5))
+                    .appSystemFont(size: 10.5)
                     .foregroundColor(.secondary)
                 Text("SHORTCUTS")
                     .appSystemFont(size: 10, weight: .bold)
@@ -459,6 +492,7 @@ struct StereoCardWorkbenchView: View {
                 shortcutRow(key: "Space", label: "Cutout Preview")
                 shortcutRow(key: "⌘← / ⌘→", label: "Previous Image")
                 shortcutRow(key: "⌘Z", label: "Undo")
+                shortcutRow(key: "⇧⌘Z", label: "Redo")
                 shortcutRow(key: "Esc", label: "Done")
             }
         }
@@ -526,9 +560,7 @@ struct StereoCardWorkbenchView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(session.isDirectGuideMaskActive ? .green : .secondary)
-            .controlSize(.small)
+            .buttonStyle(StereoTintedButtonStyle(accent: session.isDirectGuideMaskActive ? .green : .secondary, compact: true, fullWidth: true))
 
             // SAM 3 による自動再検出
             Button {
@@ -575,12 +607,13 @@ struct StereoCardWorkbenchView: View {
                         .foregroundColor(.secondary)
                     Spacer()
                     Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Top Arch"))
                         let next = max(0.0, ((session.guideTopArchRatio - 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideTopArchRatio = next
                         session.commitGuideMaskChange()
                     } label: {
                         Image(systemName: "minus")
-                            .font(.system(size: 9, weight: .bold))
+                            .appSystemFont(size: 9, weight: .bold)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.bordered)
@@ -592,12 +625,13 @@ struct StereoCardWorkbenchView: View {
                         .frame(minWidth: 38, alignment: .trailing)
 
                     Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Top Arch"))
                         let next = min(0.45, ((session.guideTopArchRatio + 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideTopArchRatio = next
                         session.commitGuideMaskChange()
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .bold))
+                            .appSystemFont(size: 9, weight: .bold)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.bordered)
@@ -609,7 +643,9 @@ struct StereoCardWorkbenchView: View {
                     in: 0.0...0.45,
                     step: 0.001,
                     onEditingChanged: { editing in
-                        if !editing {
+                        if editing {
+                            session.pushCurrentSnapshot(actionName: String(localized: "Top Arch"))
+                        } else {
                             session.commitGuideMaskChange()
                         }
                     }
@@ -628,12 +664,13 @@ struct StereoCardWorkbenchView: View {
                         .foregroundColor(.secondary)
                     Spacer()
                     Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Bottom Round"))
                         let next = max(0.0, ((session.guideBotRoundRatio - 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideBotRoundRatio = next
                         session.commitGuideMaskChange()
                     } label: {
                         Image(systemName: "minus")
-                            .font(.system(size: 9, weight: .bold))
+                            .appSystemFont(size: 9, weight: .bold)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.bordered)
@@ -645,12 +682,13 @@ struct StereoCardWorkbenchView: View {
                         .frame(minWidth: 38, alignment: .trailing)
 
                     Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Bottom Round"))
                         let next = min(0.20, ((session.guideBotRoundRatio + 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideBotRoundRatio = next
                         session.commitGuideMaskChange()
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .bold))
+                            .appSystemFont(size: 9, weight: .bold)
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.bordered)
@@ -662,13 +700,68 @@ struct StereoCardWorkbenchView: View {
                     in: 0.0...0.20,
                     step: 0.001,
                     onEditingChanged: { editing in
-                        if !editing {
+                        if editing {
+                            session.pushCurrentSnapshot(actionName: String(localized: "Bottom Round"))
+                        } else {
                             session.commitGuideMaskChange()
                         }
                     }
                 )
                 .tint(.brightBlue)
                 .onChange(of: session.guideBotRoundRatio) { _, _ in
+                    session.applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
+                }
+            }
+
+            // 内側インセット (0% 〜 3%)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(LocalizedStringKey("Inner Inset"))
+                        .appSystemFont(size: 11, weight: .medium)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button {
+                        let next = max(0.0, ((session.guideInsetRatio - 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideInsetRatio = next
+                        session.applyDirectGuideMask(recordUndo: true, syncToViewModel: false)
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideInsetRatio <= 0.0)
+
+                    Text(String(format: "%.1f%%", session.guideInsetRatio * 100.0))
+                        .appSystemFont(size: 11, weight: .semibold, design: .monospaced)
+                        .foregroundColor(.primary)
+                        .frame(minWidth: 38, alignment: .center)
+
+                    Button {
+                        let next = min(0.03, ((session.guideInsetRatio + 0.001) * 1000.0).rounded() / 1000.0)
+                        session.guideInsetRatio = next
+                        session.applyDirectGuideMask(recordUndo: true, syncToViewModel: false)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideInsetRatio >= 0.03)
+                }
+                Slider(
+                    value: $session.guideInsetRatio,
+                    in: 0.0...0.03,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            session.applyDirectGuideMask(recordUndo: true, syncToViewModel: false)
+                        }
+                    }
+                )
+                .tint(.brightBlue)
+                .onChange(of: session.guideInsetRatio) { _, _ in
                     session.applyDirectGuideMask(recordUndo: false, syncToViewModel: false)
                 }
             }
@@ -723,6 +816,16 @@ struct StereoCardWorkbenchView: View {
                     ResetButton(isModified: abs(session.windowShiftX - session.autoOptimalShiftX) > 0.05) {
                         session.resetWindowShiftToAuto()
                     }
+                    Button {
+                        session.windowShiftX = max(-300.0, session.windowShiftX - 1.0)
+                        session.updateStereoPreview()
+                        session.autoSaveWindowSettings()
+                    } label: {
+                        Image(systemName: "minus")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                     NumericInput(
                         value: $session.windowShiftX,
                         range: -300.0...300.0,
@@ -731,10 +834,22 @@ struct StereoCardWorkbenchView: View {
                         session.updateStereoPreview()
                         session.autoSaveWindowSettings()
                     }
+                    Button {
+                        session.windowShiftX = min(300.0, session.windowShiftX + 1.0)
+                        session.updateStereoPreview()
+                        session.autoSaveWindowSettings()
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
 
                 Slider(value: $session.windowShiftX, in: -300.0...300.0) { editing in
-                    if !editing {
+                    if editing {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Window Shift"))
+                    } else {
                         session.updateStereoPreview()
                         session.autoSaveWindowSettings()
                     }
@@ -817,7 +932,7 @@ struct StereoCardWorkbenchView: View {
             } else {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 10))
+                        .appSystemFont(size: 10)
                         .foregroundColor(.green.opacity(0.8))
                     Text("Auto-saved")
                         .appSystemFont(size: 10.5)
@@ -842,6 +957,26 @@ struct StereoCardWorkbenchView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .keyboardShortcut("z", modifiers: .command)
+            .disabled(!session.canUndo)
+            .help(session.undoActionName.map { "\(String(localized: "Undo")) \($0)" } ?? String(localized: "Undo"))
+
+            Button {
+                session.redoLastAction()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.uturn.forward")
+                    Text("Redo")
+                    Text("⇧⌘Z")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 4)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(!session.canRedo)
+            .help(session.redoActionName.map { "\(String(localized: "Redo")) \($0)" } ?? String(localized: "Redo"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -852,11 +987,9 @@ struct StereoCardWorkbenchView: View {
 
     private var hiddenShortcutButtons: some View {
         Group {
-            // Esc: 変更があれば保存してメイン画面に戻る
-            Button("Close Workbench") {
-                if session.isDirty {
-                    session.saveCurrentChangesToQueue()
-                }
+            // Esc: 変更を破棄してメイン画面に戻る
+            Button("Cancel Workbench") {
+                session.cancelAndDiscardChanges()
                 onClose()
             }
             .keyboardShortcut(.escape, modifiers: [])
@@ -966,17 +1099,19 @@ struct StereoCardWorkbenchView: View {
                 context.stroke(path, with: .color(isActive ? .yellow : color), lineWidth: isActive ? 2.4 : 1.4)
             }
 
-            // 1. アーチ・角丸輪郭
+            // 1. アーチ・角丸輪郭（内側インセット反映）
+            let insetFrac = min(0.05, max(0.0, session.guideInsetRatio))
             for box in [boxL, boxR] {
-                let rect = CGRect(
+                let rawRect = CGRect(
                     x: box.normMinX * w,
                     y: box.normMinY * h,
                     width: max(4, (box.normMaxX - box.normMinX) * w),
                     height: max(4, (box.normMaxY - box.normMinY) * h)
                 )
+                let rect = rawRect.insetBy(dx: rawRect.width * insetFrac, dy: rawRect.height * insetFrac)
                 let archPath = makeArchContourPath(in: rect, params: archParams)
-                context.stroke(archPath, with: .color(.black.opacity(0.5)), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
-                context.stroke(archPath, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
+                context.stroke(archPath, with: .color(.black.opacity(0.9)), lineWidth: 2.2)
+                context.stroke(archPath, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
 
                 // 1b. 水平シフト (windowShiftX) に連動した実効クロップ範囲
                 let baseW = Double(max(1, vm.imageWidth))
@@ -1150,7 +1285,7 @@ struct StereoCardWorkbenchView: View {
                 Image(systemName: pt.isPositive ? "plus.circle.fill" : "minus.circle.fill")
                     .foregroundColor(pt.isPositive ? .green : .red)
                     .background(Color.black.opacity(0.6), in: Circle())
-                    .font(.system(size: 13, weight: .bold))
+                    .appSystemFont(size: 13, weight: .bold)
                     .position(x: pt.normX * w, y: pt.normY * h)
             }
         }

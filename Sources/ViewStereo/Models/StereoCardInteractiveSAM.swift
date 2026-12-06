@@ -743,18 +743,21 @@ extension StereoCardSegmenter {
         boxR: InteractivePromptBox,
         archParams: ArchShapeParams,
         maskW: Int,
-        maskH: Int
+        maskH: Int,
+        insetRatio: Double = 0.006
     ) -> (maskL: [Bool], probL: [Float], maskR: [Bool], probR: [Float]) {
         guard maskW >= 8, maskH >= 8 else {
             return ([], [], [], [])
         }
-        let wL = max(8, Int(((boxL.normMaxX - boxL.normMinX) * Double(maskW)).rounded()))
-        let hL = max(8, Int(((boxL.normMaxY - boxL.normMinY) * Double(maskH)).rounded()))
+        let clampedInset = min(0.05, max(0.0, insetRatio))
+        let scale = max(0.5, 1.0 - 2.0 * clampedInset)
+        let wL = max(8, Int(((boxL.normMaxX - boxL.normMinX) * Double(maskW) * scale).rounded()))
+        let hL = max(8, Int(((boxL.normMaxY - boxL.normMinY) * Double(maskH) * scale).rounded()))
         let cxL = (boxL.normMinX + boxL.normMaxX) * 0.5 * Double(maskW)
         let cyL = (boxL.normMinY + boxL.normMaxY) * 0.5 * Double(maskH)
 
-        let wR = max(8, Int(((boxR.normMaxX - boxR.normMinX) * Double(maskW)).rounded()))
-        let hR = max(8, Int(((boxR.normMaxY - boxR.normMinY) * Double(maskH)).rounded()))
+        let wR = max(8, Int(((boxR.normMaxX - boxR.normMinX) * Double(maskW) * scale).rounded()))
+        let hR = max(8, Int(((boxR.normMaxY - boxR.normMinY) * Double(maskH) * scale).rounded()))
         let cxR = (boxR.normMinX + boxR.normMaxX) * 0.5 * Double(maskW)
         let cyR = (boxR.normMinY + boxR.normMaxY) * 0.5 * Double(maskH)
 

@@ -113,63 +113,8 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
             )
         }
 
-        // 3. ViewStereo_Settings.json への反映
-        if let root = job.rootFolderURL,
-           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: job.itemURL, in: root) {
-            var doc = WorkspaceFolderSettingsStore.load(from: root) ?? FolderSettingsDocument(updatedAt: Date(), items: [:])
-            var itemSettings = doc.items[relKey] ?? job.baseSettings ?? FolderItemSettings(
-                updatedAt: Date(),
-                stereoCardModeRaw: "cropInner",
-                useCoreMLCardSegmentation: true,
-                frameStyleRaw: "rounded",
-                autoAlignOnLoad: true,
-                autoColorModeRaw: "Off",
-                keepOriginalAspectRatio: true,
-                usePersonMotionMask: true,
-                useAttentionSaliency: true,
-                removeUnilateralNoise: true,
-                isSwapped: job.isSwapped,
-                windowShiftX: job.windowShiftX,
-                cardMountPresetRaw: "autoSampleColor",
-                cardSizeSpecRaw: "standard",
-                cardPrintCutStyleRaw: "autoFromPreset",
-                cardCenterGapStyleRaw: "autoFromPreset",
-                cardTextModeRaw: "ocrAuto",
-                cardBottomCaption: "",
-                cardTopCenterText: "",
-                cardLeftMarginText: "",
-                cardRightMarginText: "",
-                cardUseFilenameAsCaption: false,
-                isRestorationEnabled: false,
-                restorationPrintToneRaw: "original",
-                restorationAutoLevel: 0.0,
-                restorationLocalContrast: 0.0,
-                restorationDeblurStrength: 0.0,
-                restorationTextureProtection: 0.7,
-                restorationColorizationModeRaw: "off",
-                restorationColorStrength: 0.6,
-                restorationPaperWarmth: 0.0,
-                virtualDepthBasePercent: 3.0,
-                depthGamma: 1.0,
-                exportLayoutRaw: "sbs",
-                exportImageFormatRaw: "png"
-            )
-
-            itemSettings.updatedAt = Date()
-            itemSettings.windowShiftX = job.windowShiftX
-            itemSettings.isSwapped = job.isSwapped
-            if let ovBoxes = job.overrideBoxes {
-                itemSettings.maskGuideOverride = FolderMaskGuideOverride(
-                    boxL: ovBoxes.left,
-                    boxR: ovBoxes.right,
-                    topArchRatio: job.overrideArchParams?.topRyRatio ?? 0.0,
-                    botRoundRatio: job.overrideArchParams?.botRyRatio ?? 0.0
-                )
-            }
-            doc.items[relKey] = itemSettings
-            doc.updatedAt = Date()
-            _ = try? WorkspaceFolderSettingsStore.save(doc, to: root)
-        }
+        // 3. ViewStereo_Settings.json への反映はメインスレッド側の saveCurrentChangesToQueue() で即時実行済みのため、
+        // バックグラウンドからの直接 load/save による競合（右ペイン変更の巻き戻し）を防ぐためここでは行わない。
 
         return .success(job.sourceFileName)
     }

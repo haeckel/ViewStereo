@@ -17,6 +17,7 @@ enum StereoPreviewCache {
         let verticalRMSE: Double
         let disparityRangePercent: Double
         let savedAt: Date
+        var recipeSignature: String? = nil
     }
 
     struct CachedEntry: Sendable {
@@ -25,15 +26,22 @@ enum StereoPreviewCache {
         let metadata: Metadata
     }
 
-    private static func cacheDirectory(for folderURL: URL) -> URL? {
+    private static func cacheRootDirectory() -> URL? {
+        let lib = ViewStereoLibraryManager.shared
+        if lib.useCentralLibrary {
+            return lib.previewsRootURL()
+        }
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return nil
         }
-        let folderHash = sha256Hex(folderURL.standardizedFileURL.path)
         return caches
             .appendingPathComponent("ViewStereo", isDirectory: true)
             .appendingPathComponent("PreviewCache", isDirectory: true)
-            .appendingPathComponent(folderHash, isDirectory: true)
+    }
+
+    private static func cacheDirectory(for folderURL: URL) -> URL? {
+        guard let root = cacheRootDirectory() else { return nil }
+        return root.appendingPathComponent(sha256Hex(folderURL.standardizedFileURL.path), isDirectory: true)
     }
 
     private static func sha256Hex(_ text: String) -> String {
@@ -101,12 +109,9 @@ enum StereoPreviewCache {
     }
 
     nonisolated static func totalCacheSizeBytes() -> Int64 {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        guard let root = cacheRootDirectory() else {
             return 0
         }
-        let root = caches
-            .appendingPathComponent("ViewStereo", isDirectory: true)
-            .appendingPathComponent("PreviewCache", isDirectory: true)
         guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.fileSizeKey],
@@ -123,13 +128,15 @@ enum StereoPreviewCache {
         return total
     }
 
+    nonisolated static func clearFolder(_ folderURL: URL) {
+        guard let dir = cacheDirectory(for: folderURL) else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
     nonisolated static func clearAll() {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        guard let root = cacheRootDirectory() else {
             return
         }
-        let root = caches
-            .appendingPathComponent("ViewStereo", isDirectory: true)
-            .appendingPathComponent("PreviewCache", isDirectory: true)
         try? FileManager.default.removeItem(at: root)
     }
 

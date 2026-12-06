@@ -103,6 +103,23 @@ private struct BrowserHeaderView: View {
                 .customTooltip(String(localized: "Open Workspace Folder...") + " (⇧⌘O)")
 
                 Button {
+                    vm.buildPreviewCacheForWorkspace()
+                } label: {
+                    if vm.isRunningInitialVerification {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                    } else {
+                        Image(systemName: "photo.stack")
+                            .font(.system(size: 12))
+                    }
+                }
+                .buttonStyle(.borderless)
+                .foregroundColor(.brightTeal)
+                .disabled(store.rootFolder == nil || vm.isBatchRunning || vm.isProcessing || vm.isRunningInitialVerification)
+                .customTooltip(String(localized: "Build Preview Cache"))
+
+                Button {
                     vm.saveWorkspaceFolderSettings()
                 } label: {
                     Image(systemName: vm.hasUnsavedFolderSettings ? "square.and.arrow.down.fill" : "square.and.arrow.down")
@@ -247,8 +264,7 @@ private struct EmptyWorkspaceView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.brightAmber)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
 
                 Button {
                     vm.openWorkspaceFolderPanel(initialMode: .convert2DTo3D)
@@ -258,8 +274,7 @@ private struct EmptyWorkspaceView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.brightPurple)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightPurple, compact: true, fullWidth: true))
             }
             .padding(.horizontal, 16)
 
@@ -381,19 +396,49 @@ private struct BrowserBottomActionBar: View {
         let selectedCount = store.selectedNodeIDs.count
 
         VStack(alignment: .leading, spacing: 8) {
-            if vm.isRunningInitialVerification && !vm.initialVerificationProgressText.isEmpty {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text(vm.initialVerificationProgressText)
-                        .appSystemFont(size: 10, weight: .medium, design: .monospaced)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+            if vm.isRunningInitialVerification {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(vm.initialVerificationProgressText.isEmpty
+                             ? String(localized: "Generating preview cache...")
+                             : vm.initialVerificationProgressText)
+                            .appSystemFont(size: 10.5, weight: .semibold, design: .monospaced)
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Button {
+                            vm.cancelPreviewCacheBuild()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.palestineRed)
+                        }
+                        .buttonStyle(.borderless)
+                        .customTooltip(String(localized: "Cancel"))
+                    }
+                    if vm.initialVerificationTotalCount > 0 {
+                        ProgressView(
+                            value: Double(vm.initialVerificationCompletedCount),
+                            total: Double(vm.initialVerificationTotalCount)
+                        )
+                        .progressViewStyle(.linear)
+                        .tint(.brightTeal)
+                    }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.brightTeal.opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color.brightTeal.opacity(0.65), lineWidth: 1)
+                )
             }
 
             if vm.workspaceMode == .stereoRestore && selectedCount == 2 && store.twoSelectedUnpairedFiles() != nil {
@@ -424,8 +469,8 @@ private struct BrowserBottomActionBar: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.brightAmber)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
+                .help("未検証画像の初期整準・OCR・プレビューキャッシュを作成します（手動で調整・保存済みの設定は保持されます）")
                 .disabled(vm.isRunningInitialVerification || vm.isProcessing)
             }
 
@@ -441,16 +486,11 @@ private struct BrowserBottomActionBar: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.palestineRed)
+                .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, compact: true, fullWidth: true))
             } else {
                 VStack(spacing: 6) {
                     let is2D3D = vm.workspaceMode == .convert2DTo3D
                     let isBatchDisabled = batchCount == 0 || vm.isProcessing
-                    let btnGradient: [Color] = is2D3D
-                        ? [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
-                        : [Color(red: 0.02, green: 0.47, blue: 0.34), Color(red: 0.04, green: 0.58, blue: 0.42)]
-                    let btnStroke: Color = is2D3D ? .brightBlue : .brightTeal
 
                     Button {
                         vm.startBatchProcessingFromBrowser()
@@ -461,23 +501,9 @@ private struct BrowserBottomActionBar: View {
                                 .appSystemFont(size: 11.5, weight: .bold)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(isBatchDisabled ? .white.opacity(0.4) : .white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7)
-                                .fill(
-                                    isBatchDisabled
-                                        ? LinearGradient(colors: [Color.white.opacity(0.08)], startPoint: .leading, endPoint: .trailing)
-                                        : LinearGradient(colors: btnGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-                                )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(isBatchDisabled ? Color.white.opacity(0.12) : btnStroke.opacity(0.75), lineWidth: 1)
-                        )
+                        .padding(.vertical, 2)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, compact: true, fullWidth: true))
                     .disabled(isBatchDisabled)
                 }
             }

@@ -91,10 +91,13 @@ enum StereoRedStampRemover {
         }
 
         // 3. 局所ステレオ整合性チェック（手彩色ドレス等への誤爆防止）：
-        //    左画像の同一行・視差探索範囲内にも同程度の赤があるピクセルは「本物の赤い被写体」として除外し、
-        //    右画像にしか存在しない片側赤スタンプのみを抽出する。
+        //    左画像の同一行・視差探索範囲内における赤み（R - G）の分布を確認し、
+        //    右画像と同程度以上の赤みがある場合は「本物の赤い被写体」として保護する。
+        //    淡いピンクの手彩色ドレスの上に濃い赤スタンプが重なっている場合は、
+        //    右画像の赤みが左画像より明確に強いためスタンプとして正しく抽出される。
         let stereoSearchX = max(20, min(80, width / 10))
-        var leftRedRowPrefix = [Int](repeating: 0, count: width + 1)
+        var leftRG = [Int](repeating: 0, count: width)
+        var leftRB = [Int](repeating: 0, count: width)
         var filteredCount = 0
 
         for y in roiY0..<height {
@@ -108,25 +111,32 @@ enum StereoRedStampRemover {
             }
             guard hasCandidateInRow else { continue }
 
-            // 左画像のこの行の赤ピクセル累積和を作成（O(W) で高速判定）
-            leftRedRowPrefix[0] = 0
             for x in 0..<width {
                 let idx = (rowOffset + x) * 3
                 let r = Int(leftRGB[idx])
                 let g = Int(leftRGB[idx + 1])
                 let b = Int(leftRGB[idx + 2])
-                let rgExcess = (r - g) - baseRG
-                let rbExcess = (r - b) - baseRB
-                let isLeftRed = (rgExcess >= 10 && rbExcess >= 6 && r > g + 9 && r > 50 && (g - b) < (r - g)) ? 1 : 0
-                leftRedRowPrefix[x + 1] = leftRedRowPrefix[x] + isLeftRed
+                leftRG[x] = r - g
+                leftRB[x] = r - b
             }
 
             for x in roiX0..<width {
                 if rawMask[rowOffset + x] == 0 { continue }
+                let idx = (rowOffset + x) * 3
+                let rRG = Int(rightRGB[idx]) - Int(rightRGB[idx + 1])
+                let rRB = Int(rightRGB[idx]) - Int(rightRGB[idx + 2])
+
                 let lx0 = max(0, x - stereoSearchX)
                 let lx1 = min(width - 1, x + stereoSearchX)
-                let leftRedNearby = leftRedRowPrefix[lx1 + 1] - leftRedRowPrefix[lx0]
-                if leftRedNearby >= 4 {
+                var similarRedCount = 0
+                for lx in lx0...lx1 {
+                    // 左画像の赤みが右画像の70%以上ある場合のみ「左右共通の赤い被写体」とみなす
+                    if leftRG[lx] * 10 >= rRG * 7 && leftRB[lx] * 10 >= rRB * 7 && leftRG[lx] > 9 {
+                        similarRedCount += 1
+                        if similarRedCount >= 4 { break }
+                    }
+                }
+                if similarRedCount >= 4 {
                     // 左右両方にある赤い被写体（手彩色ドレス等）なので保護
                     rawMask[rowOffset + x] = 0
                 } else {

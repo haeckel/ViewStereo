@@ -9,7 +9,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.2.15",
+        fallbackVersion: "0.2.16",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -177,6 +177,19 @@ struct ViewStereoApp: App {
                     }
                 }
                 .disabled(!vm.hasLoadedImages || vm.isVideoLoaded || vm.isProcessing || vm.isBatchRunning)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button(vm.undoMenuTitle) {
+                    vm.performUndo()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!vm.canPerformUndo || vm.isProcessing || vm.isBatchRunning)
+
+                Button(vm.redoMenuTitle) {
+                    vm.performRedo()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!vm.canPerformRedo || vm.isProcessing || vm.isBatchRunning)
             }
             CommandMenu("Stereo") {
                 Button("Auto Align & Window") {
@@ -563,9 +576,7 @@ private struct AIModelsSettingsTab: View {
                             Button("Download (~1.69 GB)") {
                                 sam3Downloader.downloadModels()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.brightAmber)
-                            .controlSize(.small)
+                            .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
                         }
                     }
 
@@ -592,20 +603,32 @@ private struct AIModelsSettingsTab: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("プレビューキャッシュ")
                             .font(.headline)
-                        Text("一括自動復元で生成された低解像度 L/R キャッシュ: \(ByteCountFormatter.string(fromByteCount: previewCacheBytes, countStyle: .file))")
+                        Text("高速表示用の低解像度 L/R キャッシュ: \(ByteCountFormatter.string(fromByteCount: previewCacheBytes, countStyle: .file))（削除しても調整・保存済みの設定は消えません）")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
 
                     Spacer()
 
-                    Button("プレビューキャッシュを削除", role: .destructive) {
-                        StereoPreviewCache.clearAll()
-                        previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Button("現在のフォルダを削除", role: .destructive) {
+                            if let path = settings.lastWorkspaceFolderPath {
+                                StereoPreviewCache.clearFolder(URL(fileURLWithPath: path, isDirectory: true))
+                                previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(previewCacheBytes == 0 || settings.lastWorkspaceFolderPath == nil)
+
+                        Button("すべて削除", role: .destructive) {
+                            StereoPreviewCache.clearAll()
+                            previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(previewCacheBytes == 0)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(previewCacheBytes == 0)
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
@@ -698,8 +721,7 @@ private struct DepthModelRowCard: View {
                 Button(String(localized: "Download")) {
                     onDownload()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightBlue, compact: true))
                 .disabled(downloader.isDownloading)
             }
         }

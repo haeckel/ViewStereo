@@ -497,7 +497,13 @@ final class WorkspaceBrowserStore: ObservableObject {
     /// 選択から即時計算されるバッチ対象件数
     @Published private(set) var selectedBatchCount: Int = 0
     /// 現在中央キャンバスで開いているアイテム ID
-    @Published var activeItemID: String? = nil
+    @Published var activeItemID: String? = nil {
+        didSet {
+            if oldValue != activeItemID {
+                syncSelectionToActiveItem(activeItemID)
+            }
+        }
+    }
     /// 各アイテムの処理ステータス
     @Published var itemStatuses: [String: WorkspaceItemStatus] = [:] {
         didSet {
@@ -508,6 +514,22 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
     /// 手動調整済みの相対キー一覧（ViewStereo_Settings.json に保存されているアイテム）
     @Published var adjustedItemKeys: Set<String> = []
+
+    /// フォルダ選択・ツリー・選択状態を初期状態（フォルダ未選択）へリセットする
+    func clearFolder() {
+        rootFolder = nil
+        isVirtualSelection = false
+        virtualTitle = nil
+        searchText = ""
+        showWarningsOnly = false
+        isScanning = false
+        selectedNodeIDs = []
+        selectedBatchCount = 0
+        activeItemID = nil
+        itemStatuses = [:]
+        adjustedItemKeys = []
+        treeRevision &+= 1
+    }
     /// 各アイテムの再構成モード（片目3D変換など）の相対キーマップ
     @Published var itemReconstructionModes: [String: StereoReconstructionMode] = [:]
     /// OCR テキスト検索用インデックス（相対キー -> 小文字化統合テキスト）
@@ -787,6 +809,19 @@ final class WorkspaceBrowserStore: ObservableObject {
         guard newSelection != selectedNodeIDs else { return }
         selectedNodeIDs = newSelection
         recomputeSelectedBatchCount()
+    }
+
+    /// 中央キャンバスで開いているアイテムに合わせてブラウザの選択状態を同期する
+    func syncSelectionToActiveItem(_ itemID: String?) {
+        guard let itemID else { return }
+        guard let targetNode = nodesByID.values.first(where: { !$0.isDirectory && $0.item?.id == itemID }) else {
+            return
+        }
+        // 複数選択中にその中のファイルを開いている場合は複数選択を維持する
+        if selectedNodeIDs.count > 1 && selectedNodeIDs.contains(targetNode.id) {
+            return
+        }
+        updateSelection([targetNode.id])
     }
 
     func selectedSingleFileItem() -> StereoBatchItem? {

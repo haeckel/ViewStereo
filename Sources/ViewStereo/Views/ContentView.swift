@@ -12,6 +12,8 @@ struct ContentView: View {
     @State private var isShowingUpdateSheet = false
     @State private var isHoveringWelcomeIcon = false
     @State private var isShowingBatchSettingsPopover = false
+    @State private var lastActiveStereoCardMode: StereoCardMode = .cropInner
+    @State private var isAdvancedRecipeExpanded: Bool = false
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
 
     private var inspectorWidth: CGFloat {
@@ -189,7 +191,7 @@ struct ContentView: View {
                             Label("Toolbar New", systemImage: "plus.square.dashed")
                         }
                         .customTooltip(String(localized: "New Session") + " (⌘N)")
-                        .disabled((!vm.hasLoadedImages && vm.batchCompletionSummary == nil) || vm.isProcessing || vm.isBatchRunning)
+                        .disabled((!vm.hasLoadedImages && vm.batchCompletionSummary == nil && vm.browserStore.rootFolder == nil && !vm.browserStore.isVirtualSelection) || vm.isProcessing || vm.isBatchRunning)
                     } label: {
                         Text("Toolbar Open Folder")
                     }
@@ -632,8 +634,7 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 24, height: 22)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.brightBlue)
+            .buttonStyle(StereoTintedButtonStyle(accent: .brightBlue, compact: true))
             .keyboardShortcut(.space, modifiers: [])
             .disabled(vm.isExportingVideo)
 
@@ -694,6 +695,14 @@ struct ContentView: View {
         .overlay(Divider().opacity(0.3), alignment: .top)
     }
 
+    private func navigateMainBrowserItem(delta: Int) {
+        let items = vm.browserStore.allFlattenedItems()
+        guard !items.isEmpty else { return }
+        let currentIdx = items.firstIndex(where: { $0.id == vm.workspaceActiveItemID }) ?? 0
+        let nextIdx = (currentIdx + delta + items.count) % items.count
+        vm.openBrowserItem(items[nextIdx])
+    }
+
     private static func formatVideoTime(_ seconds: Double) -> String {
         let s = max(0, Int(seconds))
         let frac = max(0, Int((seconds - Double(s)) * 10.0))
@@ -704,6 +713,32 @@ struct ContentView: View {
 
     private var topToolbarStrip: some View {
         HStack(spacing: 12) {
+            if vm.workspaceRootFolder != nil {
+                HStack(spacing: 4) {
+                    Button {
+                        navigateMainBrowserItem(delta: -1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+                    .disabled(vm.isProcessing || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Previous Image") + " (←)")
+
+                    Button {
+                        navigateMainBrowserItem(delta: 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                    .disabled(vm.isProcessing || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Next Image") + " (→)")
+                }
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(StereoDisplayMode.allCases) { mode in
@@ -804,6 +839,13 @@ struct ContentView: View {
         Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 vm.isWorkbenchMode = true
+            }
+            if vm.currentMountContext == nil {
+                vm.isProcessing = true
+                Task {
+                    _ = await vm.ensureFullResAlignedSynced()
+                    vm.isProcessing = false
+                }
             }
         } label: {
             HStack(spacing: 5) {
@@ -948,9 +990,7 @@ struct ContentView: View {
                             Label("Filter Warnings", systemImage: "exclamationmark.triangle")
                                 .appSystemFont(size: 11.5, weight: .semibold)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .tint(.darkAmber)
+                        .buttonStyle(StereoTintedButtonStyle(accent: .darkAmber, compact: true))
                     }
                 } else {
                     Button {
@@ -959,9 +999,7 @@ struct ContentView: View {
                         Label("Open Output", systemImage: "folder")
                             .appSystemFont(size: 11.5, weight: .semibold)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .tint(isCleanSuccess ? .palestineGreen : .darkAmber)
+                    .buttonStyle(StereoTintedButtonStyle(accent: isCleanSuccess ? .palestineGreen : .darkAmber, compact: true))
                 }
 
                 Button {
@@ -1082,8 +1120,7 @@ struct ContentView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.palestineRed)
+                        .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, compact: true))
                     } else {
                         HStack(spacing: 10) {
                             Button {
@@ -1980,8 +2017,7 @@ struct ContentView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 5)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.brightTeal.opacity(0.8))
+                                .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true))
                             }
                         } else if let advisory = vm.salvageAdvisory {
                             VStack(alignment: .leading, spacing: 4) {
@@ -2176,7 +2212,9 @@ struct ContentView: View {
                         )
                         .disabled(vm.isProcessing)
                     }
-                    Slider(value: $vm.virtualDepthBasePercent, in: 0.5...6.0)
+                    Slider(value: $vm.virtualDepthBasePercent, in: 0.5...6.0, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Virtual Depth")) } else { vm.endRecipeSliderUndo() }
+                    })
                         .tint(.brightPurple)
                         .disabled(vm.isProcessing)
                 }
@@ -2192,6 +2230,16 @@ struct ContentView: View {
                             vm.commitManualWindowShiftAndSave()
                         }
                         .disabled(!vm.isAligned || vm.isProcessing)
+                        Button {
+                            vm.windowShiftX = max(-300.0, vm.windowShiftX - 1.0)
+                            vm.commitManualWindowShiftAndSave()
+                        } label: {
+                            Image(systemName: "minus")
+                                .frame(width: 14, height: 14)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(!vm.isAligned || vm.isProcessing)
                         NumericInput(
                             value: $vm.windowShiftX,
                             range: -300.0...300.0,
@@ -2201,9 +2249,22 @@ struct ContentView: View {
                         }
                         .id("2d3d-\(vm.currentSourceName)-\(vm.isAligned)")
                         .disabled(!vm.isAligned || vm.isProcessing)
+                        Button {
+                            vm.windowShiftX = min(300.0, vm.windowShiftX + 1.0)
+                            vm.commitManualWindowShiftAndSave()
+                        } label: {
+                            Image(systemName: "plus")
+                                .frame(width: 14, height: 14)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(!vm.isAligned || vm.isProcessing)
                     }
                     Slider(value: $vm.windowShiftX, in: -300.0...300.0, onEditingChanged: { editing in
-                        if !editing {
+                        if editing {
+                            vm.beginRecipeSliderUndo(actionName: String(localized: "Window Shift"))
+                        } else {
+                            vm.endRecipeSliderUndo()
                             vm.commitManualWindowShiftAndSave()
                         }
                     })
@@ -2231,7 +2292,9 @@ struct ContentView: View {
                         )
                         .disabled(vm.isProcessing)
                     }
-                    Slider(value: $vm.depthGamma, in: 0.4...2.2)
+                    Slider(value: $vm.depthGamma, in: 0.4...2.2, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Depth Gamma")) } else { vm.endRecipeSliderUndo() }
+                    })
                         .tint(.brightTeal)
                         .disabled(vm.isProcessing)
                 }
@@ -2415,7 +2478,9 @@ struct ContentView: View {
                                 format: "%.1f"
                             )
                         }
-                        Slider(value: $vm.virtualDepthBasePercent, in: 0.5...6.0)
+                        Slider(value: $vm.virtualDepthBasePercent, in: 0.5...6.0, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Virtual Depth")) } else { vm.endRecipeSliderUndo() }
+                    })
                             .tint(.brightTeal)
 
                         HStack {
@@ -2431,7 +2496,9 @@ struct ContentView: View {
                                 format: "%.2f"
                             )
                         }
-                        Slider(value: $vm.depthGamma, in: 0.4...2.2)
+                        Slider(value: $vm.depthGamma, in: 0.4...2.2, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Depth Gamma")) } else { vm.endRecipeSliderUndo() }
+                    })
                             .tint(.brightTeal)
                     }
                     .padding(.bottom, 4)
@@ -2447,6 +2514,16 @@ struct ContentView: View {
                         vm.commitManualWindowShiftAndSave()
                     }
                     .disabled(!vm.isAligned || vm.isProcessing)
+                    Button {
+                        vm.windowShiftX = max(-300.0, vm.windowShiftX - 1.0)
+                        vm.commitManualWindowShiftAndSave()
+                    } label: {
+                        Image(systemName: "minus")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!vm.isAligned || vm.isProcessing)
                     NumericInput(
                         value: $vm.windowShiftX,
                         range: -300.0...300.0,
@@ -2455,6 +2532,16 @@ struct ContentView: View {
                         vm.commitManualWindowShiftAndSave()
                     }
                     .id("\(vm.currentSourceName)-\(vm.isAligned)")
+                    .disabled(!vm.isAligned || vm.isProcessing)
+                    Button {
+                        vm.windowShiftX = min(300.0, vm.windowShiftX + 1.0)
+                        vm.commitManualWindowShiftAndSave()
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                     .disabled(!vm.isAligned || vm.isProcessing)
                 }
 
@@ -2723,9 +2810,7 @@ struct ContentView: View {
                                 .appSystemFont(size: 10.5, weight: .semibold)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .tint(.brightPink)
+                        .buttonStyle(StereoTintedButtonStyle(accent: .brightPink, compact: true, fullWidth: true))
                         .disabled(vm.isProcessing)
                         .customTooltip(String(localized: "Apply 1860s Albumen Preset"))
 
@@ -2736,9 +2821,7 @@ struct ContentView: View {
                                 .appSystemFont(size: 10.5, weight: .semibold)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .tint(.brightAmber)
+                        .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
                         .disabled(vm.isProcessing)
                         .customTooltip(String(localized: "Apply 1890s Hand-Tinted Preset"))
 
@@ -2798,7 +2881,9 @@ struct ContentView: View {
                             )
                             .disabled(vm.isProcessing)
                         }
-                        Slider(value: $vm.restorationAutoLevel, in: 0.0...100.0)
+                        Slider(value: $vm.restorationAutoLevel, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Auto Level")) } else { vm.endRecipeSliderUndo() }
+                        })
                             .tint(.brightPink)
                             .disabled(vm.isProcessing)
                     }
@@ -2820,7 +2905,9 @@ struct ContentView: View {
                             )
                             .disabled(vm.isProcessing)
                         }
-                        Slider(value: $vm.restorationLocalContrast, in: 0.0...100.0)
+                        Slider(value: $vm.restorationLocalContrast, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Local Contrast")) } else { vm.endRecipeSliderUndo() }
+                        })
                             .tint(.brightPink)
                             .disabled(vm.isProcessing)
                     }
@@ -2844,7 +2931,9 @@ struct ContentView: View {
                             )
                             .disabled(vm.isProcessing)
                         }
-                        Slider(value: $vm.restorationDeblurStrength, in: 0.0...100.0)
+                        Slider(value: $vm.restorationDeblurStrength, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Deblur")) } else { vm.endRecipeSliderUndo() }
+                        })
                             .tint(.brightPink)
                             .disabled(vm.isProcessing)
                         Text(vm.isCoreMLDeblurAvailable ? LocalizedStringKey("Core ML: NAFNet-GoPro Active") : LocalizedStringKey("Edge-Aware Fallback (Add NAFNetDeblur.mlmodelc for AI Deblur)"))
@@ -2869,7 +2958,9 @@ struct ContentView: View {
                             )
                             .disabled(vm.restorationDeblurStrength <= 0.05 || vm.isProcessing)
                         }
-                        Slider(value: $vm.restorationTextureProtection, in: 0.0...100.0)
+                        Slider(value: $vm.restorationTextureProtection, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Texture Protection")) } else { vm.endRecipeSliderUndo() }
+                        })
                             .tint(.brightPink)
                             .disabled(vm.restorationDeblurStrength <= 0.05 || vm.isProcessing)
                     }
@@ -2953,7 +3044,9 @@ struct ContentView: View {
                         )
                         .disabled(vm.isProcessing)
                     }
-                    Slider(value: $vm.restorationColorStrength, in: 0.0...100.0)
+                    Slider(value: $vm.restorationColorStrength, in: 0.0...100.0, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Color Strength")) } else { vm.endRecipeSliderUndo() }
+                    })
                         .tint(accent)
                         .disabled(vm.isProcessing)
                 }
@@ -2975,7 +3068,9 @@ struct ContentView: View {
                         )
                         .disabled(vm.isProcessing)
                     }
-                    Slider(value: $vm.restorationPaperWarmth, in: 0.0...100.0)
+                    Slider(value: $vm.restorationPaperWarmth, in: 0.0...100.0, onEditingChanged: { editing in
+                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Paper Warmth")) } else { vm.endRecipeSliderUndo() }
+                    })
                         .tint(accent)
                         .disabled(vm.isProcessing)
                 }
@@ -3017,20 +3112,31 @@ struct ContentView: View {
     // MARK: - Section 4: Basic Recipe (Collapsible Default Settings)
 
     private var recipeSummaryText: String {
+        let task = String(localized: String.LocalizationValue(vm.restoreTaskType.rawValue))
         let card: String
         switch vm.stereoCardMode {
         case .off: card = String(localized: "Off")
         case .cropInner: card = String(localized: "Crop Inner")
         case .keepArchBlack: card = String(localized: "Keep Arch (Black)")
         }
-        let ml = vm.useCoreMLCardSegmentation && vm.stereoCardMode != .off ? "AI" : "Std"
         let color: String
         switch vm.autoColorMode {
         case .off: color = String(localized: "Off")
         case .left: color = String(localized: "Left Ref")
         case .right: color = String(localized: "Right Ref")
         }
-        return "\(card) · \(ml) · \(color)"
+        if vm.restoreTaskType == .stereoCard {
+            return "\(task) · \(card) · \(color)"
+        }
+        return "\(task) · \(color)"
+    }
+
+    private var restoreTaskDescriptionKey: LocalizedStringKey {
+        switch vm.restoreTaskType {
+        case .stereoCard: return "Stereo Card Restore Desc"
+        case .stereoPhoto: return "Stereo Photo Align Desc"
+        case .chaCha: return "Cha-Cha Desc"
+        }
     }
 
     private var basicRecipeDisclosure: some View {
@@ -3044,78 +3150,114 @@ struct ContentView: View {
             isExpanded: $vm.isRecipeSectionExpanded
         ) {
             VStack(alignment: .leading, spacing: 14) {
-                // Card Detection & Input Interpretation
+                // 1. Workflow Task Selection (Always Visible)
                 VStack(alignment: .leading, spacing: 8) {
-                    sectionHeader(title: "STEREO CARD DETECTION", color: .brightPurple)
+                    sectionHeader(title: "WORKFLOW TASK", color: .brightAmber)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Input Mode (2D Auto-Detect)")
-                            .appSystemFont(size: 11, weight: .semibold)
-                            .foregroundColor(.secondary)
-                        Picker("Input Mode", selection: $vm.inputInterpretation) {
-                            ForEach(StereoInputInterpretation.allCases) { mode in
-                                Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+                    VStack(spacing: 6) {
+                        ForEach(StereoRestoreTaskType.allCases) { task in
+                            let isSelected = (vm.restoreTaskType == task)
+                            let accent: Color = {
+                                switch task {
+                                case .stereoCard: return .brightAmber
+                                case .stereoPhoto: return .brightBlue
+                                case .chaCha: return .brightPurple
+                                }
+                            }()
+                            let iconName: String = {
+                                switch task {
+                                case .stereoCard: return "photo.on.rectangle.angled"
+                                case .stereoPhoto: return "rectangle.split.2x1"
+                                case .chaCha: return "figure.walk.motion"
+                                }
+                            }()
+
+                            Button {
+                                vm.applyRestoreTaskType(task)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(isSelected ? accent : accent.opacity(0.16))
+                                            .frame(width: 28, height: 28)
+                                        Image(systemName: iconName)
+                                            .appSystemFont(size: 13, weight: .semibold)
+                                            .foregroundColor(isSelected ? .white : accent)
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(LocalizedStringKey(task.rawValue))
+                                            .appSystemFont(size: 12.5, weight: .bold)
+                                            .foregroundColor(isSelected ? .white : .primary.opacity(0.85))
+                                        if isSelected {
+                                            Text(restoreTaskDescriptionKey)
+                                                .appSystemFont(size: 10)
+                                                .foregroundColor(.white.opacity(0.78))
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .appSystemFont(size: 14, weight: .bold)
+                                            .foregroundColor(accent)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? AnyShapeStyle(LinearGradient(colors: [accent.opacity(0.28), accent.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                                : AnyShapeStyle(Color.white.opacity(0.04))
+                                        )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(isSelected ? accent.opacity(0.9) : Color.white.opacity(0.10), lineWidth: isSelected ? 1.5 : 1)
+                                )
+                                .shadow(color: isSelected ? accent.opacity(0.25) : .clear, radius: 5, y: 1)
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
-                        }
-                        .labelsHidden()
-                    }
-
-                    Picker("Card Mode", selection: $vm.stereoCardMode) {
-                        ForEach(StereoCardMode.allCases) { mode in
-                            Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                }
 
-                    Toggle("Core ML Card Segmentation (AI)", isOn: $vm.useCoreMLCardSegmentation)
+                // 2. Task-specific Essential Controls (Always Visible)
+                if vm.restoreTaskType == .stereoCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Auto Card Crop", isOn: Binding(
+                            get: { vm.stereoCardMode != .off },
+                            set: { enabled in
+                                if enabled {
+                                    vm.stereoCardMode = (lastActiveStereoCardMode == .off) ? .cropInner : lastActiveStereoCardMode
+                                } else {
+                                    if vm.stereoCardMode != .off {
+                                        lastActiveStereoCardMode = vm.stereoCardMode
+                                    }
+                                    vm.stereoCardMode = .off
+                                }
+                            }
+                        ))
                         .appSystemFont(size: 12)
                         .toggleStyle(.switch)
                         .tint(.brightPurple)
-                        .disabled(vm.stereoCardMode == .off)
 
-                    if vm.useCoreMLCardSegmentation && vm.stereoCardMode != .off && StereoCardSAM3Fallback.shared.isAvailable {
-                        HStack(spacing: 6) {
-                            Text("SAM 3")
-                                .appSystemFont(size: 11, weight: .semibold)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Picker("SAM 3 Mode", selection: $sam3ModeRaw) {
-                                ForEach(SAM3SegmentationMode.allCases) { mode in
-                                    Text(mode.rawValue).tag(mode.rawValue)
+                        if vm.stereoCardMode != .off {
+                            Picker("Card Mode", selection: $vm.stereoCardMode) {
+                                ForEach([StereoCardMode.cropInner, StereoCardMode.keepArchBlack]) { mode in
+                                    Text(LocalizedStringKey(mode.rawValue)).tag(mode)
                                 }
                             }
-                            .pickerStyle(.menu)
+                            .pickerStyle(.segmented)
                             .labelsHidden()
-                            .controlSize(.small)
                         }
                     }
-
-                    if vm.useCoreMLCardSegmentation && vm.stereoCardMode != .off,
-                       let report = vm.latestCardSegReport {
-                        let badgeColor: Color = report.usedSAM3Fallback
-                            ? .brightAmber
-                            : (report.usedSAM2Fallback ? .brightBlue : .brightPurple)
-                        HStack(spacing: 6) {
-                            Text("Engine")
-                                .appSystemFont(size: 10, weight: .medium)
-                                .foregroundColor(.secondary)
-                            Text(report.engineDisplayName)
-                                .appSystemFont(size: 10, weight: .bold, design: .monospaced)
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule().fill(badgeColor.opacity(0.85))
-                                )
-                            Spacer()
-                            Text("\(Int(report.totalElapsedMs.rounded())) ms")
-                                .appSystemFont(size: 10, weight: .medium, design: .monospaced)
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.top, 2)
-                    }
-
+                } else if vm.restoreTaskType == .stereoPhoto {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Card Frame")
                             .appSystemFont(size: 11, weight: .semibold)
@@ -3128,43 +3270,31 @@ struct ContentView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                     }
-                    .disabled(vm.stereoCardMode == .keepArchBlack)
-                    .opacity(vm.stereoCardMode == .keepArchBlack ? 0.45 : 1.0)
-                }
+                } else if vm.restoreTaskType == .chaCha {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Vision Person Motion Mask (Cha-Cha)", isOn: $vm.usePersonMotionMask)
+                            .appSystemFont(size: 12)
+                            .toggleStyle(.switch)
+                            .tint(.brightBlue)
 
-                Divider().opacity(0.3)
-
-                // Alignment & Window AI
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionHeader(title: "AUTO ALIGNMENT & AI", color: .brightBlue)
-
-                    Toggle("Auto Align on Load", isOn: $vm.autoAlignOnLoad)
-                        .appSystemFont(size: 12)
-                        .toggleStyle(.switch)
-                        .tint(.brightBlue)
-
-                    Toggle("Vision Person Motion Mask (Cha-Cha)", isOn: $vm.usePersonMotionMask)
-                        .appSystemFont(size: 12)
-                        .toggleStyle(.switch)
-                        .tint(.brightBlue)
-
-                    Toggle("Keep Original Aspect Ratio (MAAIR)", isOn: $vm.keepOriginalAspectRatio)
-                        .appSystemFont(size: 12)
-                        .toggleStyle(.switch)
-                        .tint(.brightBlue)
-
-                    Toggle("Vision Saliency Subject Priority", isOn: $vm.useAttentionSaliency)
-                        .appSystemFont(size: 12)
-                        .toggleStyle(.switch)
-                        .tint(.brightAmber)
-                        .onChange(of: vm.useAttentionSaliency) { _, _ in
-                            vm.recalculateOptimalWindow()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Card Frame")
+                                .appSystemFont(size: 11, weight: .semibold)
+                                .foregroundColor(.secondary)
+                            Picker("Card Frame", selection: $vm.frameStyle) {
+                                ForEach(StereoFrameStyle.allCases) { style in
+                                    Text(LocalizedStringKey(style.rawValue)).tag(style)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
                         }
+                    }
                 }
 
                 Divider().opacity(0.3)
 
-                // Color & Restoration
+                // Color & Restoration (Common Essential)
                 VStack(alignment: .leading, spacing: 8) {
                     sectionHeader(title: "STEREO COLOR & RESTORE", color: .brightPink)
 
@@ -3207,6 +3337,129 @@ struct ContentView: View {
                 }
                 .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: vm.hasPendingRecipeChanges))
                 .disabled(!vm.hasLoadedImages || vm.isProcessing)
+
+                Divider().opacity(0.3)
+
+                // 3. Advanced Settings (Collapsed by Default)
+                DisclosureGroup(isExpanded: $isAdvancedRecipeExpanded) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Input Mode (2D Auto-Detect)")
+                                .appSystemFont(size: 11, weight: .semibold)
+                                .foregroundColor(.secondary)
+                            Picker("Input Mode", selection: $vm.inputInterpretation) {
+                                ForEach(StereoInputInterpretation.allCases) { mode in
+                                    Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                        }
+
+                        if vm.stereoCardMode != .off {
+                            Toggle("Core ML Card Segmentation (AI)", isOn: $vm.useCoreMLCardSegmentation)
+                                .appSystemFont(size: 12)
+                                .toggleStyle(.switch)
+                                .tint(.brightPurple)
+
+                            if vm.useCoreMLCardSegmentation && StereoCardSAM3Fallback.shared.isAvailable {
+                                HStack(spacing: 6) {
+                                    Text("SAM 3")
+                                        .appSystemFont(size: 11, weight: .semibold)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Picker("SAM 3 Mode", selection: $sam3ModeRaw) {
+                                        ForEach(SAM3SegmentationMode.allCases) { mode in
+                                            Text(mode.rawValue).tag(mode.rawValue)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .labelsHidden()
+                                    .controlSize(.small)
+                                }
+                            }
+
+                            if vm.useCoreMLCardSegmentation,
+                               let report = vm.latestCardSegReport {
+                                let badgeColor: Color = report.usedSAM3Fallback
+                                    ? .brightAmber
+                                    : (report.usedSAM2Fallback ? .brightBlue : .brightPurple)
+                                HStack(spacing: 6) {
+                                    Text("Engine")
+                                        .appSystemFont(size: 10, weight: .medium)
+                                        .foregroundColor(.secondary)
+                                    Text(report.engineDisplayName)
+                                        .appSystemFont(size: 10, weight: .bold, design: .monospaced)
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule().fill(badgeColor.opacity(0.85))
+                                        )
+                                    Spacer()
+                                    Text("\(Int(report.totalElapsedMs.rounded())) ms")
+                                        .appSystemFont(size: 10, weight: .medium, design: .monospaced)
+                                        .foregroundColor(.secondary)
+                                }
+                                .padding(.top, 2)
+                            }
+                        }
+
+                        if vm.restoreTaskType == .stereoCard {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Card Frame")
+                                    .appSystemFont(size: 11, weight: .semibold)
+                                    .foregroundColor(.secondary)
+                                Picker("Card Frame", selection: $vm.frameStyle) {
+                                    ForEach(StereoFrameStyle.allCases) { style in
+                                        Text(LocalizedStringKey(style.rawValue)).tag(style)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                            }
+                            .disabled(vm.stereoCardMode == .keepArchBlack)
+                            .opacity(vm.stereoCardMode == .keepArchBlack ? 0.45 : 1.0)
+                        }
+
+                        Divider().opacity(0.25)
+
+                        Toggle("Auto Align on Load", isOn: $vm.autoAlignOnLoad)
+                            .appSystemFont(size: 12)
+                            .toggleStyle(.switch)
+                            .tint(.brightBlue)
+
+                        if vm.restoreTaskType != .chaCha {
+                            Toggle("Vision Person Motion Mask (Cha-Cha)", isOn: $vm.usePersonMotionMask)
+                                .appSystemFont(size: 12)
+                                .toggleStyle(.switch)
+                                .tint(.brightBlue)
+                        }
+
+                        Toggle("Keep Original Aspect Ratio (MAAIR)", isOn: $vm.keepOriginalAspectRatio)
+                            .appSystemFont(size: 12)
+                            .toggleStyle(.switch)
+                            .tint(.brightBlue)
+
+                        Toggle("Vision Saliency Subject Priority", isOn: $vm.useAttentionSaliency)
+                            .appSystemFont(size: 12)
+                            .toggleStyle(.switch)
+                            .tint(.brightAmber)
+                            .onChange(of: vm.useAttentionSaliency) { _, _ in
+                                vm.recalculateOptimalWindow()
+                            }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Text("Advanced Settings (AI Engine & Masks)")
+                        .appSystemFont(size: 11.5, weight: .semibold)
+                        .foregroundColor(.secondary)
+                }
+                .tint(.brightPurple)
+            }
+            .onChange(of: vm.stereoCardMode) { _, newValue in
+                if newValue != .off {
+                    lastActiveStereoCardMode = newValue
+                }
             }
         }
     }
@@ -3266,8 +3519,7 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.palestineRed)
+                    .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, fullWidth: true))
                 } else {
                     HStack(spacing: 6) {
                         Button {
@@ -3278,8 +3530,7 @@ struct ContentView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.palestineGreen)
+                        .buttonStyle(StereoTintedButtonStyle(accent: .palestineGreen, fullWidth: true))
                         .disabled(vm.isProcessing || vm.videoMetadata == nil)
                         .customTooltip(String(localized: "Quick Export to Output Folder") + " (⇧⌘E)")
 
@@ -3392,8 +3643,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.palestineGreen)
+                .buttonStyle(StereoTintedButtonStyle(accent: .palestineGreen, fullWidth: true))
                 .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
                 .customTooltip(String(localized: "Quick Export to Output Folder") + " (⇧⌘E)")
 
@@ -3406,8 +3656,7 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.palestineRed)
+                    .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, fullWidth: true))
                 } else {
                     FooterBatchActionButton(vm: vm, store: vm.browserStore)
                 }
@@ -3618,6 +3867,51 @@ struct ContentView: View {
     }
 }
 
+/// アプリ全体で共通利用するダークティント＋カラー枠線＋白文字ボタンスタイル
+struct StereoTintedButtonStyle: ButtonStyle {
+    let accent: Color
+    var compact: Bool = false
+    var fullWidth: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        StereoTintedButtonBody(
+            configuration: configuration,
+            accent: accent,
+            compact: compact,
+            fullWidth: fullWidth
+        )
+    }
+
+    private struct StereoTintedButtonBody: View {
+        let configuration: Configuration
+        let accent: Color
+        let compact: Bool
+        let fullWidth: Bool
+
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            let cornerRadius: CGFloat = compact ? 6 : 7
+            configuration.label
+                .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.45))
+                .padding(.horizontal, compact ? 9 : 12)
+                .padding(.vertical, compact ? 4.5 : 6.5)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(accent.opacity(!isEnabled ? 0.08 : (configuration.isPressed ? 0.30 : (isHovered ? 0.24 : 0.18))))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(accent.opacity(!isEnabled ? 0.25 : (isHovered ? 0.95 : 0.78)), lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .onHover { isHovered = $0 }
+        }
+    }
+}
+
 /// インスペクタ専用の高コントラスト・アクションボタンスタイル
 /// パステルのベタ塗りによる白文字の埋没を完全に防止し、
 /// ダーク背景（濃い透過トーン）＋アクセント枠線（1px）＋クッキリとした白太字で抜群の視認性を確保する
@@ -3733,8 +4027,7 @@ private struct SalvageConversionButton: View {
     var body: some View {
         if isRecommended {
             buttonContent
-                .buttonStyle(.borderedProminent)
-                .tint(.brightTeal)
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true))
         } else {
             buttonContent
                 .buttonStyle(.bordered)
@@ -3789,8 +4082,7 @@ private struct FooterBatchActionButton: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(.brightTeal)
+        .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, fullWidth: true))
         .disabled(batchCount == 0 || vm.isProcessing)
         .customTooltip(String(localized: "Batch Process Selection / Folder") + " (⇧⌘B)")
     }
