@@ -51,12 +51,36 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    func settingsFileURL(for folderURL: URL) -> URL {
-        let hash = folderHash(for: folderURL)
-        return libraryRootURL
+    func itemHash(for relKey: String) -> String {
+        let normalized = relKey.precomposedStringWithCanonicalMapping
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func settingsDirectory(for folderURL: URL) -> URL {
+        libraryRootURL
             .appendingPathComponent("Settings", isDirectory: true)
-            .appendingPathComponent(hash, isDirectory: true)
+            .appendingPathComponent(folderHash(for: folderURL), isDirectory: true)
+    }
+
+    func settingsFileURL(for folderURL: URL) -> URL {
+        settingsDirectory(for: folderURL)
             .appendingPathComponent(WorkspaceFolderSettingsStore.filename, isDirectory: false)
+    }
+
+    func migratedSettingsFileURL(for folderURL: URL) -> URL {
+        settingsDirectory(for: folderURL)
+            .appendingPathComponent("ViewStereo_Settings.migrated.json", isDirectory: false)
+    }
+
+    func settingsItemsDirectory(for folderURL: URL) -> URL {
+        settingsDirectory(for: folderURL)
+            .appendingPathComponent("items", isDirectory: true)
+    }
+
+    func itemSettingsFileURL(for relKey: String, in folderURL: URL) -> URL {
+        settingsItemsDirectory(for: folderURL)
+            .appendingPathComponent("\(itemHash(for: relKey)).json", isDirectory: false)
     }
 
     func previewsRootURL() -> URL {

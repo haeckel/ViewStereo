@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import StereoCore
 import StereoStudioCore
 
 /// ワークベンチからのフル解像度マスク仕上げ・ワープ・データセット書き出しを順次直列実行するバックグラウンドキュー
@@ -26,6 +27,15 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
         let exportTrainingData: Bool
         let trainingDatasetDirectoryPath: String
         let rootFolderURL: URL?
+        let relKey: String?
+        let recipeSignature: String
+        let useMask: Bool
+        let useSaliency: Bool
+        let keepAR: Bool
+        let colorMode: StereoAutoColorMode
+        let removeNoise: Bool
+        let isSingleEyeDepth: Bool
+        let renderer: MetalWarpRenderer?
         let baseSettings: FolderItemSettings?
     }
 
@@ -113,7 +123,50 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
             )
         }
 
-        // 3. ViewStereo_Settings.json への反映はメインスレッド側の saveCurrentChangesToQueue() で即時実行済みのため、
+        // 3. バックグラウンドで編集済みプレビューキャッシュ (StereoPreviewCache) を更新
+        if !job.isSingleEyeDepth,
+           let rootFolderURL = job.rootFolderURL,
+           let relKey = job.relKey {
+            let crop = finalized.cropResult
+            let res = ViewStereoViewModel.executeAlignmentPipeline(
+                lRGB: crop.leftRGB,
+                rRGB: crop.rightRGB,
+                width: crop.width,
+                height: crop.height,
+                useMask: job.useMask,
+                useSaliency: job.useSaliency,
+                keepAR: job.keepAR,
+                colorMode: job.colorMode,
+                removeNoise: job.removeNoise,
+                preserveArch: crop.preservedArch,
+                isCardSource: true,
+                mountContext: finalized.mountContext,
+                renderer: job.renderer,
+                explicitShiftX: job.windowShiftX
+            )
+            if case .success(let out) = res {
+                let meta = StereoPreviewCache.Metadata(
+                    width: out.prevCW,
+                    height: out.prevCH,
+                    windowShiftX: job.windowShiftX,
+                    isSwapped: job.isSwapped,
+                    preservedArch: crop.preservedArch,
+                    verticalRMSE: out.rectRes.verticalRMSEPixels,
+                    disparityRangePercent: out.dispRangePct,
+                    savedAt: Date(),
+                    recipeSignature: job.recipeSignature
+                )
+                StereoPreviewCache.save(
+                    folderURL: rootFolderURL,
+                    relKey: relKey,
+                    leftRGB: out.prevWarpedL,
+                    rightRGB: out.prevWarpedR,
+                    metadata: meta
+                )
+            }
+        }
+
+        // 4. ViewStereo_Settings.json への反映はメインスレッド側の saveCurrentChangesToQueue() で即時実行済みのため、
         // バックグラウンドからの直接 load/save による競合（右ペイン変更の巻き戻し）を防ぐためここでは行わない。
 
         return .success(job.sourceFileName)

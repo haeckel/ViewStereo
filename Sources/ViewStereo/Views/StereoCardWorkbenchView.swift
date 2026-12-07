@@ -53,11 +53,6 @@ struct StereoCardWorkbenchView: View {
         .task {
             await session.loadCurrentVMState()
         }
-        .onChange(of: vm.leftURL) { _, _ in
-            Task {
-                await session.loadCurrentVMState()
-            }
-        }
         .onAppear {
             initialDisplayMode = vm.displayMode
             vm.activeWorkbenchSession = session
@@ -856,6 +851,7 @@ struct StereoCardWorkbenchView: View {
                 }
                 .tint(.brightAmber)
                 .onChange(of: session.windowShiftX) { _, newShift in
+                    guard !session.isLoadingCard, !session.isResettingState, !session.isPreparingEmbedding else { return }
                     session.isDirty = true
                     session.vm.windowShiftX = newShift
                     session.updateStereoPreview()

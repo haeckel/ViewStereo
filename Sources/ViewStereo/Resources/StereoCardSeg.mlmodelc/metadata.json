@@ -65,12 +65,12 @@
       }
     ],
     "userDefinedMetadata" : {
-      "com.github.apple.coremltools.conversion_date" : "2026-11-27",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-07",
       "com.github.apple.coremltools.source" : "torch==2.15.0",
       "com.github.apple.coremltools.version" : "9.0",
       "com.github.apple.coremltools.source_dialect" : "TorchScript"
     },
-    "generatedClassName" : "StereoCardSeg_v3",
+    "generatedClassName" : "StereoCardSeg_v4",
     "method" : "predict"
   }
 ]

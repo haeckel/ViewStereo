@@ -18,6 +18,50 @@ enum StereoPreviewCache {
         let disparityRangePercent: Double
         let savedAt: Date
         var recipeSignature: String? = nil
+
+        func matches(
+            expectedSignature: String,
+            expectedWindowShiftX: Double?,
+            expectedIsSwapped: Bool?
+        ) -> Bool {
+            guard let sig = recipeSignature, sig == expectedSignature else {
+                return false
+            }
+            if let expectedShift = expectedWindowShiftX,
+               abs(expectedShift - windowShiftX) >= 1e-4 {
+                return false
+            }
+            if let expectedSwap = expectedIsSwapped,
+               expectedSwap != isSwapped {
+                return false
+            }
+            return true
+        }
+    }
+
+    static func makeRecipeSignature(
+        cardModeRaw: String,
+        useCoreML: Bool,
+        colorModeRaw: String,
+        keepAR: Bool,
+        useMask: Bool,
+        useSaliency: Bool,
+        removeNoise: Bool,
+        reconstructionKey: String,
+        maskGuideOverride: FolderMaskGuideOverride?
+    ) -> String {
+        let maskSig: String
+        if let ov = maskGuideOverride {
+            maskSig = String(
+                format: "%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f",
+                ov.boxL.normMinX, ov.boxL.normMinY, ov.boxL.normMaxX, ov.boxL.normMaxY,
+                ov.boxR.normMinX, ov.boxR.normMinY, ov.boxR.normMaxX, ov.boxR.normMaxY,
+                ov.topArchRatio, ov.botRoundRatio, ov.insetRatio ?? 0.006
+            )
+        } else {
+            maskSig = "none"
+        }
+        return "\(cardModeRaw)|\(useCoreML)|\(colorModeRaw)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
     }
 
     struct CachedEntry: Sendable {
@@ -40,12 +84,17 @@ enum StereoPreviewCache {
     }
 
     private static func cacheDirectory(for folderURL: URL) -> URL? {
+        let lib = ViewStereoLibraryManager.shared
+        if lib.useCentralLibrary {
+            return lib.previewsDirectory(for: folderURL)
+        }
         guard let root = cacheRootDirectory() else { return nil }
         return root.appendingPathComponent(sha256Hex(folderURL.standardizedFileURL.path), isDirectory: true)
     }
 
     private static func sha256Hex(_ text: String) -> String {
-        let digest = SHA256.hash(data: Data(text.utf8))
+        let normalized = text.precomposedStringWithCanonicalMapping
+        let digest = SHA256.hash(data: Data(normalized.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
@@ -66,7 +115,7 @@ enum StereoPreviewCache {
         }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let keyHash = sha256Hex(relKey)
+            let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
             let leftURL = dir.appendingPathComponent("\(keyHash)_L.jpg")
             let rightURL = dir.appendingPathComponent("\(keyHash)_R.jpg")
             let metaURL = dir.appendingPathComponent("\(keyHash).json")
@@ -84,7 +133,7 @@ enum StereoPreviewCache {
 
     nonisolated static func load(folderURL: URL, relKey: String) -> CachedEntry? {
         guard let dir = cacheDirectory(for: folderURL) else { return nil }
-        let keyHash = sha256Hex(relKey)
+        let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
         let leftURL = dir.appendingPathComponent("\(keyHash)_L.jpg")
         let rightURL = dir.appendingPathComponent("\(keyHash)_R.jpg")
         let metaURL = dir.appendingPathComponent("\(keyHash).json")
@@ -101,7 +150,7 @@ enum StereoPreviewCache {
 
     nonisolated static func invalidate(folderURL: URL, relKey: String) {
         guard let dir = cacheDirectory(for: folderURL) else { return }
-        let keyHash = sha256Hex(relKey)
+        let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
         for suffix in ["_L.jpg", "_R.jpg", ".json"] {
             let u = dir.appendingPathComponent("\(keyHash)\(suffix)")
             try? FileManager.default.removeItem(at: u)

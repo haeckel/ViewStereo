@@ -1180,19 +1180,18 @@ final class ViewStereoViewModel: ObservableObject {
 
     private var isLoadedFromPreviewCache: Bool = false
 
-    private func currentPreviewCacheRecipeSignature() -> String {
-        let maskSig: String
-        if let ov = currentMaskGuideOverride {
-            maskSig = String(
-                format: "%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f",
-                ov.boxL.normMinX, ov.boxL.normMinY, ov.boxL.normMaxX, ov.boxL.normMaxY,
-                ov.boxR.normMinX, ov.boxR.normMinY, ov.boxR.normMaxX, ov.boxR.normMaxY,
-                ov.topArchRatio, ov.botRoundRatio
-            )
-        } else {
-            maskSig = "none"
-        }
-        return "\(stereoCardMode.rawValue)|\(useCoreMLCardSegmentation)|\(autoColorMode.rawValue)|\(keepOriginalAspectRatio)|\(usePersonMotionMask)|\(useAttentionSaliency)|\(effectiveRemoveUnilateralNoise)|\(stereoReconstructionMode.storageKey)|\(maskSig)"
+    func currentPreviewCacheRecipeSignature() -> String {
+        StereoPreviewCache.makeRecipeSignature(
+            cardModeRaw: stereoCardMode.rawValue,
+            useCoreML: useCoreMLCardSegmentation,
+            colorModeRaw: autoColorMode.rawValue,
+            keepAR: keepOriginalAspectRatio,
+            useMask: usePersonMotionMask,
+            useSaliency: useAttentionSaliency,
+            removeNoise: effectiveRemoveUnilateralNoise,
+            reconstructionKey: stereoReconstructionMode.storageKey,
+            maskGuideOverride: currentMaskGuideOverride
+        )
     }
 
     private func applyRecipeAndRealignInvalidateCache() {
@@ -1241,6 +1240,7 @@ final class ViewStereoViewModel: ObservableObject {
         let keepAR = keepOriginalAspectRatio
         let colorMode = autoColorMode
         let removeNoise = effectiveRemoveUnilateralNoise
+        let reconKey = stereoReconstructionMode.storageKey
         let renderer = metalRenderer
         let settingsSnapshot = folderSettingsMap
 
@@ -1261,16 +1261,25 @@ final class ViewStereoViewModel: ObservableObject {
                     continue
                 }
                 let itemSetting = settingsSnapshot[relKey]
-                if let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey) {
-                    if let s = itemSetting {
-                        if abs(s.windowShiftX - cached.metadata.windowShiftX) < 1e-4 && s.isSwapped == cached.metadata.isSwapped {
-                            skippedCount += 1
-                            continue
-                        }
-                    } else {
-                        skippedCount += 1
-                        continue
-                    }
+                let expectedSig = StereoPreviewCache.makeRecipeSignature(
+                    cardModeRaw: cardMode.rawValue,
+                    useCoreML: useCoreML,
+                    colorModeRaw: colorMode.rawValue,
+                    keepAR: keepAR,
+                    useMask: useMask,
+                    useSaliency: useSaliency,
+                    removeNoise: removeNoise,
+                    reconstructionKey: reconKey,
+                    maskGuideOverride: itemSetting?.maskGuideOverride
+                )
+                if let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
+                   cached.metadata.matches(
+                       expectedSignature: expectedSig,
+                       expectedWindowShiftX: itemSetting?.windowShiftX,
+                       expectedIsSwapped: itemSetting?.isSwapped
+                   ) {
+                    skippedCount += 1
+                    continue
                 }
 
                 let saved = await Task.detached(priority: .utility) { () -> Bool in
@@ -1295,12 +1304,12 @@ final class ViewStereoViewModel: ObservableObject {
                         preserveArch: loaded.preservedArch,
                         isCardSource: loaded.preservedArch || (loaded.mountContext != nil),
                         mountContext: loaded.mountContext,
-                        renderer: renderer
+                        renderer: renderer,
+                        explicitShiftX: itemSetting?.windowShiftX
                     )
                     guard case .success(let out) = res else { return false }
                     let shiftX = itemSetting?.windowShiftX ?? out.windowDecision.optimalShiftX
                     let swapped = itemSetting?.isSwapped ?? (out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic)
-                    let sig = "\(cardMode.rawValue)|\(useCoreML)|\(colorMode.rawValue)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|trueStereo|none"
                     let meta = StereoPreviewCache.Metadata(
                         width: out.prevCW,
                         height: out.prevCH,
@@ -1310,7 +1319,7 @@ final class ViewStereoViewModel: ObservableObject {
                         verticalRMSE: out.rectRes.verticalRMSEPixels,
                         disparityRangePercent: out.dispRangePct,
                         savedAt: Date(),
-                        recipeSignature: sig
+                        recipeSignature: expectedSig
                     )
                     StereoPreviewCache.save(
                         folderURL: root,
@@ -1917,7 +1926,7 @@ final class ViewStereoViewModel: ObservableObject {
         qos: .userInitiated
     )
 
-    private let metalRenderer: MetalWarpRenderer?
+    let metalRenderer: MetalWarpRenderer?
 
     init() {
         self.metalRenderer = try? MetalWarpRenderer()
@@ -2307,6 +2316,7 @@ final class ViewStereoViewModel: ObservableObject {
         let cacheRelKey = cacheRootFolder.flatMap { WorkspaceFolderSettingsStore.relativeKey(for: url, in: $0) }
         let expectedCacheSig = currentPreviewCacheRecipeSignature()
         let expectedPendingShiftX = pendingRestoredWindowShiftX
+        let expectedPendingIsSwapped = pendingRestoredIsSwapped
 
         currentImageLoadTask = Task {
             struct LoadedSingleResult: Sendable {
@@ -2330,10 +2340,12 @@ final class ViewStereoViewModel: ObservableObject {
                 if let cRoot = cacheRootFolder,
                    let cKey = cacheRelKey,
                    let cached = StereoPreviewCache.load(folderURL: cRoot, relKey: cKey) {
-                    let cachedCardMode = cached.metadata.recipeSignature?.split(separator: "|").first.map(String.init)
-                    let sigOK = (cachedCardMode == nil || cachedCardMode == cardMode.rawValue)
-                    let shiftOK = (expectedPendingShiftX == nil || abs(expectedPendingShiftX! - cached.metadata.windowShiftX) < 1e-4)
-                    if sigOK && shiftOK {
+                    let matched = cached.metadata.matches(
+                        expectedSignature: expectedCacheSig,
+                        expectedWindowShiftX: expectedPendingShiftX,
+                        expectedIsSwapped: expectedPendingIsSwapped
+                    )
+                    if matched {
                         NSLog("[PreviewCache] HIT: %@", cKey)
                         return LoadedSingleResult(
                             left: cached.leftRGB,
@@ -2351,8 +2363,10 @@ final class ViewStereoViewModel: ObservableObject {
                             cachedMeta: cached.metadata
                         )
                     } else {
-                        NSLog("[PreviewCache] MISS (%@): sigOK=%d (cached=%@ expected=%@) shiftOK=%d",
-                              cKey, sigOK ? 1 : 0, cached.metadata.recipeSignature ?? "nil", expectedCacheSig, shiftOK ? 1 : 0)
+                        NSLog("[PreviewCache] MISS (%@): cachedSig=%@ expected=%@ cachedShift=%.2f expectedShift=%@ cachedSwap=%d",
+                              cKey, cached.metadata.recipeSignature ?? "nil", expectedCacheSig,
+                              cached.metadata.windowShiftX, expectedPendingShiftX.map { String(format: "%.2f", $0) } ?? "nil",
+                              cached.metadata.isSwapped ? 1 : 0)
                     }
                 } else {
                     NSLog("[PreviewCache] NOT_FOUND: root=%@ key=%@", cacheRootFolder?.path ?? "nil", cacheRelKey ?? "nil")
@@ -2862,7 +2876,7 @@ final class ViewStereoViewModel: ObservableObject {
         )
     }
 
-    private struct AlignmentPipelineOutput: Sendable {
+    struct AlignmentPipelineOutput: Sendable {
         let warpedL: [UInt8]
         let warpedR: [UInt8]
         let warpedCardMask: [UInt8]?
@@ -2898,7 +2912,7 @@ final class ViewStereoViewModel: ObservableObject {
         let maskDiscrepancyWarning: String?
     }
 
-    private enum AlignmentPipelineError: Error {
+    enum AlignmentPipelineError: Error {
         case notEnoughMatches(Int)
         case rectificationFailed
         case projectionFailed
@@ -3071,10 +3085,10 @@ final class ViewStereoViewModel: ObservableObject {
             renderDisplayPreview()
         }
 
-        if didRestoreCustomShift {
-            // 手動シフト適用前の out.prevWarpedL/R をキャッシュに保存すると自動シフト画像で上書きされるため無効化のみ行う
-            invalidatePreviewCacheForCurrentItem()
-        } else if let root = workspaceRootFolder,
+        if !didRestoreCustomShift,
+           !isWorkbenchMode,
+           !stereoReconstructionMode.isSingleEyeDepth,
+           let root = workspaceRootFolder,
            let url = leftURL,
            let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
             let meta = StereoPreviewCache.Metadata(
@@ -3096,7 +3110,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    nonisolated private static func executeAlignmentPipeline(
+    nonisolated static func executeAlignmentPipeline(
         lRGB: [UInt8],
         rRGB: [UInt8],
         width w: Int,
@@ -3109,7 +3123,8 @@ final class ViewStereoViewModel: ObservableObject {
         preserveArch: Bool,
         isCardSource: Bool = false,
         mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
-        renderer: MetalWarpRenderer?
+        renderer: MetalWarpRenderer?,
+        explicitShiftX: Double? = nil
     ) -> Result<AlignmentPipelineOutput, AlignmentPipelineError> {
         let startTime = CFAbsoluteTimeGetCurrent()
 
@@ -3382,7 +3397,7 @@ final class ViewStereoViewModel: ObservableObject {
                 requiresFloatingWindow: solved.requiresFloatingWindow
             )
             : solved
-        let tx = windowDecision.optimalShiftX
+        let tx = explicitShiftX ?? windowDecision.optimalShiftX
 
         // 5. 対称水平シフトを適用した最終行列と MAAIR 内接矩形算出
         let shiftL = HomographyGeometry.translation(dx: -0.5 * tx, dy: 0) * rectRes.homographyLeftPixel
@@ -5640,6 +5655,11 @@ final class ViewStereoViewModel: ObservableObject {
         let removeStamp = effectiveRemoveRedStamp()
         let colorMode = autoColorMode
         let removeNoise = effectiveRemoveUnilateralNoise
+        let cacheRootForSave = (!isWorkbenchMode && !stereoReconstructionMode.isSingleEyeDepth) ? workspaceRootFolder : nil
+        let cacheRelKeyForSave = cacheRootForSave.flatMap { root in
+            leftURL.flatMap { WorkspaceFolderSettingsStore.relativeKey(for: $0, in: root) }
+        }
+        let cacheRecipeSigForSave = currentPreviewCacheRecipeSignature()
 
         isPreviewWarping = true
         needsAnotherPreviewWarp = false
@@ -5877,6 +5897,30 @@ final class ViewStereoViewModel: ObservableObject {
                     displayImage = previewImg
                 }
                 statusMessage = String(format: "Window Shift: %.1f px | Disparity: %.2f%%", tx, dispPct)
+
+                if let cRoot = cacheRootForSave,
+                   let cKey = cacheRelKeyForSave {
+                    let cacheMeta = StereoPreviewCache.Metadata(
+                        width: prevCW,
+                        height: prevCH,
+                        windowShiftX: tx,
+                        isSwapped: swapped,
+                        preservedArch: preserveArch,
+                        verticalRMSE: rectRes.verticalRMSEPixels,
+                        disparityRangePercent: dispPct,
+                        savedAt: Date(),
+                        recipeSignature: cacheRecipeSigForSave
+                    )
+                    Task.detached(priority: .utility) {
+                        StereoPreviewCache.save(
+                            folderURL: cRoot,
+                            relKey: cKey,
+                            leftRGB: warpedPL,
+                            rightRGB: warpedPR,
+                            metadata: cacheMeta
+                        )
+                    }
+                }
             }
 
             if needsAnotherPreviewWarp {
@@ -6621,7 +6665,7 @@ final class ViewStereoViewModel: ObservableObject {
             isSwapped: isSwapped,
             windowShiftX: windowShiftX,
             maskGuideOverride: currentMaskGuideOverride,
-            autoOptimalShiftX: autoOptimalShiftX,
+            autoOptimalShiftX: (isAligned || abs(autoOptimalShiftX) > 1e-6) ? autoOptimalShiftX : nil,
             autoMaskGuide: autoMaskGuideSnapshot(),
             cardMountPresetRaw: cardMountPreset.rawValue,
             cardSizeSpecRaw: cardSizeSpec.rawValue,
@@ -6884,6 +6928,30 @@ final class ViewStereoViewModel: ObservableObject {
         return s
     }
 
+    /// 指定した 1 アイテムの設定・初期検証レコードだけを O(1) で保存する（中央ライブラリ有効時）
+    func saveWorkspaceFolderItem(relKey: String, in folder: URL? = nil, silent: Bool = true) {
+        guard let targetFolder = folder ?? currentFolderRootURL() else { return }
+        if ViewStereoLibraryManager.shared.useCentralLibrary {
+            do {
+                try WorkspaceFolderSettingsStore.saveItem(
+                    relKey: relKey,
+                    settings: folderSettingsMap[relKey],
+                    initialVerification: initialVerificationsMap[relKey],
+                    in: targetFolder
+                )
+            } catch {
+                if !silent {
+                    statusMessage = String(
+                        format: String(localized: "Failed to save folder settings: %@"),
+                        error.localizedDescription
+                    )
+                }
+            }
+        } else {
+            saveWorkspaceFolderSettings(silent: silent)
+        }
+    }
+
     func saveWorkspaceFolderSettings(silent: Bool = false) {
         guard let folder = currentFolderRootURL() else { return }
         if hasLoadedImages && !isVideoLoaded {
@@ -6891,6 +6959,15 @@ final class ViewStereoViewModel: ObservableObject {
             if !silent {
                 invalidatePreviewCacheForCurrentItem()
             }
+        }
+        // 中央ライブラリ有効時のサイレント保存で単一アイテムがアクティブな場合は、その1ファイルだけを O(1) 保存する
+        if silent,
+           ViewStereoLibraryManager.shared.useCentralLibrary,
+           hasLoadedImages, !isVideoLoaded,
+           let url = leftURL,
+           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: folder) {
+            saveWorkspaceFolderItem(relKey: relKey, in: folder, silent: true)
+            return
         }
         let doc = FolderSettingsDocument(
             version: 2,
@@ -7542,8 +7619,10 @@ final class ViewStereoViewModel: ObservableObject {
             statusMessage = "Workspace: \(stdFolder.lastPathComponent)"
         }
         let settingsFileURL = stdFolder.appendingPathComponent(WorkspaceFolderSettingsStore.filename)
-        let hasExistingSettingsFile = FileManager.default.fileExists(atPath: settingsFileURL.path)
-        if hasExistingSettingsFile {
+        let hasExistingSettings = !initialVerificationsMap.isEmpty
+            || !folderSettingsMap.isEmpty
+            || FileManager.default.fileExists(atPath: settingsFileURL.path)
+        if hasExistingSettings {
             // 既存設定があるフォルダのみ、保存済みステータスをファイルブラウザへ反映（自動一括復元は走らせない）
             syncExistingVerificationStatuses(in: stdFolder)
         }
@@ -7724,6 +7803,7 @@ final class ViewStereoViewModel: ObservableObject {
             self.initialVerificationTotalCount = total
             self.initialVerificationCompletedCount = 0
             var dirtySinceLastSave = 0
+            var pendingSaveKeys: [String] = []
 
             for (idx, entry) in pendingItems.enumerated() {
                 if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != stdFolder { break }
@@ -7857,6 +7937,17 @@ final class ViewStereoViewModel: ObservableObject {
                             ?? (out.salvageAdvisory.shouldShowSalvagePrompt ? (out.salvageAdvisory.mismatchReasonText ?? String(localized: "Stereo Salvage Recommended")) : nil)
                         let statusKind = (warnMsg != nil) ? "warning" : "ok"
                         let didAutoSwap = out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic
+                        let cacheSig = StereoPreviewCache.makeRecipeSignature(
+                            cardModeRaw: cardMode.rawValue,
+                            useCoreML: useCoreML,
+                            colorModeRaw: colorMode.rawValue,
+                            keepAR: keepAR,
+                            useMask: useMask,
+                            useSaliency: useSaliency,
+                            removeNoise: removeNoise,
+                            reconstructionKey: StereoReconstructionMode.trueStereo.storageKey,
+                            maskGuideOverride: nil
+                        )
                         let cacheMeta = StereoPreviewCache.Metadata(
                             width: out.prevCW,
                             height: out.prevCH,
@@ -7866,7 +7957,7 @@ final class ViewStereoViewModel: ObservableObject {
                             verticalRMSE: out.rectRes.verticalRMSEPixels,
                             disparityRangePercent: out.dispRangePct,
                             savedAt: Date(),
-                            recipeSignature: "\(cardMode.rawValue)|\(useCoreML)|\(colorMode.rawValue)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)"
+                            recipeSignature: cacheSig
                         )
                         StereoPreviewCache.save(
                             folderURL: stdFolder,
@@ -7912,6 +8003,7 @@ final class ViewStereoViewModel: ObservableObject {
                         self.initialVerificationsMap[relKey] = record
                         self.syncBrowserOCRSearchIndex()
                         dirtySinceLastSave += 1
+                        pendingSaveKeys.append(relKey)
                     }
                     switch record.statusKind {
                     case "ok":
@@ -7925,13 +8017,26 @@ final class ViewStereoViewModel: ObservableObject {
 
                 // 5件ごとにチェックポイント保存
                 if dirtySinceLastSave >= 5 {
-                    self.saveWorkspaceFolderSettings(silent: true)
+                    if ViewStereoLibraryManager.shared.useCentralLibrary {
+                        for k in pendingSaveKeys {
+                            self.saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
+                        }
+                    } else {
+                        self.saveWorkspaceFolderSettings(silent: true)
+                    }
+                    pendingSaveKeys.removeAll()
                     dirtySinceLastSave = 0
                 }
             }
 
             if dirtySinceLastSave > 0 && self.workspaceRootFolder?.standardizedFileURL == stdFolder {
-                self.saveWorkspaceFolderSettings(silent: true)
+                if ViewStereoLibraryManager.shared.useCentralLibrary {
+                    for k in pendingSaveKeys {
+                        self.saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
+                    }
+                } else {
+                    self.saveWorkspaceFolderSettings(silent: true)
+                }
             }
             self.isRunningInitialVerification = false
             self.isBlockingInitialVerification = false
