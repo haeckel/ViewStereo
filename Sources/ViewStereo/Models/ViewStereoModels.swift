@@ -801,7 +801,10 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var hasOriginalCardMount: Bool {
-        currentMountContext != nil || hasPreservedArch
+        if currentMountContext != nil || hasPreservedArch || currentMaskGuideOverride != nil {
+            return true
+        }
+        return isLoadedFromPreviewCache && stereoCardMode != .off && isSingleSBSInput && workspaceMode != .convert2DTo3D
     }
 
     /// 補正シートを閉じずに現在の左右マスクを GPU 仕上げして 3クラス教師データ (PNG) のみ書き出す
@@ -1178,7 +1181,7 @@ final class ViewStereoViewModel: ObservableObject {
         statusMessage = "Applied basic recipe & realigned stereo pair."
     }
 
-    private var isLoadedFromPreviewCache: Bool = false
+    @Published private(set) var isLoadedFromPreviewCache: Bool = false
 
     func currentPreviewCacheRecipeSignature() -> String {
         StereoPreviewCache.makeRecipeSignature(
@@ -1216,7 +1219,7 @@ final class ViewStereoViewModel: ObservableObject {
         statusMessage = String(localized: "Preview cache build cancelled.")
     }
 
-    func buildPreviewCacheForWorkspace() {
+    func buildPreviewCacheForWorkspace(forceRebuild: Bool = false) {
         guard !isBatchRunning, !isProcessing, !isRunningInitialVerification,
               let root = workspaceRootFolder?.standardizedFileURL else {
             return
@@ -1230,7 +1233,9 @@ final class ViewStereoViewModel: ObservableObject {
         initialVerificationCompletedCount = 0
         initialVerificationTotalCount = imageItems.count
         initialVerificationCurrentFile = ""
-        initialVerificationProgressText = String(localized: "Generating preview cache...")
+        initialVerificationProgressText = forceRebuild
+            ? String(localized: "Rebuilding preview cache...")
+            : String(localized: "Generating preview cache...")
 
         let cardMode = stereoCardMode
         let useCoreML = useCoreMLCardSegmentation
@@ -1272,7 +1277,8 @@ final class ViewStereoViewModel: ObservableObject {
                     reconstructionKey: reconKey,
                     maskGuideOverride: itemSetting?.maskGuideOverride
                 )
-                if let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
+                if !forceRebuild,
+                   let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
                    cached.metadata.matches(
                        expectedSignature: expectedSig,
                        expectedWindowShiftX: itemSetting?.windowShiftX,
@@ -1282,12 +1288,14 @@ final class ViewStereoViewModel: ObservableObject {
                     continue
                 }
 
+                let maskOverride = itemSetting?.maskGuideOverride
                 let saved = await Task.detached(priority: .utility) { () -> Bool in
                     guard let loaded = Self.loadBatchPair(
                         item: item,
                         cardMode: cardMode,
                         useCoreML: useCoreML,
-                        interpretation: interp
+                        interpretation: interp,
+                        maskGuideOverride: maskOverride
                     ), !loaded.is2DPhoto else {
                         return false
                     }
@@ -3378,7 +3386,7 @@ final class ViewStereoViewModel: ObservableObject {
             : []
         let samples = siftSamples + denseEdgeSamples
 
-        let isPseudoscopicSuspected = isCardSource ? false : detectPseudoscopicParallax(samples: siftSamples, height: Double(h))
+        let isPseudoscopicSuspected = detectPseudoscopicParallax(samples: siftSamples, height: Double(h), isCardSource: isCardSource)
 
         let winOpts = makeWindowOptimizationOptions(preserveArch: preserveArch || isCardSource)
         // 左右逆を自動スワップする場合、ユーザーが見る視差は符号反転 (-p) になるため、
@@ -3670,8 +3678,9 @@ final class ViewStereoViewModel: ObservableObject {
     /// 奥（画像上部 / 遠景）ほど正またはゼロに近くなる (botMed < topMed, diffBotTop < 0)。
     /// 左右逆に貼られている場合、これが逆転して手前（画像下部）ほど視差が正になり、
     /// Y座標（上0→下height）と Parallax に正の相関が生じる (botMed > topMed, diffBotTop >= 2.0 && corrYP >= 0.06)。
-    nonisolated static func detectPseudoscopicParallax(samples: [DisparitySample], height: Double) -> Bool {
-        guard samples.count >= 10, height > 0 else { return false }
+    nonisolated static func detectPseudoscopicParallax(samples: [DisparitySample], height: Double, isCardSource: Bool = false) -> Bool {
+        let minSamples = isCardSource ? 20 : 10
+        guard samples.count >= minSamples, height > 0 else { return false }
 
         let n = Double(samples.count)
         let meanY = samples.reduce(0.0) { $0 + $1.y } / n
@@ -3688,11 +3697,16 @@ final class ViewStereoViewModel: ObservableObject {
 
         let topPs = samples.filter { $0.y < height * 0.35 }.map(\.parallax).sorted()
         let botPs = samples.filter { $0.y > height * 0.65 }.map(\.parallax).sorted()
-        guard topPs.count >= 3, botPs.count >= 3 else { return false }
+        let minZoneCount = isCardSource ? 5 : 3
+        guard topPs.count >= minZoneCount, botPs.count >= minZoneCount else { return false }
         let topMed = topPs[topPs.count / 2]
         let botMed = botPs[botPs.count / 2]
         let diffBotTop = botMed - topMed
 
+        if isCardSource {
+            let minDiff = max(8.0, height * 0.007)
+            return diffBotTop >= minDiff && corrYP >= 0.35
+        }
         return diffBotTop >= 2.0 && corrYP >= 0.06
     }
 
@@ -5970,6 +5984,7 @@ final class ViewStereoViewModel: ObservableObject {
             let colorMode = autoColorMode
             let removeNoise = effectiveRemoveUnilateralNoise
             let desiredShiftX = windowShiftX
+            let maskOverride = currentMaskGuideOverride
             let item = StereoBatchItem(
                 baseName: url.deletingPathExtension().lastPathComponent,
                 displayLabel: url.lastPathComponent,
@@ -5977,7 +5992,7 @@ final class ViewStereoViewModel: ObservableObject {
                 rightURL: nil
             )
             let hydrated = await Task.detached(priority: .userInitiated) { () -> (loaded: (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?), out: AlignmentPipelineOutput)? in
-                guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp),
+                guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp, maskGuideOverride: maskOverride),
                       !loaded.is2DPhoto else {
                     return nil
                 }
@@ -6008,10 +6023,16 @@ final class ViewStereoViewModel: ObservableObject {
                 alignedCardMask = hydrated.out.warpedCardMask
                 croppedWidth = hydrated.out.cw
                 croppedHeight = hydrated.out.ch
+                previewAlignedLeftRGB = hydrated.out.prevWarpedL
+                previewAlignedRightRGB = hydrated.out.prevWarpedR
+                previewAlignedCardMask = hydrated.out.prevWarpedCardMask
+                previewCroppedWidth = hydrated.out.prevCW
+                previewCroppedHeight = hydrated.out.prevCH
                 lastFullResShiftX = hydrated.out.windowDecision.optimalShiftX
                 lastFullResRemoveNoise = removeNoise
                 windowShiftX = desiredShiftX
                 isLoadedFromPreviewCache = false
+                renderDisplayPreview()
             }
         }
         let removeNoise = effectiveRemoveUnilateralNoise
@@ -8738,7 +8759,8 @@ final class ViewStereoViewModel: ObservableObject {
         item: StereoBatchItem,
         cardMode: StereoCardMode,
         useCoreML: Bool,
-        interpretation: StereoInputInterpretation = .auto
+        interpretation: StereoInputInterpretation = .auto,
+        maskGuideOverride: FolderMaskGuideOverride? = nil
     ) -> (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?, is2DPhoto: Bool)? {
         if let rURL = item.rightURL {
             guard let (lRGB, lw, lh) = loadNormalizedRGB(url: item.leftURL),
@@ -8759,8 +8781,37 @@ final class ViewStereoViewModel: ObservableObject {
             }
             let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
             if cardMode != .off,
-               let card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
-                let mountCtx = StereoCardSegmenter.shared.currentMountContext
+               var card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
+                var mountCtx = StereoCardSegmenter.shared.currentMountContext
+                if let ov = maskGuideOverride, let baseCtx = mountCtx {
+                    let arch = StereoCardSegmenter.makeGuideArchParams(
+                        topRyRatio: ov.topArchRatio,
+                        botRyRatio: ov.botRoundRatio
+                    )
+                    let direct = StereoCardSegmenter.buildGuideDirectMasks(
+                        boxL: ov.boxL,
+                        boxR: ov.boxR,
+                        archParams: arch,
+                        maskW: baseCtx.maskWidth,
+                        maskH: baseCtx.maskHeight,
+                        insetRatio: ov.insetRatio ?? 0.006
+                    )
+                    if let finalized = StereoCardSegmenter.shared.finalizeInteractiveMasks(
+                        mountContext: baseCtx,
+                        maskL: direct.maskL,
+                        softProbL: direct.probL,
+                        maskR: direct.maskR,
+                        softProbR: direct.probR,
+                        maskW: baseCtx.maskWidth,
+                        maskH: baseCtx.maskHeight,
+                        mode: extMode,
+                        overrideArchParams: arch,
+                        overrideBoxes: (left: ov.boxL, right: ov.boxR)
+                    ) {
+                        card = finalized.cropResult
+                        mountCtx = finalized.mountContext
+                    }
+                }
                 return (card.leftRGB, card.rightRGB, card.width, card.height, card.preservedArch, mountCtx, false)
             }
             if interpretation == .auto && detectIs2DPhoto(rgb: rgb, width: fw, height: fh) {

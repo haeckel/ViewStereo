@@ -1463,6 +1463,15 @@ final class StereoCardSegmenter: @unchecked Sendable {
             var rawRy0 = Double(boxR.minY) * invScaleY
             var rawRy1 = Double(boxR.maxY + 1) * invScaleY
 
+            let mlLx0 = max(0, Int(floor(rawLx0)))
+            let mlLx1 = min(width, Int(ceil(rawLx1)))
+            let mlLy0 = max(0, Int(floor(rawLy0)))
+            let mlLy1 = min(height, Int(ceil(rawLy1)))
+            let mlRx0 = max(0, Int(floor(rawRx0)))
+            let mlRx1 = min(width, Int(ceil(rawRx1)))
+            let mlRy0 = max(0, Int(floor(rawRy0)))
+            let mlRy1 = min(height, Int(ceil(rawRy1)))
+
             do {
                 let (vl, vr) = refineVerticalBoundsPair(
                     rgb: segRGB, srcW: width, srcH: height,
@@ -1778,6 +1787,23 @@ final class StereoCardSegmenter: @unchecked Sendable {
                 cRy0 = topSynced
             }
 
+            // v5 Core ML 信頼領域ガード: RGB 枠補正による過度な枠拡張・移動（カラーチャート巻き込み・台紙噛み等）を防止
+            let maxDeltaX = max(8, Int(Double(width) * 0.015))
+            let maxDeltaY = max(8, Int(Double(height) * 0.015))
+            cLx0 = max(0, min(width, min(max(cLx0, mlLx0 - maxDeltaX), mlLx0 + maxDeltaX)))
+            cLx1 = max(0, min(width, min(max(cLx1, mlLx1 - maxDeltaX), mlLx1 + maxDeltaX)))
+            cLy0 = max(0, min(height, min(max(cLy0, mlLy0 - maxDeltaY), mlLy0 + maxDeltaY)))
+            cLy1 = max(0, min(height, min(max(cLy1, mlLy1 - maxDeltaY), mlLy1 + maxDeltaY)))
+            cRx0 = max(0, min(width, min(max(cRx0, mlRx0 - maxDeltaX), mlRx0 + maxDeltaX)))
+            cRx1 = max(0, min(width, min(max(cRx1, mlRx1 - maxDeltaX), mlRx1 + maxDeltaX)))
+            cRy0 = max(0, min(height, min(max(cRy0, mlRy0 - maxDeltaY), mlRy0 + maxDeltaY)))
+            cRy1 = max(0, min(height, min(max(cRy1, mlRy1 - maxDeltaY), mlRy1 + maxDeltaY)))
+            if cLx1 > cRx0 {
+                let midX = (cLx1 + cRx0) / 2
+                cLx1 = midX
+                cRx0 = midX
+            }
+
             let lw = cLx1 - cLx0, lh = cLy1 - cLy0
             let rw = cRx1 - cRx0, rh = cRy1 - cRy0
             var cw = min(lw, rw), ch = min(lh, rh)
@@ -1929,7 +1955,10 @@ final class StereoCardSegmenter: @unchecked Sendable {
                 twinArch = nil
             }
 
-            // 上部コーナー判定・実測（案1: 深いドームアーチまで上限クランプなしで実輪郭フィット）
+            // 上部コーナー判定・実測（v5 Core ML マスク主導 + RGB 補助）
+            let maskTopRx = archParams.topRxRatio
+            let maskTopRy = archParams.topRyRatio
+            let strongMaskArch = (maskTopRy >= 0.18)
             if let bgT = topBgRGB {
                 let topRatios = Self.cornerCardRatiosRGB(leftRGB: fullOutL, rightRGB: fullOutR, width: cw, height: ch, cardRGB: bgT, isTop: true)
                 let topRatioOuterAvg = (topRatios[0] + topRatios[1]) * 0.5
@@ -1938,7 +1967,7 @@ final class StereoCardSegmenter: @unchecked Sendable {
                 let allTopHaveBg = topRatios[0] >= 0.50 && topAllAvg >= 0.70
                 let hasShoulderBarrier = (shoulderBarrier ?? 0.0) >= 0.20
 
-                if (topSquare && !hasShoulderBarrier && twinArch == nil) || (isSquareByTwin && topSquare) {
+                if !strongMaskArch && ((topSquare && !hasShoulderBarrier && twinArch == nil) || (isSquareByTwin && topSquare)) {
                     archParams.topRxRatio = 0.0
                     archParams.topRyRatio = 0.0
                     archParams.topArchExp = 2.0
@@ -1952,10 +1981,16 @@ final class StereoCardSegmenter: @unchecked Sendable {
                             barrierOK = (measured.ryRatio <= 0.28) || (allTopHaveBg && topRatioOuterAvg >= 0.60)
                         }
                         if !needsBarrierGuard || barrierOK {
-                            archParams.topRxRatio = min(0.50, measured.rxRatio)
-                            archParams.topRyRatio = min(0.45, measured.ryRatio)
+                            if maskTopRy >= 0.08 {
+                                let blendedRy = min(0.45, max(0.08, maskTopRy * 0.75 + min(0.45, measured.ryRatio) * 0.25))
+                                archParams.topRyRatio = blendedRy
+                                archParams.topRxRatio = min(0.50, max(0.10, blendedRy * 1.35))
+                            } else {
+                                archParams.topRxRatio = min(0.50, measured.rxRatio)
+                                archParams.topRyRatio = min(0.45, measured.ryRatio)
+                            }
                             archParams.topArchExp = max(2.0, min(3.5, measured.exp))
-                            if let tw = twinArch, (shoulderBarrier == nil || shoulderBarrier! >= 0.18) {
+                            if maskTopRy < 0.08, let tw = twinArch, (shoulderBarrier == nil || shoulderBarrier! >= 0.18) {
                                 if tw.ry > archParams.topRyRatio {
                                     archParams.topRyRatio = min(0.45, max(archParams.topRyRatio, tw.ry))
                                 }
@@ -1964,11 +1999,19 @@ final class StereoCardSegmenter: @unchecked Sendable {
                                     archParams.topArchExp = max(2.0, min(3.5, tw.exp))
                                 }
                             }
+                        } else if strongMaskArch {
+                            archParams.topRxRatio = maskTopRx
+                            archParams.topRyRatio = maskTopRy
+                            archParams.topArchExp = 2.0
                         } else {
                             archParams.topRxRatio = 0.0
                             archParams.topRyRatio = 0.0
                             archParams.topArchExp = 2.0
                         }
+                    } else if strongMaskArch {
+                        archParams.topRxRatio = maskTopRx
+                        archParams.topRyRatio = maskTopRy
+                        archParams.topArchExp = 2.0
                     } else {
                         archParams.topRxRatio = 0.0
                         archParams.topRyRatio = 0.0
@@ -1978,7 +2021,7 @@ final class StereoCardSegmenter: @unchecked Sendable {
                     archParams.topRxRatio = min(0.50, tw.rx)
                     archParams.topRyRatio = min(0.45, max(0.08, tw.ry))
                     archParams.topArchExp = max(2.0, min(3.5, tw.exp))
-                } else if (isSquareByTwin && !allTopHaveBg) || (!allTopHaveBg && archParams.topRyRatio < 0.24) {
+                } else if !strongMaskArch && ((isSquareByTwin && !allTopHaveBg) || (!allTopHaveBg && archParams.topRyRatio < 0.24)) {
                     archParams.topRxRatio = 0.0
                     archParams.topRyRatio = 0.0
                     archParams.topArchExp = 2.0
@@ -4415,9 +4458,9 @@ final class StereoCardSegmenter: @unchecked Sendable {
         let topRx: Double
         let topRy: Double
         if hasTop {
-            // 案1: 深いドームアーチ (rx≈0.50, ry≈0.20〜0.45) まで浅クランプなしで実測推定を解放
-            topRx = min(0.50, max(0.10, rTop * 1.15))
-            topRy = min(0.45, max(0.08, rTop * 0.90))
+            // 手動ガイド (makeGuideArchParams) および v5 学習マスク (rx = 1.35 * ry) と整合する理論係数 1/sqrt(1.35) ≈ 0.861
+            topRy = min(0.45, max(0.08, rTop * 0.861))
+            topRx = min(0.50, max(0.10, topRy * 1.35))
         } else {
             topRx = 0.0
             topRy = 0.0

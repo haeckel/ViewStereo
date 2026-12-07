@@ -329,9 +329,7 @@ struct ContentView: View {
         }
         .onAppear {
             vm.onOpenWorkbenchRequested = {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    vm.isWorkbenchMode = true
-                }
+                openWorkbench()
             }
             if updateManager.updateAvailable {
                 isShowingUpdateSheet = true
@@ -835,18 +833,22 @@ struct ContentView: View {
         .customTooltip(String(localized: "Compare Before / After Restoration"))
     }
 
+    private func openWorkbench() {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            vm.isWorkbenchMode = true
+        }
+        if vm.currentMountContext == nil && !vm.isProcessing && (vm.isLoadedFromPreviewCache || vm.hasLoadedImages) {
+            vm.isProcessing = true
+            Task {
+                _ = await vm.ensureFullResAlignedSynced()
+                vm.isProcessing = false
+            }
+        }
+    }
+
     private var topMaskEditButton: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                vm.isWorkbenchMode = true
-            }
-            if vm.currentMountContext == nil {
-                vm.isProcessing = true
-                Task {
-                    _ = await vm.ensureFullResAlignedSynced()
-                    vm.isProcessing = false
-                }
-            }
+            openWorkbench()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "wand.and.stars.inverse")

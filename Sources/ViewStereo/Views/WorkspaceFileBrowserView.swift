@@ -102,8 +102,17 @@ private struct BrowserHeaderView: View {
                 .disabled(vm.isBatchRunning)
                 .customTooltip(String(localized: "Open Workspace Folder...") + " (⇧⌘O)")
 
-                Button {
-                    vm.buildPreviewCacheForWorkspace()
+                Menu {
+                    Button {
+                        vm.buildPreviewCacheForWorkspace(forceRebuild: false)
+                    } label: {
+                        Label(String(localized: "Build Missing Preview Cache"), systemImage: "photo.stack")
+                    }
+                    Button {
+                        vm.buildPreviewCacheForWorkspace(forceRebuild: true)
+                    } label: {
+                        Label(String(localized: "Rebuild All Preview Cache"), systemImage: "arrow.triangle.2.circlepath")
+                    }
                 } label: {
                     if vm.isRunningInitialVerification {
                         ProgressView()
@@ -114,7 +123,9 @@ private struct BrowserHeaderView: View {
                             .font(.system(size: 12))
                     }
                 }
-                .buttonStyle(.borderless)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .foregroundColor(.brightTeal)
                 .disabled(store.rootFolder == nil || vm.isBatchRunning || vm.isProcessing || vm.isRunningInitialVerification)
                 .customTooltip(String(localized: "Build Preview Cache"))

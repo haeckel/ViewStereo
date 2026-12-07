@@ -71,8 +71,11 @@
 "Advanced Settings (AI Engine & Masks)" = "詳細設定（AIエンジン・マスク）";
 "Auto Card Crop" = "ステレオカード自動切り出し";
 "Build Preview Cache" = "プレビューキャッシュを一括生成";
+"Build Missing Preview Cache" = "未生成のキャッシュを一括生成";
+"Rebuild All Preview Cache" = "すべてのキャッシュを再生成";
 "Inner Inset" = "内側インセット";
 "Generating preview cache..." = "プレビューキャッシュを生成中...";
+"Rebuilding preview cache..." = "プレビューキャッシュを再生成中...";
 "Crop Inner" = "矩形クロップ";
 "Keep Arch (Black)" = "元枠を残す";
 "Use Core ML Card Segmentation" = "Core ML カード領域推定を使用";

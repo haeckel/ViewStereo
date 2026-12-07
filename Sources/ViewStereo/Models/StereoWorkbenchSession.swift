@@ -310,6 +310,14 @@ final class StereoWorkbenchSession: ObservableObject {
     func loadCurrentVMState() async {
         updateNavigationMetadata()
 
+        if vm.currentMountContext == nil && vm.isLoadedFromPreviewCache && !vm.isProcessing {
+            isLoadingCard = true
+            statusBanner = nil
+            vm.isProcessing = true
+            _ = await vm.ensureFullResAlignedSynced()
+            vm.isProcessing = false
+        }
+
         guard let ctx = vm.currentMountContext else {
             if vm.isProcessing {
                 isLoadingCard = true
