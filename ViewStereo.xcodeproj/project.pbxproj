@@ -366,6 +366,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ViewStereo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 ViewStereo Project. All rights reserved.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "作成した空間写真・空間動画を「写真」アプリへ保存し、Apple Vision Pro 等で閲覧するために使用します。";
@@ -373,7 +374,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.19;
+				MARKETING_VERSION = 0.2.20;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -390,6 +391,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ViewStereo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 ViewStereo Project. All rights reserved.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "作成した空間写真・空間動画を「写真」アプリへ保存し、Apple Vision Pro 等で閲覧するために使用します。";
@@ -397,7 +399,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.19;
+				MARKETING_VERSION = 0.2.20;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

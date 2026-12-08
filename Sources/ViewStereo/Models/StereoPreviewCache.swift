@@ -13,6 +13,7 @@ enum StereoPreviewCache {
         let height: Int
         let windowShiftX: Double
         let isSwapped: Bool
+        var isNegativeInverted: Bool? = nil
         let preservedArch: Bool
         let verticalRMSE: Double
         let disparityRangePercent: Double
@@ -22,7 +23,8 @@ enum StereoPreviewCache {
         func matches(
             expectedSignature: String,
             expectedWindowShiftX: Double?,
-            expectedIsSwapped: Bool?
+            expectedIsSwapped: Bool?,
+            expectedIsNegativeInverted: Bool? = nil
         ) -> Bool {
             guard let sig = recipeSignature, sig == expectedSignature else {
                 return false
@@ -33,6 +35,10 @@ enum StereoPreviewCache {
             }
             if let expectedSwap = expectedIsSwapped,
                expectedSwap != isSwapped {
+                return false
+            }
+            if let expectedNeg = expectedIsNegativeInverted,
+               expectedNeg != (isNegativeInverted ?? false) {
                 return false
             }
             return true

@@ -1,6 +1,7 @@
 import AppKit
 import StereoStudioCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension AboutBrandInfo {
     static let viewStereo = AboutBrandInfo(
@@ -9,7 +10,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.2.19",
+        fallbackVersion: "0.2.20",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -69,7 +70,18 @@ struct ViewStereoApp: App {
                     appDelegate.vm = vm
                 }
                 .onOpenURL { url in
-                    vm.handleDroppedURLs([url])
+                    if url.pathExtension.lowercased() == "vslib" {
+                        ViewStereoLibraryManager.shared.useCentralLibrary = true
+                        let switched = ViewStereoLibraryManager.shared.switchLibrary(to: url)
+                        if let root = vm.workspaceRootFolder {
+                            vm.setWorkspaceRootFolder(root)
+                        }
+                        vm.statusMessage = isJapanese
+                            ? "ライブラリを切り替えました: \(switched.lastPathComponent)"
+                            : "Switched library to: \(switched.lastPathComponent)"
+                    } else {
+                        vm.handleDroppedURLs([url])
+                    }
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -204,6 +216,12 @@ struct ViewStereoApp: App {
                 .keyboardShortcut("x", modifiers: [])
                 .disabled(vm.isProcessing)
 
+                Button("Invert Negative / Positive") {
+                    vm.toggleNegativeInvert()
+                }
+                .keyboardShortcut("i", modifiers: [])
+                .disabled(!vm.hasLoadedImages || vm.isProcessing)
+
                 Divider()
 
                 Button("StereoView") { vm.displayMode = .stereoviewCard }
@@ -285,6 +303,21 @@ struct ViewStereoApp: App {
                     openWindow(id: "help")
                 }
                 .keyboardShortcut("?", modifiers: .command)
+
+                Button(isJapanese ? "オンラインマニュアル..." : "Online Manual...") {
+                    let urlStr = isJapanese
+                        ? "https://viewstereo.p-media.jp/docs.html"
+                        : "https://viewstereo.p-media.jp/docs_en.html"
+                    if let url = URL(string: urlStr) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+
+                Divider()
+
+                Button(isJapanese ? "アップデートを確認..." : "Check for Updates...") {
+                    StudioUpdateManager.shared.checkForUpdates(isUserInitiated: true)
+                }
             }
         }
 
@@ -344,8 +377,14 @@ struct AppSettingsView: View {
                 .tabItem {
                     Label("AI Models", systemImage: "cpu")
                 }
+
+            // タブ3: ライブラリ管理
+            LibrarySettingsTab(settings: settings)
+                .tabItem {
+                    Label("Library", systemImage: "books.vertical")
+                }
         }
-        .frame(width: 580, height: 680)
+        .frame(width: 620, height: 700)
         .preferredColorScheme(.dark)
     }
 }
@@ -353,7 +392,6 @@ struct AppSettingsView: View {
 private struct AIModelsSettingsTab: View {
     @StateObject private var sam3Downloader = SAM3ModelDownloader()
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
-    @State private var previewCacheBytes: Int64 = 0
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
@@ -590,48 +628,7 @@ private struct AIModelsSettingsTab: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
                 .onAppear {
                     sam3Downloader.refreshStatus()
-                    previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
                 }
-
-                // MARK: - プレビューキャッシュ管理
-                HStack(spacing: 12) {
-                    Image(systemName: "internaldrive")
-                        .font(.title3)
-                        .foregroundColor(.secondary)
-                        .frame(width: 28)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("プレビューキャッシュ")
-                            .font(.headline)
-                        Text("高速表示用の低解像度 L/R キャッシュ: \(ByteCountFormatter.string(fromByteCount: previewCacheBytes, countStyle: .file))（削除しても調整・保存済みの設定は消えません）")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: 6) {
-                        Button("現在のフォルダを削除", role: .destructive) {
-                            if let path = settings.lastWorkspaceFolderPath {
-                                StereoPreviewCache.clearFolder(URL(fileURLWithPath: path, isDirectory: true))
-                                previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(previewCacheBytes == 0 || settings.lastWorkspaceFolderPath == nil)
-
-                        Button("すべて削除", role: .destructive) {
-                            StereoPreviewCache.clearAll()
-                            previewCacheBytes = StereoPreviewCache.totalCacheSizeBytes()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(previewCacheBytes == 0)
-                    }
-                }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
             }
             .padding(18)
         }
@@ -740,5 +737,723 @@ private struct DepthModelRowCard: View {
                 onSelect()
             }
         }
+    }
+}
+
+// MARK: - ライブラリ管理タブ (.vslib)
+
+private struct LibrarySettingsTab: View {
+    @ObservedObject var settings: ViewStereoSettings
+
+    @State private var useCentralLibrary: Bool = ViewStereoLibraryManager.shared.useCentralLibrary
+    @State private var libraryPath: String = ViewStereoLibraryManager.shared.libraryRootURL.path
+    @State private var entries: [LibraryFolderEntry] = []
+    @State private var summary: LibraryStorageSummary = LibraryStorageSummary(
+        totalFolders: 0,
+        missingFolders: 0,
+        orphanFolders: 0,
+        totalItems: 0,
+        settingsBytes: 0,
+        previewBytes: 0
+    )
+    @State private var isLoading: Bool = false
+    @State private var isOperating: Bool = false
+    @State private var statusBanner: String? = nil
+    @State private var errorBanner: String? = nil
+
+    @State private var pendingDeleteEntry: LibraryFolderEntry? = nil
+    @State private var pendingBulkAction: BulkCleanupAction? = nil
+
+    private enum BulkCleanupAction: Identifiable {
+        case clearAllPreviews
+        case cleanupMissing
+        case cleanupOrphans
+
+        var id: Int {
+            switch self {
+            case .clearAllPreviews: return 0
+            case .cleanupMissing: return 1
+            case .cleanupOrphans: return 2
+            }
+        }
+    }
+
+    private var isJapanese: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+    }
+
+    private var isDefaultLocation: Bool {
+        ViewStereoLibraryManager.shared.libraryRootURL.standardizedFileURL
+            == ViewStereoLibraryManager.shared.defaultLibraryRootURL.standardizedFileURL
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                if let msg = statusBanner {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.palestineGreen)
+                        Text(msg)
+                            .font(.caption)
+                        Spacer()
+                        Button {
+                            statusBanner = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.palestineGreen.opacity(0.12)))
+                }
+
+                if let err = errorBanner {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text(err)
+                            .font(.caption)
+                        Spacer()
+                        Button {
+                            errorBanner = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
+                }
+
+                // MARK: - 1. ライブラリ保存場所 & モード
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.title3)
+                            .foregroundColor(.brightAmber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(isJapanese ? "ViewStereo ライブラリ (.vslib)" : "ViewStereo Library (.vslib)")
+                                .font(.headline)
+                            Text(isJapanese
+                                 ? "画像フォルダを汚さずに、調整設定・検証結果・高速プレビューキャッシュを一元管理します。"
+                                 : "Centrally manages adjustments, verification records, and preview caches without cluttering image folders.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                    }
+
+                    Toggle(isOn: $useCentralLibrary) {
+                        Text(isJapanese ? "一元管理ライブラリを使用する（推奨）" : "Use Central Library (Recommended)")
+                            .font(.subheadline)
+                    }
+                    .onChange(of: useCentralLibrary) { _, newValue in
+                        ViewStereoLibraryManager.shared.useCentralLibrary = newValue
+                        statusBanner = newValue
+                            ? (isJapanese ? "一元管理ライブラリを有効にしました" : "Central Library enabled")
+                            : (isJapanese ? "元フォルダ直下（ViewStereo_Settings.json）モードに切り替えました" : "Switched to per-folder ViewStereo_Settings.json mode")
+                    }
+
+                    Divider().opacity(0.25)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isJapanese ? "現在のライブラリ保存先" : "Current Library Location")
+                            .font(.caption.bold())
+                            .foregroundColor(.secondary)
+
+                        HStack(spacing: 8) {
+                            Text(libraryPath)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(libraryPath)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.25)))
+
+                            Button(isJapanese ? "Finder で表示" : "Show in Finder") {
+                                let url = ViewStereoLibraryManager.shared.libraryRootURL
+                                ViewStereoLibraryManager.shared.ensureLibraryStructure()
+                                NSWorkspace.shared.activateFileViewerSelecting([url])
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button(isJapanese ? "ライブラリを移動..." : "Move Library...") {
+                                chooseMoveLibraryDestination()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOperating)
+
+                            Button(isJapanese ? "別のライブラリに切り替え..." : "Switch Library...") {
+                                chooseSwitchLibraryTarget()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOperating)
+
+                            if !isDefaultLocation {
+                                Button(isJapanese ? "デフォルトに戻す" : "Reset to Default") {
+                                    let def = ViewStereoLibraryManager.shared.resetLibraryLocationToDefault()
+                                    libraryPath = def.path
+                                    statusBanner = isJapanese
+                                        ? "ライブラリ保存先をデフォルトに戻しました"
+                                        : "Library location reset to default"
+                                    refreshLibraryState()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(isOperating)
+                            }
+                            Spacer()
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.06)))
+
+                // MARK: - 2. ストレージ使用状況 & キャッシュ管理
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: "internaldrive")
+                            .font(.title3)
+                            .foregroundColor(.brightTeal)
+                        Text(isJapanese ? "ストレージ使用状況" : "Storage Breakdown")
+                            .font(.headline)
+                        Spacer()
+                        if isLoading || isOperating {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Button {
+                            refreshLibraryState()
+                        } label: {
+                            Label(isJapanese ? "再スキャン" : "Rescan", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isLoading || isOperating)
+                    }
+
+                    HStack(spacing: 12) {
+                        storageMetricBox(
+                            title: isJapanese ? "設定データ (Settings)" : "Settings Data",
+                            value: ByteCountFormatter.string(fromByteCount: summary.settingsBytes, countStyle: .file),
+                            sub: isJapanese
+                                ? "\(summary.totalFolders) フォルダ / \(summary.totalItems) 項目"
+                                : "\(summary.totalFolders) folders / \(summary.totalItems) items",
+                            accent: .brightAmber
+                        )
+                        storageMetricBox(
+                            title: isJapanese ? "プレビューキャッシュ" : "Preview Cache",
+                            value: ByteCountFormatter.string(fromByteCount: summary.previewBytes, countStyle: .file),
+                            sub: isJapanese ? "削除しても設定は保持されます" : "Safe to delete anytime",
+                            accent: .brightTeal
+                        )
+                        storageMetricBox(
+                            title: isJapanese ? "合計容量" : "Total Size",
+                            value: ByteCountFormatter.string(fromByteCount: summary.totalBytes, countStyle: .file),
+                            sub: isJapanese
+                                ? (summary.missingFolders + summary.orphanFolders > 0
+                                    ? "要整理: \(summary.missingFolders + summary.orphanFolders) 件"
+                                    : "健全な状態")
+                                : (summary.missingFolders + summary.orphanFolders > 0
+                                    ? "Cleanup needed: \(summary.missingFolders + summary.orphanFolders)"
+                                    : "Healthy"),
+                            accent: (summary.missingFolders + summary.orphanFolders > 0) ? .orange : .palestineGreen
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(isJapanese ? "プレビューキャッシュをすべて削除" : "Clear All Preview Caches", role: .destructive) {
+                            pendingBulkAction = .clearAllPreviews
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(summary.previewBytes == 0 || isOperating)
+
+                        Spacer()
+
+                        Button {
+                            exportSettingsBackup()
+                        } label: {
+                            Label(isJapanese ? "設定のみバックアップ..." : "Backup Settings...", systemImage: "archivebox")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(summary.totalItems == 0 || isOperating)
+
+                        Button {
+                            restoreSettingsBackup()
+                        } label: {
+                            Label(isJapanese ? "バックアップから復元..." : "Restore Backup...", systemImage: "arrow.down.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isOperating)
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.06)))
+
+                // MARK: - 3. 登録フォルダ一覧 & クリーンアップ
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder.badge.gearshape")
+                            .font(.title3)
+                            .foregroundColor(.brightAmber)
+                        Text(isJapanese ? "登録フォルダ一覧" : "Registered Folders")
+                            .font(.headline)
+                        Spacer()
+
+                        if summary.missingFolders > 0 {
+                            Button(isJapanese
+                                   ? "リンク切れを削除 (\(summary.missingFolders))"
+                                   : "Remove Missing (\(summary.missingFolders))",
+                                   role: .destructive) {
+                                pendingBulkAction = .cleanupMissing
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOperating)
+                        }
+
+                        if summary.orphanFolders > 0 {
+                            Button(isJapanese
+                                   ? "孤立データを削除 (\(summary.orphanFolders))"
+                                   : "Remove Orphans (\(summary.orphanFolders))",
+                                   role: .destructive) {
+                                pendingBulkAction = .cleanupOrphans
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOperating)
+                        }
+                    }
+
+                    if entries.isEmpty && !isLoading {
+                        Text(isJapanese
+                             ? "ライブラリに登録されたフォルダはまだありません。"
+                             : "No folders are currently registered in this library.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(spacing: 6) {
+                                ForEach(entries) { entry in
+                                    folderEntryRow(entry)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .frame(minHeight: 180, maxHeight: 240)
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.06)))
+            }
+            .padding(18)
+        }
+        .onAppear {
+            useCentralLibrary = ViewStereoLibraryManager.shared.useCentralLibrary
+            libraryPath = ViewStereoLibraryManager.shared.libraryRootURL.path
+            refreshLibraryState()
+        }
+        .alert(item: $pendingDeleteEntry) { entry in
+            Alert(
+                title: Text(isJapanese ? "ライブラリからフォルダデータを削除" : "Remove Folder Data from Library"),
+                message: Text(isJapanese
+                              ? "「\(entry.displayName)」の調整設定とプレビューキャッシュをライブラリから削除します。\n（※ 元の画像フォルダや画像ファイル自体は削除されません）"
+                              : "Removes saved adjustments and preview caches for \"\(entry.displayName)\" from the library.\n(Original image files will NOT be deleted.)"),
+                primaryButton: .destructive(Text(isJapanese ? "削除" : "Remove")) {
+                    ViewStereoLibraryManager.shared.removeFolderData(hash: entry.hash)
+                    statusBanner = isJapanese
+                        ? "「\(entry.displayName)」のライブラリデータを削除しました"
+                        : "Removed library data for \"\(entry.displayName)\""
+                    refreshLibraryState()
+                },
+                secondaryButton: .cancel()
+            )
+        }
+        .alert(item: $pendingBulkAction) { action in
+            switch action {
+            case .clearAllPreviews:
+                return Alert(
+                    title: Text(isJapanese ? "プレビューキャッシュをすべて削除" : "Clear All Preview Caches"),
+                    message: Text(isJapanese
+                                  ? "すべての高速プレビューキャッシュを削除します。調整済みの設定データは保持されます。"
+                                  : "Deletes all low-resolution preview caches. Your saved adjustments remain intact."),
+                    primaryButton: .destructive(Text(isJapanese ? "すべて削除" : "Clear All")) {
+                        StereoPreviewCache.clearAll()
+                        statusBanner = isJapanese ? "プレビューキャッシュを削除しました" : "All preview caches cleared"
+                        refreshLibraryState()
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .cleanupMissing:
+                return Alert(
+                    title: Text(isJapanese ? "リンク切れフォルダを一括削除" : "Remove Missing Folders"),
+                    message: Text(isJapanese
+                                  ? "元のフォルダが見つからない \(summary.missingFolders) 件の設定とキャッシュをライブラリから削除します。移動・リネームしたフォルダを残したい場合は先に「再接続...」を行ってください。"
+                                  : "Removes \(summary.missingFolders) missing folder entries from the library. If you moved or renamed a folder, use \"Reconnect...\" first."),
+                    primaryButton: .destructive(Text(isJapanese ? "一括削除" : "Remove All")) {
+                        let count = ViewStereoLibraryManager.shared.cleanupMissingFolders()
+                        statusBanner = isJapanese
+                            ? "リンク切れフォルダ \(count) 件を削除しました"
+                            : "Removed \(count) missing folder(s)"
+                        refreshLibraryState()
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .cleanupOrphans:
+                return Alert(
+                    title: Text(isJapanese ? "孤立データを一括削除" : "Remove Orphan Data"),
+                    message: Text(isJapanese
+                                  ? "マニフェストに未登録の孤立ディレクトリ \(summary.orphanFolders) 件を削除します。"
+                                  : "Removes \(summary.orphanFolders) unreferenced orphan directories."),
+                    primaryButton: .destructive(Text(isJapanese ? "一括削除" : "Remove All")) {
+                        let count = ViewStereoLibraryManager.shared.cleanupOrphanFolders()
+                        statusBanner = isJapanese
+                            ? "孤立データ \(count) 件を削除しました"
+                            : "Removed \(count) orphan directory(ies)"
+                        refreshLibraryState()
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func storageMetricBox(title: String, value: String, sub: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2.bold())
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.system(.headline, design: .rounded).bold())
+                .foregroundColor(accent)
+            Text(sub)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.22)))
+    }
+
+    @ViewBuilder
+    private func folderEntryRow(_ entry: LibraryFolderEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.isOrphan
+                  ? "questionmark.folder"
+                  : (entry.exists ? "folder.fill" : "folder.badge.questionmark"))
+                .font(.system(size: 16))
+                .foregroundColor(entry.isOrphan ? .secondary : (entry.exists ? .brightAmber : .orange))
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(entry.displayName)
+                        .font(.system(.subheadline, design: .rounded).bold())
+                        .lineLimit(1)
+
+                    if entry.isOrphan {
+                        Text(isJapanese ? "孤立データ" : "Orphan")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                    } else if !entry.exists {
+                        Text(isJapanese ? "リンク切れ" : "Missing")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.orange.opacity(0.18)))
+                    }
+                }
+
+                Text(entry.path ?? (isJapanese ? "ハッシュ: \(entry.hash)" : "Hash: \(entry.hash)"))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(entry.path ?? entry.hash)
+
+                HStack(spacing: 10) {
+                    Text(isJapanese ? "\(entry.itemCount) 項目" : "\(entry.itemCount) items")
+                    Text(isJapanese
+                         ? "設定: \(ByteCountFormatter.string(fromByteCount: entry.settingsBytes, countStyle: .file))"
+                         : "Settings: \(ByteCountFormatter.string(fromByteCount: entry.settingsBytes, countStyle: .file))")
+                    if entry.previewBytes > 0 {
+                        Text(isJapanese
+                             ? "キャッシュ: \(ByteCountFormatter.string(fromByteCount: entry.previewBytes, countStyle: .file))"
+                             : "Cache: \(ByteCountFormatter.string(fromByteCount: entry.previewBytes, countStyle: .file))")
+                    }
+                }
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                if !entry.isOrphan && !entry.exists {
+                    Button(isJapanese ? "再接続..." : "Reconnect...") {
+                        reconnectMissingFolder(entry)
+                    }
+                    .buttonStyle(StereoTintedButtonStyle(accent: .orange, compact: true))
+                    .disabled(isOperating)
+                } else if entry.exists, let path = entry.path {
+                    if entry.itemCount > 0 {
+                        Button {
+                            exportPortableSettings(for: entry, path: path)
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isOperating)
+                        .help(isJapanese
+                              ? "元フォルダ直下へ ViewStereo_Settings.json を逆書き出し"
+                              : "Export ViewStereo_Settings.json into source folder")
+                    }
+
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
+                    } label: {
+                        Image(systemName: "arrow.up.forward.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(isJapanese ? "Finder で表示" : "Show in Finder")
+                }
+
+                Button(role: .destructive) {
+                    pendingDeleteEntry = entry
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isOperating)
+                .help(isJapanese ? "ライブラリから削除" : "Remove from Library")
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(entry.exists || entry.isOrphan ? 0.18 : 0.28))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke((!entry.exists && !entry.isOrphan) ? Color.orange.opacity(0.35) : Color.clear, lineWidth: 1)
+                )
+        )
+    }
+
+    private func refreshLibraryState() {
+        isLoading = true
+        Task.detached(priority: .utility) {
+            let list = ViewStereoLibraryManager.shared.listRegisteredFolders()
+            let sum = ViewStereoLibraryManager.shared.computeStorageSummary(from: list)
+            await MainActor.run {
+                self.entries = list
+                self.summary = sum
+                self.isLoading = false
+            }
+        }
+    }
+
+    private func reconnectMissingFolder(_ entry: LibraryFolderEntry) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = isJapanese ? "このフォルダへ再接続" : "Reconnect to Folder"
+        panel.message = isJapanese
+            ? "移動または名称変更された「\(entry.displayName)」の新しい場所を選択してください。"
+            : "Select the new location for \"\(entry.displayName)\"."
+
+        if panel.runModal() == .OK, let newURL = panel.url {
+            isOperating = true
+            errorBanner = nil
+            do {
+                let res = try ViewStereoLibraryManager.shared.reconnectFolder(oldHash: entry.hash, to: newURL)
+                if let oldPath = res.oldPath {
+                    if settings.lastWorkspaceFolderPath == oldPath {
+                        settings.lastWorkspaceFolderPath = res.newPath
+                    }
+                    if settings.recentWorkspaceFolderPaths.contains(oldPath) {
+                        settings.recentWorkspaceFolderPaths = settings.recentWorkspaceFolderPaths.map {
+                            $0 == oldPath ? res.newPath : $0
+                        }
+                    }
+                }
+                statusBanner = isJapanese
+                    ? "「\(newURL.lastPathComponent)」へ再接続し、設定とキャッシュを引き継ぎました"
+                    : "Reconnected to \"\(newURL.lastPathComponent)\" and migrated settings"
+                refreshLibraryState()
+            } catch {
+                errorBanner = error.localizedDescription
+            }
+            isOperating = false
+        }
+    }
+
+    private func chooseMoveLibraryDestination() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = isJapanese ? "ここへ移動" : "Move Here"
+        panel.message = isJapanese
+            ? "ViewStereo Library.vslib の新しい保存先フォルダを選択してください。"
+            : "Select a destination folder for ViewStereo Library.vslib."
+
+        if panel.runModal() == .OK, let destURL = panel.url {
+            isOperating = true
+            errorBanner = nil
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let movedURL = try ViewStereoLibraryManager.shared.moveLibrary(to: destURL)
+                    await MainActor.run {
+                        self.libraryPath = movedURL.path
+                        self.isOperating = false
+                        self.statusBanner = isJapanese
+                            ? "ライブラリを移動しました: \(movedURL.path)"
+                            : "Library moved to: \(movedURL.path)"
+                        self.refreshLibraryState()
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.isOperating = false
+                        self.errorBanner = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    private func chooseSwitchLibraryTarget() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        let vslibType = UTType(filenameExtension: "vslib") ?? UTType.package
+        panel.allowedContentTypes = [vslibType, .folder]
+        panel.prompt = isJapanese ? "ライブラリを選択" : "Select Library"
+        panel.message = isJapanese
+            ? "既存の .vslib ライブラリ、または新しいライブラリを作成する親フォルダを選択してください。"
+            : "Select an existing .vslib library package or a parent folder to create a new library."
+
+        if panel.runModal() == .OK, let targetURL = panel.url {
+            let switched = ViewStereoLibraryManager.shared.switchLibrary(to: targetURL)
+            libraryPath = switched.path
+            statusBanner = isJapanese
+                ? "ライブラリを切り替えました: \(switched.lastPathComponent)"
+                : "Switched library to: \(switched.lastPathComponent)"
+            refreshLibraryState()
+        }
+    }
+
+    private func exportSettingsBackup() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.zip]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmm"
+        panel.nameFieldStringValue = "ViewStereo_Settings_Backup_\(formatter.string(from: Date())).zip"
+        panel.prompt = isJapanese ? "バックアップを保存" : "Save Backup"
+        panel.message = isJapanese
+            ? "プレビューキャッシュを除いた設定データのみの軽量バックアップ (.zip) を保存します。"
+            : "Save a lightweight ZIP backup of settings only (excluding preview caches)."
+
+        if panel.runModal() == .OK, let destURL = panel.url {
+            isOperating = true
+            errorBanner = nil
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let res = try ViewStereoLibraryManager.shared.exportSettingsBackupZip(to: destURL)
+                    await MainActor.run {
+                        self.isOperating = false
+                        self.statusBanner = self.isJapanese
+                            ? "設定バックアップを保存しました（\(res.folderCount) フォルダ / \(res.itemCount) 項目）"
+                            : "Saved settings backup (\(res.folderCount) folders / \(res.itemCount) items)"
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.isOperating = false
+                        self.errorBanner = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    private func restoreSettingsBackup() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.zip]
+        panel.prompt = isJapanese ? "バックアップから復元" : "Restore Backup"
+        panel.message = isJapanese
+            ? "復元する設定バックアップ (.zip) を選択してください。現在のライブラリ設定とマージされます。"
+            : "Select a settings backup (.zip) to merge into the current library."
+
+        if panel.runModal() == .OK, let zipURL = panel.url {
+            isOperating = true
+            errorBanner = nil
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let res = try ViewStereoLibraryManager.shared.restoreSettingsBackupZip(from: zipURL)
+                    await MainActor.run {
+                        self.isOperating = false
+                        self.statusBanner = self.isJapanese
+                            ? "バックアップから復元しました（\(res.restoredFolders) フォルダ / \(res.restoredItems) 項目を更新）"
+                            : "Restored from backup (\(res.restoredFolders) folders / \(res.restoredItems) items)"
+                        self.refreshLibraryState()
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.isOperating = false
+                        self.errorBanner = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    private func exportPortableSettings(for entry: LibraryFolderEntry, path: String) {
+        isOperating = true
+        errorBanner = nil
+        do {
+            let folderURL = URL(fileURLWithPath: path, isDirectory: true)
+            let res = try WorkspaceFolderSettingsStore.exportPortableSettings(for: folderURL)
+            statusBanner = isJapanese
+                ? "「\(entry.displayName)」直下に ViewStereo_Settings.json を書き出しました（\(res.itemCount) 項目）"
+                : "Exported ViewStereo_Settings.json to \"\(entry.displayName)\" (\(res.itemCount) items)"
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+        isOperating = false
     }
 }

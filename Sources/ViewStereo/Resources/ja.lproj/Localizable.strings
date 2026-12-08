@@ -7,7 +7,8 @@
 "Batch Process Folder..." = "フォルダを一括自動調整...";
 "Stereo" = "ステレオ";
 "Auto Align & Window" = "自動位置合わせ＆ウィンドウ決定";
-"Swap Left / Right" = "左右画像を入れ替え";
+"Swap Left / Right" = "左右スワップ";
+"Invert Negative" = "ネガポジ反転";
 "Card Tab" = "台紙タブ";
 "Alignment Tab" = "位置合わせタブ";
 "Window Tab" = "立体窓タブ";
@@ -54,7 +55,7 @@
 /* Alignment Tab */
 "INPUT & PAIR" = "入力・ペア";
 "Open L/R or SBS" = "L/R・SBSを開く";
-"Swap" = "左右入替";
+"Swap" = "左右スワップ";
 "7-DOF RECTIFICATION" = "7自由度平行化・基本設定";
 "Auto Align & Color on Load" = "読み込み時に自動調整・色補正";
 "Vision Person Motion Mask (Cha-Cha)" = "Vision 人物動体マスク（チャチャ撮影）";

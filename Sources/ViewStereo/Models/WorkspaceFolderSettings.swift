@@ -26,8 +26,9 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var useAttentionSaliency: Bool
     var removeUnilateralNoise: Bool
 
-    // ステレオウィンドウ・左右スワップ
+    // ステレオウィンドウ・左右スワップ・ネガポジ反転
     var isSwapped: Bool
+    var isNegativeInverted: Bool? = nil
     var windowShiftX: Double
 
     // カスタムガイドマスク（1クリックマスク補正で枠・アーチを確定した場合）
@@ -82,6 +83,7 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && useAttentionSaliency == other.useAttentionSaliency
             && removeUnilateralNoise == other.removeUnilateralNoise
             && isSwapped == other.isSwapped
+            && (isNegativeInverted ?? false) == (other.isNegativeInverted ?? false)
             && abs(windowShiftX - other.windowShiftX) < 1e-4
             && maskGuideOverride == other.maskGuideOverride
             && cardMountPresetRaw == other.cardMountPresetRaw
@@ -336,13 +338,19 @@ enum WorkspaceFolderSettingsStore {
             mergedSettings = s
         }
 
+        var resolvedFingerprint = fingerprint ?? existing?.fingerprint
+        if resolvedFingerprint == nil {
+            let sourceFileURL = folder.standardizedFileURL.appendingPathComponent(relKey, isDirectory: false)
+            resolvedFingerprint = ViewStereoLibraryManager.fastFingerprint(for: sourceFileURL)
+        }
+
         let record = LibraryItemRecord(
             version: 1,
             relKey: relKey,
             updatedAt: mergedSettings?.updatedAt ?? mergedVerification?.verifiedAt ?? Date(),
             settings: mergedSettings,
             initialVerification: mergedVerification,
-            fingerprint: fingerprint ?? existing?.fingerprint
+            fingerprint: resolvedFingerprint
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -383,5 +391,32 @@ enum WorkspaceFolderSettingsStore {
         let data = try encoder.encode(document)
         try data.write(to: url, options: [.atomic])
         return url
+    }
+
+    /// 中央ライブラリに保存されている指定フォルダの設定を、元フォルダ直下の ViewStereo_Settings.json へ逆書き出しする
+    @discardableResult
+    static func exportPortableSettings(for folder: URL) throws -> (outputURL: URL, itemCount: Int) {
+        let stdFolder = folder.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: stdFolder.path) else {
+            throw NSError(
+                domain: "ViewStereoLibrary",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: "Target folder does not exist: \(stdFolder.path)"]
+            )
+        }
+        guard let doc = load(from: stdFolder) else {
+            throw NSError(
+                domain: "ViewStereoLibrary",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: "No saved settings found in library for \(stdFolder.lastPathComponent)."]
+            )
+        }
+        let url = legacyFileURL(in: stdFolder)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(doc)
+        try data.write(to: url, options: [.atomic])
+        return (url, doc.items.count)
     }
 }

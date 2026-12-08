@@ -541,6 +541,13 @@ final class ViewStereoViewModel: ObservableObject {
             }
         }
     }
+    @Published var isNegativeInverted: Bool = false {
+        didSet {
+            if oldValue != isNegativeInverted {
+                renderDisplayPreview()
+            }
+        }
+    }
     @Published var isPseudoscopicSuspected: Bool = false
     @Published var isStereoMismatchSuspected: Bool = false
     @Published var stereoQualityWarning: String? = nil
@@ -1516,11 +1523,30 @@ final class ViewStereoViewModel: ObservableObject {
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        stageChanged: (@Sendable (String) -> Void)? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) -> (left: [UInt8], right: [UInt8]) {
         var curL = left
         var curR = right
+        let hasColor = !colorOptions.isIdentity
+        // カラー化が有効な場合は、先に Auto-Level / CLAHE で輝度階調を正規化し、プリントトーンによる上書きは抑止する
+        var effectiveTone = toneOptions
+        if hasColor {
+            effectiveTone.printTone = .original
+        }
+        let hasDetail = !detailOptions.isIdentity
+        let hasTone = !effectiveTone.isIdentity
+        let totalSteps = (removeRedStamp ? 1 : 0) + (hasDetail ? 1 : 0) + (hasTone ? 1 : 0) + (hasColor ? 1 : 0)
+        var currentStep = 0
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        func nextStageLabel(_ ja: String, _ en: String) -> String {
+            currentStep += 1
+            let prefix = totalSteps > 1 ? "[\(currentStep)/\(totalSteps)] " : ""
+            return prefix + (isJa ? ja : en)
+        }
+
         if removeRedStamp {
+            stageChanged?(nextStageLabel("赤いスタンプを自動除去中...", "Removing red stamps..."))
             let cleaned = StereoRedStampRemover.removeRedStamp(
                 leftRGB: curL,
                 rightRGB: curR,
@@ -1530,17 +1556,22 @@ final class ViewStereoViewModel: ObservableObject {
             curL = cleaned.left
             curR = cleaned.right
         }
-        let hasColor = !colorOptions.isIdentity
         let detailWeight = (toneOptions.isIdentity && !hasColor) ? 1.0 : (hasColor ? 0.55 : 0.85)
 
-        if !detailOptions.isIdentity {
+        if hasDetail {
+            let deblurURL = resolveDeblurModelURL()
+            if deblurURL != nil {
+                stageChanged?(nextStageLabel("鮮鋭感・ぼけを AI 復元中...", "Restoring sharpness with AI..."))
+            } else {
+                stageChanged?(nextStageLabel("鮮鋭感を補正中...", "Enhancing sharpness..."))
+            }
             let detailed = StereoDetailRestorer.restorePair(
                 leftRGB: curL,
                 rightRGB: curR,
                 width: width,
                 height: height,
                 options: detailOptions,
-                modelURL: resolveDeblurModelURL(),
+                modelURL: deblurURL,
                 progress: { p in
                     progress?(p * detailWeight)
                 }
@@ -1548,12 +1579,8 @@ final class ViewStereoViewModel: ObservableObject {
             curL = detailed.left
             curR = detailed.right
         }
-        // カラー化が有効な場合は、先に Auto-Level / CLAHE で輝度階調を正規化し、プリントトーンによる上書きは抑止する
-        var effectiveTone = toneOptions
-        if hasColor {
-            effectiveTone.printTone = .original
-        }
-        if !effectiveTone.isIdentity {
+        if hasTone {
+            stageChanged?(nextStageLabel("退色・階調を復元中...", "Restoring tone & fading..."))
             let toned = VintageToneRestorer.restorePair(leftRGB: curL, rightRGB: curR, width: width, height: height, options: effectiveTone)
             curL = toned.left
             curR = toned.right
@@ -1562,6 +1589,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
         }
         if hasColor {
+            stageChanged?(nextStageLabel("AI でカラー化（彩色）中...", "Colorizing with AI..."))
             let baseProg = detailOptions.isIdentity ? 0.15 : 0.60
             let colored = StereoColorizer.colorizePair(
                 leftRGB: curL,
@@ -2758,6 +2786,23 @@ final class ViewStereoViewModel: ObservableObject {
         saveWorkspaceFolderSettings()
         invalidatePreviewCacheForCurrentItem()
         statusMessage = isSwapped ? "Swapped Left/Right" : "Restored Original Left/Right"
+    }
+
+    func toggleNegativeInvert() {
+        guard !isProcessing else { return }
+        pushRecipeUndoSnapshot(actionName: String(localized: "Invert Negative"))
+        isNegativeInverted.toggle()
+        renderDisplayPreview()
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings()
+        invalidatePreviewCacheForCurrentItem()
+        statusMessage = isNegativeInverted ? "Inverted Negative/Positive" : "Restored Original Polarity"
+    }
+
+    nonisolated static func invertNegativeRGB(_ buffer: inout [UInt8]) {
+        for i in buffer.indices {
+            buffer[i] = 255 &- buffer[i]
+        }
     }
 
     func resetAlignment() {
@@ -5454,12 +5499,17 @@ final class ViewStereoViewModel: ObservableObject {
         let mode = displayMode
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = appliedCardMountConfig
         let mountCtx = currentMountContext
         let restOpts = makeVintageRestorationOptions()
 
         var sl = Self.cropHorizontalSlice(rL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
         var sr = Self.cropHorizontalSlice(rR, srcW: rw, height: rh, srcX: srcXR, cropW: cropW)
+        if negInverted {
+            Self.invertNegativeRGB(&sl)
+            Self.invertNegativeRGB(&sr)
+        }
         var dragMask: [UInt8]? = nil
         if let aL = rectifiedPreviewAlphaL, let aR = rectifiedPreviewAlphaR,
            aL.count >= rw * rh, aR.count >= rw * rh {
@@ -5662,6 +5712,7 @@ final class ViewStereoViewModel: ObservableObject {
         let mode = displayMode
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = appliedCardMountConfig
         let restOpts = makeVintageRestorationOptions()
         let detailOpts = makeDetailRestorationOptions()
@@ -5679,13 +5730,14 @@ final class ViewStereoViewModel: ObservableObject {
         needsAnotherPreviewWarp = false
         previewRenderGeneration += 1
         let gen = previewRenderGeneration
-        let showHeavyProgress = removeNoise || !detailOpts.isIdentity
+        let showHeavyProgress = removeNoise || !detailOpts.isIdentity || !colorOpts.isIdentity
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
         if showHeavyProgress {
             isRestoringPreview = true
             restorationProgress = 0.08
             restorationProgressMessage = removeNoise
-                ? String(localized: "Removing unilateral dust & restoring photo...")
-                : String(localized: "Applying AI optical deblur (NAFNet)...")
+                ? (isJa ? "片側ノイズ・ダストを除去中..." : "Removing unilateral noise & dust...")
+                : (isJa ? "ステレオ位置合わせ・プレビュー準備中..." : "Aligning stereo view & preparing preview...")
         }
 
         Task {
@@ -5838,22 +5890,11 @@ final class ViewStereoViewModel: ObservableObject {
 
                 var dispL = warpedPL
                 var dispR = warpedPR
+                if negInverted {
+                    Self.invertNegativeRGB(&dispL)
+                    Self.invertNegativeRGB(&dispR)
+                }
                 if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
-                    if !detailOpts.isIdentity {
-                        await MainActor.run {
-                            if self.previewRenderGeneration == gen {
-                                self.restorationProgress = 0.35
-                                self.restorationProgressMessage = String(localized: "Applying AI optical deblur (NAFNet)...")
-                            }
-                        }
-                    } else if !colorOpts.isIdentity {
-                        await MainActor.run {
-                            if self.previewRenderGeneration == gen {
-                                self.restorationProgress = 0.35
-                                self.restorationProgressMessage = String(localized: "Colorizing stereo pair...")
-                            }
-                        }
-                    }
                     let restored = Self.applyVintagePipeline(
                         left: dispL,
                         right: dispR,
@@ -5863,6 +5904,13 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        stageChanged: { stageLabel in
+                            Task { @MainActor in
+                                if self.previewRenderGeneration == gen {
+                                    self.restorationProgressMessage = stageLabel
+                                }
+                            }
+                        },
                         progress: { p in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -6318,6 +6366,7 @@ final class ViewStereoViewModel: ObservableObject {
         let mode = displayMode
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = appliedCardMountConfig
         let mountCtx = currentMountContext
         let prevMask = activePreviewCardMask
@@ -6329,18 +6378,21 @@ final class ViewStereoViewModel: ObservableObject {
         previewRenderGeneration += 1
         let gen = previewRenderGeneration
         let showHeavyProgress = !detailOpts.isIdentity || !colorOpts.isIdentity
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
         if showHeavyProgress {
             isRestoringPreview = true
             restorationProgress = 0.06
-            restorationProgressMessage = !detailOpts.isIdentity
-                ? String(localized: "Applying AI optical deblur (NAFNet)...")
-                : String(localized: "Colorizing stereo pair...")
+            restorationProgressMessage = isJa ? "古写真復元を準備中..." : "Preparing photo restoration..."
         }
 
         Task {
             let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
                 var dispL = l
                 var dispR = r
+                if negInverted {
+                    Self.invertNegativeRGB(&dispL)
+                    Self.invertNegativeRGB(&dispR)
+                }
                 if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
                     let restored = Self.applyVintagePipeline(
                         left: dispL,
@@ -6351,6 +6403,13 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        stageChanged: { stageLabel in
+                            Task { @MainActor in
+                                if self.previewRenderGeneration == gen {
+                                    self.restorationProgressMessage = stageLabel
+                                }
+                            }
+                        },
                         progress: { p in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -6684,6 +6743,7 @@ final class ViewStereoViewModel: ObservableObject {
             useAttentionSaliency: useAttentionSaliency,
             removeUnilateralNoise: removeUnilateralNoise,
             isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
             windowShiftX: windowShiftX,
             maskGuideOverride: currentMaskGuideOverride,
             autoOptimalShiftX: (isAligned || abs(autoOptimalShiftX) > 1e-6) ? autoOptimalShiftX : nil,
@@ -6803,6 +6863,7 @@ final class ViewStereoViewModel: ObservableObject {
         removeUnilateralNoise = snap.removeUnilateralNoise
 
         isSwapped = snap.isSwapped
+        isNegativeInverted = snap.isNegativeInverted ?? false
         windowShiftX = snap.windowShiftX
         currentMaskGuideOverride = snap.maskGuideOverride
 
@@ -7615,9 +7676,34 @@ final class ViewStereoViewModel: ObservableObject {
         pendingRestoredIsSwapped = nil
         pendingRestoredMaskGuideOverride = nil
         pendingPreservedUserWindowDelta = nil
+
+        // 移動・リネームされたフォルダに対する自動再接続（Bookmark → fastFingerprint）
+        var autoReconnectNotice: String? = nil
+        if let reconnected = ViewStereoLibraryManager.shared.attemptAutoReconnectIfNeeded(for: stdFolder) {
+            let oldName = URL(fileURLWithPath: reconnected.oldPath).lastPathComponent
+            let vs = ViewStereoSettings.shared
+            if vs.lastWorkspaceFolderPath == reconnected.oldPath {
+                vs.lastWorkspaceFolderPath = reconnected.newPath
+            }
+            if vs.recentWorkspaceFolderPaths.contains(reconnected.oldPath) {
+                vs.recentWorkspaceFolderPaths = vs.recentWorkspaceFolderPaths.map {
+                    $0 == reconnected.oldPath ? reconnected.newPath : $0
+                }
+            }
+            let methodLabel = (reconnected.method == .bookmark) ? "Bookmark" : "指紋照合"
+            autoReconnectNotice = String(
+                format: String(localized: "Auto-reconnected from \"%@\" (%@)"),
+                oldName,
+                methodLabel
+            )
+        }
+
         if let doc = WorkspaceFolderSettingsStore.load(from: stdFolder) {
             folderSettingsMap = doc.items
             initialVerificationsMap = doc.initialVerifications ?? [:]
+        }
+        if ViewStereoLibraryManager.shared.useCentralLibrary {
+            ViewStereoLibraryManager.shared.recordFolderAccess(stdFolder)
         }
         migrateLegacySidecarsIntoFolderSettings(folder: stdFolder)
         browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
@@ -7630,7 +7716,9 @@ final class ViewStereoViewModel: ObservableObject {
             outputFolder: outDir,
             includeSubfolders: batchIncludeSubfolders
         )
-        if !folderSettingsMap.isEmpty {
+        if let notice = autoReconnectNotice {
+            statusMessage = notice
+        } else if !folderSettingsMap.isEmpty {
             statusMessage = String(
                 format: String(localized: "Loaded folder settings (%lld items): %@"),
                 Int64(folderSettingsMap.count),
@@ -8841,11 +8929,16 @@ final class ViewStereoViewModel: ObservableObject {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        isNegativeInverted: Bool = false,
         outL: URL,
         outR: URL
     ) -> Bool {
         var l = left
         var r = right
+        if isNegativeInverted {
+            invertNegativeRGB(&l)
+            invertNegativeRGB(&r)
+        }
         if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
             let restored = applyVintagePipeline(left: l, right: r, width: width, height: height, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
             l = restored.left
@@ -8882,10 +8975,15 @@ final class ViewStereoViewModel: ObservableObject {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        isNegativeInverted: Bool = false,
         to url: URL
     ) -> Bool {
         var l = left
         var r = right
+        if isNegativeInverted {
+            invertNegativeRGB(&l)
+            invertNegativeRGB(&r)
+        }
         if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
             let restored = applyVintagePipeline(left: l, right: r, width: width, height: height, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
             l = restored.left

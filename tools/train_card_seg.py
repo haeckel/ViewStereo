@@ -29,7 +29,7 @@ import timm
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 from torch.utils.data import DataLoader, Dataset
 
 warnings.filterwarnings("ignore")
@@ -285,6 +285,8 @@ class StereoCard3ClassDataset(Dataset):
                     im_aug = ImageEnhance.Brightness(im_aug).enhance(self.rng.uniform(0.80, 1.20))
                     im_aug = ImageEnhance.Contrast(im_aug).enhance(self.rng.uniform(0.75, 1.25))
                     im_aug = ImageEnhance.Color(im_aug).enhance(self.rng.uniform(0.65, 1.30))
+                    if self.rng.random() < 0.12:
+                        im_aug = ImageOps.invert(im_aug)
                 if self.rng.random() < 0.25:
                     im_aug = im_aug.filter(ImageFilter.GaussianBlur(radius=self.rng.uniform(0.3, 0.9)))
                 img_np = np.asarray(im_aug, dtype=np.uint8)

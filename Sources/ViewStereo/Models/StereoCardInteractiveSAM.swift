@@ -678,8 +678,8 @@ extension StereoCardSegmenter {
         let botRx: Double
         let botRy: Double
         if rBot >= 0.055 && min(cL.bl, cR.br) >= 0.045 {
-            botRx = min(0.24, rBot * 1.05)
-            botRy = min(0.20, rBot * 1.05)
+            botRx = min(0.50, max(0.08, rBot * 1.35))
+            botRy = min(0.50, rBot * 1.05)
         } else {
             botRx = 0.0
             botRy = 0.0
@@ -715,7 +715,7 @@ extension StereoCardSegmenter {
             topRy = 0.0
         } else {
             topRx = min(0.50, max(0.08, topRyRatio * 1.35))
-            topRy = min(0.45, topRyRatio)
+            topRy = min(0.50, topRyRatio)
         }
 
         let botRx: Double
@@ -724,8 +724,8 @@ extension StereoCardSegmenter {
             botRx = 0.0
             botRy = 0.0
         } else {
-            botRx = min(0.24, botRyRatio * 1.15)
-            botRy = min(0.20, botRyRatio)
+            botRx = min(0.50, max(0.08, botRyRatio * 1.35))
+            botRy = min(0.50, botRyRatio)
         }
 
         return ArchShapeParams(

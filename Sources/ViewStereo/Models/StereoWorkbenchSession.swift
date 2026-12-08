@@ -67,6 +67,7 @@ struct WorkbenchSnapshot {
     let isDirectGuideMaskActive: Bool
     let windowShiftX: Double
     let isSwapped: Bool
+    let isNegativeInverted: Bool
 }
 
 // MARK: - StereoWorkbenchSession
@@ -151,6 +152,7 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published var windowShiftX: Double = 0.0
     @Published var autoOptimalShiftX: Double = 0.0
     @Published var isSwapped: Bool = false
+    @Published var isNegativeInverted: Bool = false
     @Published var nearParallaxPercent: Double = 0.0
     @Published var farParallaxPercent: Double = 0.0
     @Published var hasWindowViolationRisk: Bool = false
@@ -159,6 +161,7 @@ final class StereoWorkbenchSession: ObservableObject {
     // MARK: - Internal Buffers
     private var initialWindowShiftX: Double = 0.0
     private var initialIsSwapped: Bool = false
+    private var initialIsNegativeInverted: Bool = false
     private var initialAnchorBoxL = InteractivePromptBox(normMinX: 0.04, normMinY: 0.08, normMaxX: 0.48, normMaxY: 0.92)
     private var initialAnchorBoxR = InteractivePromptBox(normMinX: 0.52, normMinY: 0.08, normMaxX: 0.96, normMaxY: 0.92)
     private var maskW: Int = 256
@@ -379,8 +382,10 @@ final class StereoWorkbenchSession: ObservableObject {
         windowShiftX = vm.windowShiftX
         autoOptimalShiftX = vm.autoOptimalShiftX
         isSwapped = vm.isSwapped
+        isNegativeInverted = vm.isNegativeInverted
         initialWindowShiftX = vm.windowShiftX
         initialIsSwapped = vm.isSwapped
+        initialIsNegativeInverted = vm.isNegativeInverted
         if vm.displayMode == .sbs {
             stereoPreviewMode = .sbs
         } else {
@@ -470,8 +475,10 @@ final class StereoWorkbenchSession: ObservableObject {
         }
         windowShiftX = initialWindowShiftX
         isSwapped = initialIsSwapped
+        isNegativeInverted = initialIsNegativeInverted
         vm.windowShiftX = initialWindowShiftX
         vm.isSwapped = initialIsSwapped
+        vm.isNegativeInverted = initialIsNegativeInverted
         vm.applyManualWindowShift()
     }
 
@@ -518,6 +525,7 @@ final class StereoWorkbenchSession: ObservableObject {
         if applyToMainVM {
             vm.windowShiftX = windowShiftX
             vm.isSwapped = isSwapped
+            vm.isNegativeInverted = isNegativeInverted
         }
 
         // 2. メモリ上の folderSettingsMap とディスク上の ViewStereo_Settings.json を即時更新
@@ -538,6 +546,7 @@ final class StereoWorkbenchSession: ObservableObject {
             itemSettings.updatedAt = Date()
             itemSettings.windowShiftX = windowShiftX
             itemSettings.isSwapped = isSwapped
+            itemSettings.isNegativeInverted = isNegativeInverted
             if let ov = effectiveMaskOverride {
                 itemSettings.maskGuideOverride = ov
             }
@@ -683,6 +692,7 @@ final class StereoWorkbenchSession: ObservableObject {
         windowShiftX = 0.0
         autoOptimalShiftX = 0.0
         isSwapped = false
+        isNegativeInverted = false
         initialWindowShiftX = 0.0
         initialIsSwapped = false
         nearParallaxPercent = 0.0
@@ -752,6 +762,7 @@ final class StereoWorkbenchSession: ObservableObject {
             itemSettings.updatedAt = Date()
             itemSettings.windowShiftX = windowShiftX
             itemSettings.isSwapped = isSwapped
+            itemSettings.isNegativeInverted = isNegativeInverted
             if let ovBoxes = overrides.boxes {
                 itemSettings.maskGuideOverride = FolderMaskGuideOverride(
                     boxL: ovBoxes.left,
@@ -1163,6 +1174,7 @@ final class StereoWorkbenchSession: ObservableObject {
         autoSaveWindowTask = nil
         vm.windowShiftX = windowShiftX
         vm.isSwapped = isSwapped
+        vm.isNegativeInverted = isNegativeInverted
         vm.commitManualWindowShiftAndSave()
     }
 
@@ -1193,6 +1205,14 @@ final class StereoWorkbenchSession: ObservableObject {
         pushCurrentSnapshot()
         isSwapped.toggle()
         vm.isSwapped = isSwapped
+        isDirty = true
+        updateStereoPreview()
+    }
+
+    func toggleNegativeInvert() {
+        pushCurrentSnapshot()
+        isNegativeInverted.toggle()
+        vm.isNegativeInverted = isNegativeInverted
         isDirty = true
         updateStereoPreview()
     }
@@ -1276,6 +1296,7 @@ final class StereoWorkbenchSession: ObservableObject {
     func updateStereoPreview() {
         vm.windowShiftX = windowShiftX
         vm.isSwapped = isSwapped
+        vm.isNegativeInverted = isNegativeInverted
         let targetDisplayMode: StereoDisplayMode = (stereoPreviewMode == .anaglyph) ? .grayAnaglyph : .sbs
         if vm.displayMode != targetDisplayMode {
             vm.displayMode = targetDisplayMode
@@ -1294,6 +1315,7 @@ final class StereoWorkbenchSession: ObservableObject {
         pushCurrentSnapshot()
         vm.swapLeftRight()
         isSwapped = vm.isSwapped
+        isNegativeInverted = vm.isNegativeInverted
         windowShiftX = vm.windowShiftX
         autoOptimalShiftX = vm.autoOptimalShiftX
         isDirty = true
@@ -1336,7 +1358,8 @@ final class StereoWorkbenchSession: ObservableObject {
             guideBotRoundRatio: guideBotRoundRatio,
             isDirectGuideMaskActive: isDirectGuideMaskActive,
             windowShiftX: windowShiftX,
-            isSwapped: isSwapped
+            isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted
         )
     }
 
@@ -1369,6 +1392,7 @@ final class StereoWorkbenchSession: ObservableObject {
         isDirectGuideMaskActive = snap.isDirectGuideMaskActive
         windowShiftX = snap.windowShiftX
         isSwapped = snap.isSwapped
+        isNegativeInverted = snap.isNegativeInverted
         isDirty = true
         rebuildCardPreview()
         updateStereoPreview()

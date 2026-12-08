@@ -242,7 +242,7 @@ struct StereoCardMaskEditorSheet: View {
                             .foregroundColor(.secondary)
                         Slider(
                             value: $guideTopArchRatio,
-                            in: 0.0...0.45,
+                            in: 0.0...0.50,
                             step: 0.005,
                             onEditingChanged: { editing in
                                 if editing {
@@ -268,7 +268,7 @@ struct StereoCardMaskEditorSheet: View {
                             .foregroundColor(.secondary)
                         Slider(
                             value: $guideBotRoundRatio,
-                            in: 0.0...0.20,
+                            in: 0.0...0.50,
                             step: 0.005,
                             onEditingChanged: { editing in
                                 if editing {

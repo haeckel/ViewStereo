@@ -97,66 +97,30 @@ struct ContentView: View {
         }
         .overlay {
             if vm.isBlockingInitialVerification {
-                ZStack {
-                    Color.black.opacity(0.68)
-                        .ignoresSafeArea()
-
-                    VStack(spacing: 14) {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.regular)
-                            Text("一括自動復元を実行中...")
-                                .appSystemFont(size: 15, weight: .bold)
-                                .foregroundColor(.white)
-                        }
-
-                        Text("全てのファイルの復元作業が終了するまで、他の操作はできません。")
-                            .appSystemFont(size: 12)
-                            .foregroundColor(.white.opacity(0.85))
-                            .multilineTextAlignment(.center)
-
-                        let total = max(1, vm.initialVerificationTotalCount)
-                        let done = min(total, vm.initialVerificationCompletedCount)
-                        ProgressView(value: Double(done), total: Double(total))
-                            .tint(.brightAmber)
-                            .frame(maxWidth: 340)
-
-                        HStack {
-                            Text(vm.initialVerificationCurrentFile)
-                                .appSystemFont(size: 11, weight: .medium)
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            Text("\(done) / \(total)")
-                                .appSystemFont(size: 11.5, weight: .bold, design: .monospaced)
-                                .foregroundColor(.brightAmber)
-                        }
-                        .frame(maxWidth: 340)
-
-                        Button(role: .destructive) {
-                            vm.cancelInitialVerification()
-                        } label: {
-                            Text("中断")
-                                .appSystemFont(size: 12, weight: .semibold)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .padding(.top, 4)
-                    }
-                    .padding(24)
-                    .frame(width: 420)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(Color.brightAmber.opacity(0.45), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.6), radius: 24, x: 0, y: 10)
-                }
-                .contentShape(Rectangle())
-                .allowsHitTesting(true)
-                .zIndex(999)
+                let total = max(1, vm.initialVerificationTotalCount)
+                let done = min(total, vm.initialVerificationCompletedCount)
+                blockingModalProgressOverlay(
+                    title: String(localized: "一括自動復元を実行中..."),
+                    subtitle: String(localized: "全てのファイルの復元作業が終了するまで、他の操作はできません。"),
+                    progressValue: Double(done) / Double(total),
+                    detailLeft: vm.initialVerificationCurrentFile,
+                    detailRight: "\(done) / \(total)",
+                    accent: .brightAmber,
+                    onCancel: { vm.cancelInitialVerification() }
+                )
+            } else if vm.isBatchRunning {
+                let activeTint: Color = vm.isBatchVerifyOnly ? .brightAmber : .brightTeal
+                blockingModalProgressOverlay(
+                    title: vm.isBatchVerifyOnly
+                        ? String(localized: "Verifying Stereo...")
+                        : String(localized: "Batch Processing..."),
+                    subtitle: String(localized: "全てのファイルの処理が終了するまで、他の操作はできません。"),
+                    progressValue: vm.batchProgress,
+                    detailLeft: vm.batchCurrentFile,
+                    detailRight: "\(vm.batchCompletedCount) / \(vm.batchTotalCount)",
+                    accent: activeTint,
+                    onCancel: { vm.cancelBatchProcessing() }
+                )
             }
         }
         .preferredColorScheme(.dark)
@@ -583,38 +547,43 @@ struct ContentView: View {
                     .padding(16)
             }
 
-            if vm.isProcessing {
-                ZStack {
-                    Color.black.opacity(0.45)
-                    VStack(spacing: 12) {
-                        ProgressView()
-                            .scaleEffect(1.1)
-                        Text(vm.statusMessage.isEmpty ? "Processing..." : vm.statusMessage)
-                            .appSystemFont(size: 12, weight: .semibold, design: .monospaced)
-                            .foregroundColor(.white)
+            if !vm.isBlockingInitialVerification && !vm.isBatchRunning {
+                if vm.isProcessing {
+                    VStack {
+                        Spacer()
+                        StudioProgressCardView(
+                            title: vm.statusMessage.isEmpty ? String(localized: "Processing...") : vm.statusMessage,
+                            subtitle: nil,
+                            progressValue: nil,
+                            detailLeft: nil,
+                            detailRight: nil,
+                            accent: .brightBlue,
+                            isCompact: true,
+                            onCancel: nil
+                        )
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 22)
                     }
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if vm.isRestoringPreview {
+                    VStack {
+                        Spacer()
+                        restorationProgressOverlay
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 22)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if vm.batchCompletionSummary != nil {
+                    VStack {
+                        Spacer()
+                        batchCanvasOverlay
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 22)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-            }
-
-            if vm.isBatchRunning || vm.batchCompletionSummary != nil {
-                VStack {
-                    Spacer()
-                    batchCanvasOverlay
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 22)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if vm.isRestoringPreview && !vm.isProcessing {
-                VStack {
-                    Spacer()
-                    restorationProgressOverlay
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 22)
-                }
-                .allowsHitTesting(false)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.2), value: vm.isBatchRunning)
@@ -749,6 +718,8 @@ struct ContentView: View {
 
                     topSwapButton
 
+                    topNegativeInvertButton
+
                     topBeforeAfterButton
                 }
             }
@@ -801,6 +772,36 @@ struct ContentView: View {
         .disabled(vm.displayMode == .twoD)
         .opacity((vm.displayMode == .twoD) ? 0.45 : 1.0)
         .customTooltip(String(localized: "Swap Left / Right") + " (X)")
+    }
+
+    private var topNegativeInvertButton: some View {
+        let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        return Button {
+            vm.toggleNegativeInvert()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: vm.isNegativeInverted ? "circle.lefthalf.filled.inverse" : "circle.lefthalf.filled")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(isJapanese ? "ネガポジ反転" : "Invert Negative")
+                    .appSystemFont(size: 11, weight: .semibold)
+            }
+            .foregroundColor(vm.isNegativeInverted ? .white : .primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(vm.isNegativeInverted ? Color.brightPurple.opacity(0.85) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(vm.isNegativeInverted ? Color.brightPurple : Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: vm.isNegativeInverted ? Color.brightPurple.opacity(0.4) : .clear, radius: 4, x: 0, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(!vm.hasLoadedImages || vm.isProcessing)
+        .opacity((!vm.hasLoadedImages || vm.isProcessing) ? 0.45 : 1.0)
+        .customTooltip((isJapanese ? "ネガポジ反転 (ガラス乾板・フィルム用)" : "Invert Negative / Positive") + " (I)")
     }
 
     private var topBeforeAfterButton: some View {
@@ -877,84 +878,56 @@ struct ContentView: View {
     }
 
     @ViewBuilder
+    private func blockingModalProgressOverlay(
+        title: String,
+        subtitle: String,
+        progressValue: Double,
+        detailLeft: String,
+        detailRight: String,
+        accent: Color,
+        onCancel: @escaping () -> Void
+    ) -> some View {
+        ZStack {
+            Color.black.opacity(0.68)
+                .ignoresSafeArea()
+
+            StudioProgressCardView(
+                title: title,
+                subtitle: subtitle,
+                progressValue: progressValue,
+                detailLeft: detailLeft,
+                detailRight: detailRight,
+                accent: accent,
+                isCompact: false,
+                onCancel: onCancel
+            )
+        }
+        .contentShape(Rectangle())
+        .allowsHitTesting(true)
+        .zIndex(999)
+    }
+
+    @ViewBuilder
     private var restorationProgressOverlay: some View {
         let pct = min(100, max(0, Int((vm.restorationProgress * 100.0).rounded())))
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(vm.restorationProgressMessage.isEmpty ? String(localized: "Restoring preview...") : vm.restorationProgressMessage)
-                    .appSystemFont(size: 12, weight: .semibold)
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 12)
-                Text("\(pct)%")
-                    .appSystemFont(size: 12, weight: .bold, design: .monospaced)
-                    .foregroundColor(.brightPink)
-            }
-
-            ProgressView(value: min(1.0, max(0.0, vm.restorationProgress)))
-                .tint(.brightPink)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 440)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.brightPink.opacity(0.45), lineWidth: 1)
+        let title = vm.restorationProgressMessage.isEmpty
+            ? String(localized: "Restoring preview...")
+            : vm.restorationProgressMessage
+        StudioProgressCardView(
+            title: title,
+            subtitle: nil,
+            progressValue: min(1.0, max(0.0, vm.restorationProgress)),
+            detailLeft: vm.leftURL?.lastPathComponent,
+            detailRight: "\(pct)%",
+            accent: .brightPink,
+            isCompact: true,
+            onCancel: nil
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 6)
     }
 
     @ViewBuilder
     private var batchCanvasOverlay: some View {
-        if vm.isBatchRunning {
-            let activeTint: Color = vm.isBatchVerifyOnly ? .brightAmber : .brightTeal
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(LocalizedStringKey(vm.isBatchVerifyOnly ? "Verifying Stereo..." : "Batch Processing..."))
-                        .appSystemFont(size: 12.5, weight: .semibold)
-                        .foregroundColor(.white)
-                    Spacer()
-                    Text("\(vm.batchCompletedCount) / \(vm.batchTotalCount)")
-                        .appSystemFont(size: 12, weight: .bold, design: .monospaced)
-                        .foregroundColor(activeTint)
-                    Button {
-                        vm.cancelBatchProcessing()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .customTooltip(String(localized: "Cancel Processing"))
-                }
-
-                ProgressView(value: vm.batchProgress)
-                    .tint(activeTint)
-
-                if !vm.batchCurrentFile.isEmpty {
-                    Text(vm.batchCurrentFile)
-                        .appSystemFont(size: 11, design: .monospaced)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: 460)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(activeTint.opacity(0.45), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 6)
-        } else if let summary = vm.batchCompletionSummary {
+        if let summary = vm.batchCompletionSummary {
             let hasIssues = summary.failed > 0 || summary.warningCount > 0
             let isCleanSuccess = !summary.wasCancelled && !hasIssues
             let accentColor: Color = isCleanSuccess ? .brightTeal : .brightAmber
@@ -2839,6 +2812,24 @@ struct ContentView: View {
                         .customTooltip(String(localized: "Reset Vintage Restoration"))
                     }
 
+                    Toggle(isOn: Binding(
+                        get: { vm.isNegativeInverted },
+                        set: { newVal in
+                            if newVal != vm.isNegativeInverted {
+                                vm.toggleNegativeInvert()
+                            }
+                        }
+                    )) {
+                        Text((Locale.preferredLanguages.first?.hasPrefix("ja") ?? true)
+                             ? "ネガポジ反転 (ガラス乾板・フィルム用)"
+                             : "Invert Negative (Glass Plate / Film)")
+                            .appSystemFont(size: 11.5)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(.brightPurple)
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
+
                     Toggle("Remove Unilateral Noise & Dust", isOn: $vm.removeUnilateralNoise)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
@@ -4087,5 +4078,89 @@ private struct FooterBatchActionButton: View {
         .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, fullWidth: true))
         .disabled(batchCount == 0 || vm.isProcessing)
         .customTooltip(String(localized: "Batch Process Selection / Folder") + " (⇧⌘B)")
+    }
+}
+
+/// アプリ全体で統一されたプログレス表示カード（中央モーダル / 下部フローティング共用）
+private struct StudioProgressCardView: View {
+    let title: String
+    let subtitle: String?
+    let progressValue: Double?
+    let detailLeft: String?
+    let detailRight: String?
+    let accent: Color
+    let isCompact: Bool
+    let onCancel: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: isCompact ? 10 : 14) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(isCompact ? .small : .regular)
+                Text(title)
+                    .appSystemFont(size: isCompact ? 13 : 15, weight: .bold)
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .appSystemFont(size: 12)
+                    .foregroundColor(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+            }
+
+            if let progressValue {
+                ProgressView(value: min(1.0, max(0.0, progressValue)), total: 1.0)
+                    .tint(accent)
+                    .frame(maxWidth: isCompact ? 380 : 340)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(accent)
+                    .frame(maxWidth: isCompact ? 380 : 340)
+            }
+
+            if (detailLeft != nil && !(detailLeft?.isEmpty ?? true)) || (detailRight != nil && !(detailRight?.isEmpty ?? true)) {
+                HStack {
+                    if let detailLeft, !detailLeft.isEmpty {
+                        Text(detailLeft)
+                            .appSystemFont(size: 11, weight: .medium)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    if let detailRight, !detailRight.isEmpty {
+                        Text(detailRight)
+                            .appSystemFont(size: 11.5, weight: .bold, design: .monospaced)
+                            .foregroundColor(accent)
+                    }
+                }
+                .frame(maxWidth: isCompact ? 380 : 340)
+            }
+
+            if let onCancel {
+                Button(role: .destructive) {
+                    onCancel()
+                } label: {
+                    Text("中断")
+                        .appSystemFont(size: 12, weight: .semibold)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 2)
+            }
+        }
+        .padding(isCompact ? 16 : 24)
+        .frame(width: isCompact ? 420 : 420)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: isCompact ? 14 : 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: isCompact ? 14 : 16)
+                .stroke(accent.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(isCompact ? 0.45 : 0.6), radius: isCompact ? 16 : 24, x: 0, y: isCompact ? 6 : 10)
     }
 }

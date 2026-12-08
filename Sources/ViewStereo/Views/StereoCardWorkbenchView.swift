@@ -483,6 +483,7 @@ struct StereoCardWorkbenchView: View {
                 shortcutRow(key: "← / →", label: "Shift Window")
                 shortcutRow(key: "⇧← / ⇧→", label: "Fast Shift")
                 shortcutRow(key: "X", label: "Swap Left / Right")
+                shortcutRow(key: "I", label: "Invert Negative")
                 shortcutRow(key: "V", label: "Anaglyph / SBS")
                 shortcutRow(key: "Space", label: "Cutout Preview")
                 shortcutRow(key: "⌘← / ⌘→", label: "Previous Image")
@@ -621,7 +622,7 @@ struct StereoCardWorkbenchView: View {
 
                     Button {
                         session.pushCurrentSnapshot(actionName: String(localized: "Top Arch"))
-                        let next = min(0.45, ((session.guideTopArchRatio + 0.001) * 1000.0).rounded() / 1000.0)
+                        let next = min(0.50, ((session.guideTopArchRatio + 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideTopArchRatio = next
                         session.commitGuideMaskChange()
                     } label: {
@@ -631,11 +632,11 @@ struct StereoCardWorkbenchView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .disabled(session.guideTopArchRatio >= 0.45)
+                    .disabled(session.guideTopArchRatio >= 0.50)
                 }
                 Slider(
                     value: $session.guideTopArchRatio,
-                    in: 0.0...0.45,
+                    in: 0.0...0.50,
                     step: 0.001,
                     onEditingChanged: { editing in
                         if editing {
@@ -678,7 +679,7 @@ struct StereoCardWorkbenchView: View {
 
                     Button {
                         session.pushCurrentSnapshot(actionName: String(localized: "Bottom Round"))
-                        let next = min(0.20, ((session.guideBotRoundRatio + 0.001) * 1000.0).rounded() / 1000.0)
+                        let next = min(0.50, ((session.guideBotRoundRatio + 0.001) * 1000.0).rounded() / 1000.0)
                         session.guideBotRoundRatio = next
                         session.commitGuideMaskChange()
                     } label: {
@@ -688,11 +689,11 @@ struct StereoCardWorkbenchView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .disabled(session.guideBotRoundRatio >= 0.20)
+                    .disabled(session.guideBotRoundRatio >= 0.50)
                 }
                 Slider(
                     value: $session.guideBotRoundRatio,
-                    in: 0.0...0.20,
+                    in: 0.0...0.50,
                     step: 0.001,
                     onEditingChanged: { editing in
                         if editing {
@@ -879,6 +880,27 @@ struct StereoCardWorkbenchView: View {
             .toggleStyle(.checkbox)
             .controlSize(.small)
 
+            // Invert Negative
+            Toggle(isOn: Binding(
+                get: { session.isNegativeInverted },
+                set: { newVal in
+                    if newVal != session.isNegativeInverted {
+                        session.toggleNegativeInvert()
+                    }
+                }
+            )) {
+                HStack(spacing: 4) {
+                    Text("Invert Negative")
+                        .appSystemFont(size: 11)
+                    Text("I")
+                        .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .padding(.horizontal, 4)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+
             // StereoDepthBudgetMeterView
             StereoDepthBudgetMeterView(
                 nearPercent: session.nearParallaxPercent,
@@ -1042,6 +1064,13 @@ struct StereoCardWorkbenchView: View {
                 session.toggleSwapLeftRight()
             }
             .keyboardShortcut("x", modifiers: [])
+            .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
+
+            // I: ネガポジ反転
+            Button("Toggle Invert Negative") {
+                session.toggleNegativeInvert()
+            }
+            .keyboardShortcut("i", modifiers: [])
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             // Left / Right Arrow: windowShiftX 微調整

@@ -114,7 +114,7 @@ private struct BrowserHeaderView: View {
                         Label(String(localized: "Rebuild All Preview Cache"), systemImage: "arrow.triangle.2.circlepath")
                     }
                 } label: {
-                    if vm.isRunningInitialVerification {
+                    if vm.isRunningInitialVerification && !vm.isBlockingInitialVerification {
                         ProgressView()
                             .controlSize(.mini)
                             .scaleEffect(0.75)
@@ -407,7 +407,7 @@ private struct BrowserBottomActionBar: View {
         let selectedCount = store.selectedNodeIDs.count
 
         VStack(alignment: .leading, spacing: 8) {
-            if vm.isRunningInitialVerification {
+            if vm.isRunningInitialVerification && !vm.isBlockingInitialVerification {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         ProgressView()
