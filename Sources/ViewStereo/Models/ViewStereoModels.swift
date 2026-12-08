@@ -901,7 +901,8 @@ final class ViewStereoViewModel: ObservableObject {
                 maskH: maskH,
                 mode: extMode,
                 overrideArchParams: overrideArchParams,
-                overrideBoxes: overrideBoxes
+                overrideBoxes: overrideBoxes,
+                overrideInsetRatio: overrideInsetRatio
             ) else {
                 return nil
             }

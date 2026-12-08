@@ -800,6 +800,7 @@ final class StereoWorkbenchSession: ObservableObject {
                 exportTrainingData: false,
                 overrideArchParams: overrides.arch,
                 overrideBoxes: overrides.boxes,
+                overrideInsetRatio: guideInsetRatio,
                 explicitWindowShiftX: curShiftX,
                 explicitIsSwapped: curSwapped
             )

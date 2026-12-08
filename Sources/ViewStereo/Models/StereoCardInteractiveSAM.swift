@@ -801,7 +801,8 @@ extension StereoCardSegmenter {
         fallbackLeftBox: (x0: Int, y0: Int, x1: Int, y1: Int)? = nil,
         fallbackRightBox: (x0: Int, y0: Int, x1: Int, y1: Int)? = nil,
         overrideArchParams: ArchShapeParams? = nil,
-        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil
+        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil,
+        overrideInsetRatio: Double? = nil
     ) -> SmoothedCardAlphas? {
         guard cardW >= 32, cardH >= 32,
               cardRGB.count >= cardW * cardH * 3,
@@ -818,15 +819,34 @@ extension StereoCardSegmenter {
         let fittedArch: ArchShapeParams
 
         if let ovBoxes = overrideBoxes {
-            lx0 = ovBoxes.left.normMinX * Double(cardW)
-            lx1 = ovBoxes.left.normMaxX * Double(cardW)
-            ly0 = ovBoxes.left.normMinY * Double(cardH)
-            ly1 = ovBoxes.left.normMaxY * Double(cardH)
+            let clampedInset = min(0.05, max(0.0, overrideInsetRatio ?? 0.0))
+            let insetScale = max(0.5, 1.0 - 2.0 * clampedInset)
 
-            rx0 = ovBoxes.right.normMinX * Double(cardW)
-            rx1 = ovBoxes.right.normMaxX * Double(cardW)
-            ry0 = ovBoxes.right.normMinY * Double(cardH)
-            ry1 = ovBoxes.right.normMaxY * Double(cardH)
+            let rawLx0 = ovBoxes.left.normMinX * Double(cardW)
+            let rawLx1 = ovBoxes.left.normMaxX * Double(cardW)
+            let rawLy0 = ovBoxes.left.normMinY * Double(cardH)
+            let rawLy1 = ovBoxes.left.normMaxY * Double(cardH)
+            let rawCxL = (rawLx0 + rawLx1) * 0.5
+            let rawCyL = (rawLy0 + rawLy1) * 0.5
+            let halfWL = (rawLx1 - rawLx0) * 0.5 * insetScale
+            let halfHL = (rawLy1 - rawLy0) * 0.5 * insetScale
+            lx0 = rawCxL - halfWL
+            lx1 = rawCxL + halfWL
+            ly0 = rawCyL - halfHL
+            ly1 = rawCyL + halfHL
+
+            let rawRx0 = ovBoxes.right.normMinX * Double(cardW)
+            let rawRx1 = ovBoxes.right.normMaxX * Double(cardW)
+            let rawRy0 = ovBoxes.right.normMinY * Double(cardH)
+            let rawRy1 = ovBoxes.right.normMaxY * Double(cardH)
+            let rawCxR = (rawRx0 + rawRx1) * 0.5
+            let rawCyR = (rawRy0 + rawRy1) * 0.5
+            let halfWR = (rawRx1 - rawRx0) * 0.5 * insetScale
+            let halfHR = (rawRy1 - rawRy0) * 0.5 * insetScale
+            rx0 = rawCxR - halfWR
+            rx1 = rawCxR + halfWR
+            ry0 = rawCyR - halfHR
+            ry1 = rawCyR + halfHR
 
             if let ovArch = overrideArchParams {
                 fittedArch = ovArch
@@ -991,7 +1011,8 @@ extension StereoCardSegmenter {
         maskH: Int,
         mode: StereoCardCropper.ExtractionMode,
         overrideArchParams: ArchShapeParams? = nil,
-        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil
+        overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil,
+        overrideInsetRatio: Double? = nil
     ) -> InteractiveFinalizedOutput? {
         let cardW = mountContext.cardWidth
         let cardH = mountContext.cardHeight
@@ -1011,7 +1032,8 @@ extension StereoCardSegmenter {
             fallbackLeftBox: mountContext.leftBox,
             fallbackRightBox: mountContext.rightBox,
             overrideArchParams: overrideArchParams,
-            overrideBoxes: overrideBoxes
+            overrideBoxes: overrideBoxes,
+            overrideInsetRatio: overrideInsetRatio
         ) else {
             return nil
         }
