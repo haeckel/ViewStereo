@@ -42,7 +42,8 @@ final class StereoCardMaskRefiner: @unchecked Sendable {
         width w: Int,
         height h: Int,
         erosionRadiusPx: Float? = nil,
-        aaBlurRadiusPx: Float = 0.65
+        aaBlurRadiusPx: Float = 0.65,
+        guidedKernelDiameter: Int = 9
     ) -> [UInt8] {
         let pixelCount = w * h
         guard w >= 16, h >= 16, mw >= 8, mh >= 8,
@@ -55,8 +56,8 @@ final class StereoCardMaskRefiner: @unchecked Sendable {
         let upsampled = upsampleBilinearFloat(probMask, sw: mw, sh: mh, dw: w, dh: h)
 
         // Step 2: MPSImageGuidedFilter による穏やかなエッジ追従 + 境界バンド安全クランプ・急峻化
-        // 紙目・岩肌ノイズで輪郭がノコギリ状に波打つ現象を防ぐため kernelDiameter=9, epsilon=2.0e-2 とする
-        let kernelDiameter = 9
+        // 紙目・岩肌ノイズで輪郭がノコギリ状に波打つ現象を防ぐためデフォルト kernelDiameter=9, epsilon=2.0e-2 とする
+        let kernelDiameter = max(3, guidedKernelDiameter | 1)
         var guidedU8: [UInt8]? = nil
         if let dev = device, let queue = commandQueue {
             guidedU8 = runMPSGuidedFilter(

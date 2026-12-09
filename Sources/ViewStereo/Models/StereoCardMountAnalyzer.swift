@@ -219,18 +219,27 @@ public enum StereoCardMountAnalyzer {
             cornerSamples.append(contentsOf: pts)
         }
 
+        let (_, bgMad) = robustMedianAndMAD(cornerSamples)
+        let isUniformCorners = simd_length(bgMad) <= 6.0
+
         var bestBgMean: SIMD3<Float>?
+        var isMidGrayBg = false
         for i in 0..<4 {
             let ref = cornerMeans[i]
-            guard (ref.x > 85.0) || (ref.x < 15.0) else { continue }
-            if cornerMeans.filter({ simd_distance($0, ref) < 10.0 }).count >= 3 {
+            let isExtremeLuma = (ref.x > 85.0) || (ref.x < 15.0)
+            let chroma = hypot(ref.y, ref.z)
+            let isNeutralMidGray = isUniformCorners && (ref.x >= 15.0 && ref.x <= 85.0) && (chroma <= 10.0)
+            guard isExtremeLuma || isNeutralMidGray else { continue }
+
+            let requiredMatches = isExtremeLuma ? 3 : 4
+            if cornerMeans.filter({ simd_distance($0, ref) < 10.0 }).count >= requiredMatches {
                 bestBgMean = ref
+                isMidGrayBg = !isExtremeLuma
                 break
             }
         }
         guard let bgMean = bestBgMean else { return fallback }
 
-        let (_, bgMad) = robustMedianAndMAD(cornerSamples)
         let bgTol = max(10.0, 3.5 * simd_length(bgMad))
         var isBg = [UInt8](repeating: 0, count: w * h)
         var queue = [Int]()
@@ -316,14 +325,24 @@ public enum StereoCardMountAnalyzer {
                 break
             }
         }
-        let topAngle = ransacLineAngle(points: topPts)
-        let botAngle = ransacLineAngle(points: botPts)
+        let topFit = ransacLineFit(points: topPts)
+        let botFit = ransacLineFit(points: botPts)
+
+        // 中間グレー背景時は、物理カード上下辺の直線性が明確に確認できた場合のみ採用（余白なし台紙の誤削り防止）
+        if isMidGrayBg {
+            let topOK = (topFit?.inlierRatio ?? 0.0) >= 0.70
+            let botOK = (botFit?.inlierRatio ?? 0.0) >= 0.70
+            guard topOK && botOK else {
+                return fallback
+            }
+        }
+
         var skewAngle = 0.0
-        if let ta = topAngle, let ba = botAngle {
+        if let ta = topFit?.angle, let ba = botFit?.angle {
             skewAngle = abs(ta - ba) < 0.06 ? (ta + ba) * 0.5 : ta
-        } else if let ta = topAngle {
+        } else if let ta = topFit?.angle {
             skewAngle = ta
-        } else if let ba = botAngle {
+        } else if let ba = botFit?.angle {
             skewAngle = ba
         }
         if abs(skewAngle) > (15.0 * .pi / 180.0) { skewAngle = 0 }
@@ -399,9 +418,17 @@ public enum StereoCardMountAnalyzer {
         }
 
         let scaleX = CGFloat(srcW) / CGFloat(w), scaleY = CGFloat(srcH) / CGFloat(h)
+        // 水平化回転後の四隅・外縁にスキャン背景が残留しないよう、傾きに応じた最小限の内接インセットを適用
+        let sinAbs = abs(sin(skewAngle))
+        let rotInsetX = rectWork.height * 0.5 * sinAbs
+        let rotInsetY = rectWork.width * 0.5 * sinAbs
+        let insetRectWork = rectWork.insetBy(
+            dx: min(rectWork.width * 0.05, rotInsetX),
+            dy: min(rectWork.height * 0.05, rotInsetY)
+        )
         let cardRectSrc = CGRect(
-            x: rectWork.minX * scaleX, y: rectWork.minY * scaleY,
-            width: rectWork.width * scaleX, height: rectWork.height * scaleY
+            x: insetRectWork.minX * scaleX, y: insetRectWork.minY * scaleY,
+            width: insetRectWork.width * scaleX, height: insetRectWork.height * scaleY
         ).integral
 
         guard let deskewed = renderDeskewedCrop(cgImage: cgImage, cropRect: cardRectSrc, angleRad: -skewAngle),
@@ -979,7 +1006,7 @@ public enum StereoCardMountAnalyzer {
         return s / Double(max(1, c))
     }
 
-    private static func ransacLineAngle(points: [SIMD2<Double>]) -> Double? {
+    private static func ransacLineFit(points: [SIMD2<Double>]) -> (angle: Double, inlierRatio: Double)? {
         guard points.count >= 12 else { return nil }
         let n = points.count
         var bestInliers = 0, bestAngle = 0.0
@@ -993,7 +1020,8 @@ public enum StereoCardMountAnalyzer {
             for p in points where abs((p.x - p1.x) * nx + (p.y - p1.y) * ny) < 2.0 { inliers += 1 }
             if inliers > bestInliers { bestInliers = inliers; bestAngle = atan2(dy, dx) }
         }
-        return bestInliers >= n / 2 ? bestAngle : nil
+        guard bestInliers >= n / 2 else { return nil }
+        return (bestAngle, Double(bestInliers) / Double(n))
     }
 
     private static func renderDeskewedCrop(cgImage: CGImage, cropRect: CGRect, angleRad: Double) -> CGImage? {

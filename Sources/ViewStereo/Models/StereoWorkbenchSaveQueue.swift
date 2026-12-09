@@ -22,6 +22,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
         let points: [InteractivePromptPoint]
         let overrideArchParams: StereoCardSegmenter.ArchShapeParams?
         let overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)?
+        let overrideInsetRatio: Double?
         let windowShiftX: Double
         let isSwapped: Bool
         let exportTrainingData: Bool
@@ -102,7 +103,8 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
             maskH: job.maskH,
             mode: (job.baseSettings?.stereoCardModeRaw == "keepArchBlack" ? .keepArchBlack : .cropInner),
             overrideArchParams: job.overrideArchParams,
-            overrideBoxes: job.overrideBoxes
+            overrideBoxes: job.overrideBoxes,
+            overrideInsetRatio: job.overrideInsetRatio
         ) else {
             return .failure(NSError(domain: "StereoWorkbenchSaveQueue", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize masks for \(job.sourceFileName)"]))
         }
@@ -145,7 +147,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
                 explicitShiftX: job.windowShiftX
             )
             if case .success(let out) = res {
-                let meta = StereoPreviewCache.Metadata(
+                var meta = StereoPreviewCache.Metadata(
                     width: out.prevCW,
                     height: out.prevCH,
                     windowShiftX: job.windowShiftX,
@@ -156,11 +158,13 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
                     savedAt: Date(),
                     recipeSignature: job.recipeSignature
                 )
+                meta.applyMountContext(finalized.mountContext)
                 StereoPreviewCache.save(
                     folderURL: rootFolderURL,
                     relKey: relKey,
                     leftRGB: out.prevWarpedL,
                     rightRGB: out.prevWarpedR,
+                    cardMask: out.prevWarpedCardMask,
                     metadata: meta
                 )
             }

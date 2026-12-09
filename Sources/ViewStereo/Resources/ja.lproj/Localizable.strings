@@ -75,6 +75,7 @@
 "Build Missing Preview Cache" = "未生成のキャッシュを一括生成";
 "Rebuild All Preview Cache" = "すべてのキャッシュを再生成";
 "Inner Inset" = "内側インセット";
+"Card Tilt" = "カード傾き補正";
 "Generating preview cache..." = "プレビューキャッシュを生成中...";
 "Rebuilding preview cache..." = "プレビューキャッシュを再生成中...";
 "Crop Inner" = "矩形クロップ";
@@ -657,3 +658,6 @@
 "Reconstructed from Left image using AI 3D" = "左画像から AI 3D変換を適用中";
 "Reconstructed from Right image using AI 3D" = "右画像から AI 3D変換を適用中";
 "Converted from 2D photo using AI 3D" = "2D写真から AI 3D変換を適用中";
+
+"Drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "フォルダ・画像・動画・.vstereo・.vslib をウィンドウにドロップして開始できます";
+"Select or drop a working folder to browse stereoviews and batch process." = "作業フォルダを選択またはドロップして、ステレオビューの閲覧や一括処理を開始します。";

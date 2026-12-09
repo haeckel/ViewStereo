@@ -14,7 +14,17 @@ struct ContentView: View {
     @State private var isShowingBatchSettingsPopover = false
     @State private var lastActiveStereoCardMode: StereoCardMode = .cropInner
     @State private var isAdvancedRecipeExpanded: Bool = false
+    @State private var keyMonitorToken: Any? = nil
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
+
+    private var canAcceptFileDrop: Bool {
+        !vm.isBatchRunning
+            && !vm.isBlockingInitialVerification
+            && !vm.isProcessing
+            && !vm.isExportingVideo
+            && !vm.isShowingMaskEditor
+            && !isShowingUpdateSheet
+    }
 
     private var inspectorWidth: CGFloat {
         settings.useLargeTextMode ? 450 : 400
@@ -68,16 +78,13 @@ struct ContentView: View {
                 .layoutPriority(1)
                 .zIndex(1)
             } else {
-                // メインプレビュー領域（Drop 対応）
+                // メインプレビュー領域
                 mainCanvasView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     .layoutPriority(1)
                     .background(Color(red: 0.06, green: 0.06, blue: 0.07))
                     .zIndex(0)
-                    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                        handleDrop(providers: providers)
-                    }
 
                 if vm.isShowingInspector {
                     Divider()
@@ -121,7 +128,20 @@ struct ContentView: View {
                     accent: activeTint,
                     onCancel: { vm.cancelBatchProcessing() }
                 )
+            } else if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color.brightBlue, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .background(Color.darkBlue.opacity(0.15))
+                    .padding(16)
+                    .allowsHitTesting(false)
             }
+        }
+        .dropDestination(for: URL.self) { items, _ in
+            guard canAcceptFileDrop, !items.isEmpty else { return false }
+            vm.handleDroppedURLs(items)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && canAcceptFileDrop
         }
         .preferredColorScheme(.dark)
         .frame(minWidth: 1180, minHeight: 680)
@@ -186,12 +206,15 @@ struct ContentView: View {
                             .disabled(!vm.hasLoadedImages || vm.isProcessing)
                         } else {
                             Button {
+                                if vm.interactionMode == .library {
+                                    vm.enterEditMode()
+                                }
                                 vm.runAutoAlignment()
                             } label: {
                                 Label("Toolbar Align", systemImage: "wand.and.stars")
                             }
                             .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
-                            .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing)
                         }
                     } label: {
                         Text("Toolbar Align")
@@ -272,7 +295,11 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        vm.isShowingInspector.toggle()
+                        if vm.interactionMode == .library {
+                            vm.enterEditMode()
+                        } else {
+                            vm.isShowingInspector.toggle()
+                        }
                     }
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
@@ -295,6 +322,46 @@ struct ContentView: View {
             vm.onOpenWorkbenchRequested = {
                 openWorkbench()
             }
+            if keyMonitorToken == nil {
+                keyMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard !vm.isBatchRunning,
+                          !vm.isProcessing,
+                          !vm.isWorkbenchMode,
+                          !vm.isShowingMaskEditor,
+                          !isShowingUpdateSheet else {
+                        return event
+                    }
+                    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    guard mods.isEmpty else { return event }
+                    if let firstResp = NSApp.keyWindow?.firstResponder,
+                       (firstResp is NSTextView || firstResp is NSTextField) {
+                        return event
+                    }
+                    guard let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
+                    switch key {
+                    case "l", "g":
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterLibraryMode()
+                        }
+                        return nil
+                    case "e", "d":
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                        return nil
+                    case "\r", "\u{03}":
+                        if vm.interactionMode == .library, vm.leftURL != nil {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                vm.enterEditMode()
+                            }
+                            return nil
+                        }
+                        return event
+                    default:
+                        return event
+                    }
+                }
+            }
             if updateManager.updateAvailable {
                 isShowingUpdateSheet = true
             } else {
@@ -305,6 +372,12 @@ struct ContentView: View {
                 }
             }
             updateManager.checkForUpdates()
+        }
+        .onDisappear {
+            if let token = keyMonitorToken {
+                NSEvent.removeMonitor(token)
+                keyMonitorToken = nil
+            }
         }
         .onChange(of: updateManager.updateAvailable) { _, newValue in
             if newValue {
@@ -334,26 +407,42 @@ struct ContentView: View {
     // MARK: - Top Workspace Mode Bar (上位処理モード切替)
 
     private var topWorkspaceModeBar: some View {
-        let isStereoRestore = vm.workspaceMode == .stereoRestore
-        let accentColor: Color = isStereoRestore ? .brightAmber : .brightBlue
+        let isLibrary = vm.interactionMode == .library
+        let isStereoRestore = !isLibrary && vm.workspaceMode == .stereoRestore
+        let accentColor: Color = isLibrary ? .brightTeal : (isStereoRestore ? .brightAmber : .brightBlue)
         let isLocked = vm.isBatchRunning || vm.isProcessing
+        let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
 
-        // バー全体の背景グラデーション（暖色アンバー系 vs 寒色ディープインディゴ〜シアン系）
-        let barGradientColors: [Color] = isStereoRestore
+        // バー全体の背景グラデーション（ライブラリー: スレート系 / Stereo Restore: アンバー系 / 2D→3D: インディゴ系）
+        let barGradientColors: [Color] = isLibrary
             ? [
-                Color(red: 0.36, green: 0.18, blue: 0.02),
-                Color(red: 0.22, green: 0.11, blue: 0.02),
-                Color(red: 0.29, green: 0.15, blue: 0.02)
+                Color(red: 0.12, green: 0.14, blue: 0.18),
+                Color(red: 0.08, green: 0.10, blue: 0.13),
+                Color(red: 0.11, green: 0.13, blue: 0.17)
             ]
-            : [
-                Color(red: 0.09, green: 0.14, blue: 0.38),
-                Color(red: 0.05, green: 0.16, blue: 0.30),
-                Color(red: 0.08, green: 0.12, blue: 0.34)
-            ]
+            : (isStereoRestore
+                ? [
+                    Color(red: 0.36, green: 0.18, blue: 0.02),
+                    Color(red: 0.22, green: 0.11, blue: 0.02),
+                    Color(red: 0.29, green: 0.15, blue: 0.02)
+                ]
+                : [
+                    Color(red: 0.09, green: 0.14, blue: 0.38),
+                    Color(red: 0.05, green: 0.16, blue: 0.30),
+                    Color(red: 0.08, green: 0.12, blue: 0.34)
+                ])
+
+        let statusIcon = isLibrary ? "photo.on.rectangle.angled" : (isStereoRestore ? "rectangle.split.2x1.fill" : "cube.transparent.fill")
+        let statusTitle: String = isLibrary
+            ? (isJapanese ? "ライブラリー (元画像)" : "Library (Original)")
+            : (isStereoRestore ? String(localized: "Stereo Restore Mode") : String(localized: "AI 2D→3D Mode"))
+        let rightDescription: String = isLibrary
+            ? (isJapanese ? "元画像プレビュー · L/G: ライブラリー  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
+            : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d")
 
         return ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
-                // 左: 動的モードステータスバッジ（周辺視野でも現在の運用モードが即座に判別可能）
+                // 左: 動的モードステータスバッジ
                 HStack {
                     HStack(spacing: 6) {
                         Circle()
@@ -361,11 +450,11 @@ struct ContentView: View {
                             .frame(width: 7, height: 7)
                             .shadow(color: accentColor.opacity(0.9), radius: 4)
 
-                        Image(systemName: isStereoRestore ? "rectangle.split.2x1.fill" : "cube.transparent.fill")
+                        Image(systemName: statusIcon)
                             .appSystemFont(size: 11, weight: .bold)
                             .foregroundStyle(accentColor)
 
-                        Text(LocalizedStringKey(isStereoRestore ? "Stereo Restore Mode" : "AI 2D→3D Mode"))
+                        Text(statusTitle)
                             .appSystemFont(size: 11.5, weight: .bold)
                             .foregroundStyle(.white)
                             .tracking(0.3)
@@ -383,56 +472,42 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // 中央: アイコン＆高コントラストグラデーション付きモード切替カプセル
+                // 中央: 3択モード切替カプセル [ ライブラリー | Stereo Restore | 2D → 3D ]
                 HStack(spacing: 4) {
+                    modeCapsuleButton(
+                        title: isJapanese ? "ライブラリー" : "Library",
+                        iconName: "photo.on.rectangle.angled",
+                        isSelected: isLibrary,
+                        gradientColors: [Color(red: 0.10, green: 0.48, blue: 0.56), Color(red: 0.06, green: 0.34, blue: 0.42)],
+                        strokeColor: .brightTeal
+                    ) {
+                        guard !isLibrary else { return }
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            vm.enterLibraryMode()
+                        }
+                    }
+
                     ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                        let isSelected = vm.workspaceMode == mode
+                        let isSelected = !isLibrary && vm.workspaceMode == mode
                         let isStereo = mode == .stereoRestore
                         let iconName = isStereo ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
-                        // スタイルガイド 2.6節準拠: 白飛びしない深層グラデーション＋純白太字
                         let gradientColors: [Color] = isStereo
                             ? [Color(red: 0.82, green: 0.46, blue: 0.04), Color(red: 0.60, green: 0.28, blue: 0.01)]
                             : [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
                         let strokeColor: Color = isStereo ? .brightAmber : .brightBlue
 
-                        Button {
-                            guard vm.workspaceMode != mode else { return }
+                        modeCapsuleButton(
+                            title: String(localized: String.LocalizationValue(mode.rawValue)),
+                            iconName: iconName,
+                            isSelected: isSelected,
+                            gradientColors: gradientColors,
+                            strokeColor: strokeColor
+                        ) {
+                            guard !isSelected else { return }
                             withAnimation(.easeInOut(duration: 0.22)) {
-                                vm.workspaceMode = mode
+                                vm.enterEditMode(targetWorkspaceMode: mode)
                             }
-                        } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: iconName)
-                                    .appSystemFont(size: 12, weight: .semibold)
-                                Text(LocalizedStringKey(mode.rawValue))
-                                    .appSystemFont(size: 12.5, weight: isSelected ? .bold : .medium)
-                            }
-                            .foregroundStyle(isSelected ? .white : .white.opacity(0.68))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: gradientColors,
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            )
-                                        )
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(strokeColor.opacity(0.85), lineWidth: 1)
-                                        )
-                                        .shadow(color: strokeColor.opacity(0.45), radius: 6, y: 1)
-                                } else {
-                                    Capsule()
-                                        .fill(Color.clear)
-                                }
-                            }
-                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(3)
@@ -447,10 +522,10 @@ struct ContentView: View {
                 .fixedSize()
                 .disabled(isLocked)
                 .opacity(isLocked ? 0.55 : 1.0)
-                .customTooltip(String(localized: "Switch between Stereo Restoration and dedicated 2D → 3D Conversion"))
+                .customTooltip(isJapanese ? "ライブラリー (L/G) と編集モード (E/D) を切り替え" : "Switch between Library (L/G) and Edit modes (E/D)")
 
-                // 右: 現在モードの簡潔な説明（左カラムと対称の maxWidth: .infinity で中央揃えを維持）
-                Text(LocalizedStringKey(isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d"))
+                // 右: 現在モードの簡潔な説明
+                Text(rightDescription)
                     .appSystemFont(size: 11, weight: .medium)
                     .foregroundStyle(.white.opacity(0.82))
                     .lineLimit(1)
@@ -466,6 +541,7 @@ struct ContentView: View {
                     endPoint: .trailing
                 )
             )
+            .animation(.easeInOut(duration: 0.22), value: vm.interactionMode)
             .animation(.easeInOut(duration: 0.22), value: vm.workspaceMode)
 
             // 下辺の全面モード連動発光アクセントライン
@@ -479,8 +555,52 @@ struct ContentView: View {
                 )
                 .frame(height: 2.5)
                 .shadow(color: accentColor.opacity(0.55), radius: 4, y: 1)
+                .animation(.easeInOut(duration: 0.22), value: vm.interactionMode)
                 .animation(.easeInOut(duration: 0.22), value: vm.workspaceMode)
         }
+    }
+
+    private func modeCapsuleButton(
+        title: String,
+        iconName: String,
+        isSelected: Bool,
+        gradientColors: [Color],
+        strokeColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: iconName)
+                    .appSystemFont(size: 12, weight: .semibold)
+                Text(title)
+                    .appSystemFont(size: 12.5, weight: isSelected ? .bold : .medium)
+            }
+            .foregroundStyle(isSelected ? .white : .white.opacity(0.68))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: gradientColors,
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(strokeColor.opacity(0.85), lineWidth: 1)
+                        )
+                        .shadow(color: strokeColor.opacity(0.45), radius: 6, y: 1)
+                } else {
+                    Capsule()
+                        .fill(Color.clear)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Main Canvas & Landing View
@@ -494,7 +614,8 @@ struct ContentView: View {
 
                 // 画像キャンバス または ランディング案内（バッチ実行中もライブプレビューを表示）
                 ZStack(alignment: .topTrailing) {
-                    if let img = vm.displayImage {
+                    let activeImg: NSImage? = (vm.interactionMode == .library) ? vm.originalSourceImage : vm.displayImage
+                    if let img = activeImg {
                         GeometryReader { _ in
                             Image(nsImage: img)
                                 .interpolation(.high)
@@ -505,8 +626,29 @@ struct ContentView: View {
                                 .padding(12)
                         }
 
-                        // スワップ時のフローティングインジケータ（キャンバス右上）
-                        if vm.isSwapped && vm.displayMode != .twoD {
+                        if vm.interactionMode == .library {
+                            HStack(spacing: 6) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text(Locale.preferredLanguages.first?.hasPrefix("ja") ?? true ? "元画像 (ライブラリー)" : "Original (Library)")
+                                    .appSystemFont(size: 11, weight: .bold)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(Color.brightTeal.opacity(0.85))
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.4), radius: 6, x: 0, y: 2)
+                            .padding(20)
+                            .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                        } else if vm.isSwapped && vm.displayMode != .twoD {
+                            // スワップ時のフローティングインジケータ（キャンバス右上）
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.left.and.right.square.fill")
                                     .font(.system(size: 11, weight: .bold))
@@ -533,18 +675,12 @@ struct ContentView: View {
                     }
                 }
                 .animation(.easeInOut(duration: 0.2), value: vm.isSwapped)
+                .animation(.easeInOut(duration: 0.2), value: vm.interactionMode)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if vm.isVideoLoaded {
+                if vm.interactionMode == .edit && vm.isVideoLoaded {
                     videoTimelineBar
                 }
-            }
-
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.brightBlue, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
-                    .background(Color.darkBlue.opacity(0.15))
-                    .padding(16)
             }
 
             if !vm.isBlockingInitialVerification && !vm.isBatchRunning {
@@ -706,38 +842,74 @@ struct ContentView: View {
                 }
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(StereoDisplayMode.allCases) { mode in
-                        displayModeButton(for: mode)
-                    }
-
-                    Divider()
-                        .frame(height: 16)
-                        .padding(.horizontal, 4)
-
-                    topSwapButton
-
-                    topNegativeInvertButton
-
-                    topBeforeAfterButton
+            if vm.interactionMode == .library {
+                let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+                if let url = vm.leftURL {
+                    Text(url.lastPathComponent)
+                        .appSystemFont(size: 12, weight: .semibold)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-            }
-            .layoutPriority(1)
+                if !vm.originalSourceInfoText.isEmpty {
+                    Text(vm.originalSourceInfoText)
+                        .appSystemFont(size: 11, weight: .medium, design: .monospaced)
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+                Spacer(minLength: 0)
+                if vm.leftURL != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(isJapanese ? "この画像を編集 (E / D)" : "Edit This Image (E / D)")
+                                .appSystemFont(size: 11.5, weight: .bold)
+                        }
+                    }
+                    .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
+                    .disabled(vm.isBatchRunning || vm.isProcessing)
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(StereoDisplayMode.allCases) { mode in
+                            displayModeButton(for: mode)
+                        }
 
-            Spacer(minLength: 0)
+                        Divider()
+                            .frame(height: 16)
+                            .padding(.horizontal, 4)
 
-            if !vm.statusMessage.isEmpty {
-                Text(vm.statusMessage)
-                    .appSystemFont(size: 11, weight: .medium, design: .monospaced)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 260, alignment: .trailing)
-            }
+                        topSwapButton
 
-            if vm.hasOriginalCardMount {
-                topMaskEditButton
+                        topNegativeInvertButton
+
+                        topBeforeAfterButton
+                    }
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 0)
+
+                if !vm.statusMessage.isEmpty {
+                    Text(vm.statusMessage)
+                        .appSystemFont(size: 11, weight: .medium, design: .monospaced)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 260, alignment: .trailing)
+                }
+
+                if vm.hasOriginalCardMount {
+                    topMaskEditButton
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -1019,11 +1191,11 @@ struct ContentView: View {
 
     private var heroBackgroundImage: Image {
         #if SWIFT_PACKAGE
-        if let url = Bundle.module.url(forResource: "HeroBackground", withExtension: "jpg"),
+        if let url = Bundle.safeViewStereoModule?.url(forResource: "HeroBackground", withExtension: "jpg"),
            let nsImg = NSImage(contentsOf: url) {
             return Image(nsImage: nsImg)
         }
-        if let url = Bundle.module.url(forResource: "hero_card", withExtension: "jpg"),
+        if let url = Bundle.safeViewStereoModule?.url(forResource: "hero_card", withExtension: "jpg"),
            let nsImg = NSImage(contentsOf: url) {
             return Image(nsImage: nsImg)
         }
@@ -1036,7 +1208,7 @@ struct ContentView: View {
 
     private var welcomeIconImage: NSImage? {
         #if SWIFT_PACKAGE
-        if let url = Bundle.module.url(forResource: "WelcomeIcon", withExtension: "png"),
+        if let url = Bundle.safeViewStereoModule?.url(forResource: "WelcomeIcon", withExtension: "png"),
            let img = NSImage(contentsOf: url) {
             return img
         }
@@ -1443,6 +1615,10 @@ struct ContentView: View {
 
             // 下部ステータス / サポート形式
             VStack(spacing: 6) {
+                Text(LocalizedStringKey("Drop a folder, image, video, .vstereo, or .vslib anywhere to begin"))
+                    .appSystemFont(size: 12, weight: .medium)
+                    .foregroundColor(.white.opacity(0.75))
+
                 Text(verbatim: "Supports SBS, L/R Pairs, Apple Spatial (HEIC), MPO, Stereoview Cards")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundColor(.secondary.opacity(0.8))
@@ -3836,27 +4012,13 @@ struct ContentView: View {
 
     private func selectInspectorTab(_ index: Int) {
         withAnimation(.easeInOut(duration: 0.16)) {
-            if !vm.isShowingInspector {
+            if vm.interactionMode == .library {
+                vm.enterEditMode()
+            } else if !vm.isShowingInspector {
                 vm.isShowingInspector = true
             }
             vm.selectedInspectorTab = index
         }
-    }
-
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        var urls: [URL] = []
-        let group = DispatchGroup()
-        for provider in providers {
-            group.enter()
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url { urls.append(url) }
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) {
-            vm.handleDroppedURLs(urls)
-        }
-        return true
     }
 }
 

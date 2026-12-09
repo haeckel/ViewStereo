@@ -29,7 +29,7 @@ import timm
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 from torch.utils.data import DataLoader, Dataset
 
 warnings.filterwarnings("ignore")
@@ -103,7 +103,7 @@ def collect_dataset_records(dataset_root: str):
     return records
 
 
-def build_leak_free_split(records, val_ratio: float = 0.15, seed: int = 42, manifest_out: str = None):
+def build_leak_free_split(records, val_ratio: float = 0.15, seed: int = 42, manifest_out: str = None, fixed_val_stems=None):
     n = len(records)
     parent = list(range(n))
 
@@ -137,11 +137,19 @@ def build_leak_free_split(records, val_ratio: float = 0.15, seed: int = 42, mani
     val_indices = []
     train_indices = []
 
-    for grp in group_list:
-        if len(val_indices) < target_val:
-            val_indices.extend(grp)
-        else:
-            train_indices.extend(grp)
+    if fixed_val_stems:
+        fixed_set = set(fixed_val_stems)
+        for grp in group_list:
+            if any(records[idx]["stem"] in fixed_set for idx in grp):
+                val_indices.extend(grp)
+            else:
+                train_indices.extend(grp)
+    else:
+        for grp in group_list:
+            if len(val_indices) < target_val:
+                val_indices.extend(grp)
+            else:
+                train_indices.extend(grp)
 
     train_groups = {find(i) for i in train_indices}
     val_groups = {find(i) for i in val_indices}
@@ -285,8 +293,6 @@ class StereoCard3ClassDataset(Dataset):
                     im_aug = ImageEnhance.Brightness(im_aug).enhance(self.rng.uniform(0.80, 1.20))
                     im_aug = ImageEnhance.Contrast(im_aug).enhance(self.rng.uniform(0.75, 1.25))
                     im_aug = ImageEnhance.Color(im_aug).enhance(self.rng.uniform(0.65, 1.30))
-                    if self.rng.random() < 0.12:
-                        im_aug = ImageOps.invert(im_aug)
                 if self.rng.random() < 0.25:
                     im_aug = im_aug.filter(ImageFilter.GaussianBlur(radius=self.rng.uniform(0.3, 0.9)))
                 img_np = np.asarray(im_aug, dtype=np.uint8)
@@ -720,7 +726,14 @@ def train_and_export(args):
 
     out_dir = os.path.dirname(os.path.abspath(args.out))
     manifest_path = os.path.join(out_dir, "split_manifest.json")
-    train_recs, val_recs = build_leak_free_split(records, val_ratio=args.val_ratio, seed=args.seed, manifest_out=manifest_path)
+    fixed_val_stems = None
+    if args.holdout_manifest and os.path.exists(args.holdout_manifest):
+        with open(args.holdout_manifest, "r", encoding="utf-8") as f:
+            fixed_val_stems = json.load(f).get("val_stems")
+        print(f"[Data] Using fixed holdout ({len(fixed_val_stems or [])} stems) from {args.holdout_manifest}")
+    train_recs, val_recs = build_leak_free_split(
+        records, val_ratio=args.val_ratio, seed=args.seed, manifest_out=manifest_path, fixed_val_stems=fixed_val_stems
+    )
     print(f"[Data] Total={len(records)} | Train={len(train_recs)} | Val={len(val_recs)} | Manifest={manifest_path}")
 
     train_ds = StereoCard3ClassDataset(train_recs, augment=True, seed=args.seed)
@@ -827,6 +840,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--val-ratio", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--holdout-manifest", default="/Users/okano/マイドライブ/DEV/ViewStereo/tools/holdout_val_stems.json")
     parser.add_argument("--no-pretrained", action="store_true")
     parser.add_argument("--smoke-test", action="store_true")
     args = parser.parse_args()

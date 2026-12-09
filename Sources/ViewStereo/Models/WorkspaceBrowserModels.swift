@@ -355,9 +355,11 @@ enum WorkspaceScanner {
                 ("Left", "Right")
             ]
             var byKey: [String: URL] = [:]
+            var byLowerKey: [String: URL] = [:]
             for f in files {
                 let key = "\(f.deletingPathExtension().lastPathComponent).\(f.pathExtension.lowercased())"
                 byKey[key] = f
+                byLowerKey[key.lowercased()] = f
             }
 
             var used = Set<URL>()
@@ -374,7 +376,7 @@ enum WorkspaceScanner {
                     if stem.hasSuffix(lSuf) {
                         let base = String(stem.dropLast(lSuf.count))
                         let rKey = "\(base)\(rSuf).\(ext)"
-                        if let rURL = byKey[rKey], !used.contains(rURL), rURL != f {
+                        if let rURL = byKey[rKey] ?? byLowerKey[rKey.lowercased()], !used.contains(rURL), rURL != f {
                             matchedRight = rURL
                             cleanBase = base.isEmpty ? stem : base
                             break

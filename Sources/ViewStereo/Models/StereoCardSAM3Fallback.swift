@@ -378,8 +378,8 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
         if let u = Bundle.main.url(forResource: name, withExtension: "mlmodelc") { return u }
         if let u = Bundle.main.url(forResource: name, withExtension: "mlpackage") { return u }
         #if SWIFT_PACKAGE
-        if let u = Bundle.module.url(forResource: name, withExtension: "mlmodelc") { return u }
-        if let u = Bundle.module.url(forResource: name, withExtension: "mlpackage") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: name, withExtension: "mlmodelc") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: name, withExtension: "mlpackage") { return u }
         #endif
         if let located = StudioModelLocator.locateExistingItem(
             relativeSubpath: "Models/\(name).mlmodelc",

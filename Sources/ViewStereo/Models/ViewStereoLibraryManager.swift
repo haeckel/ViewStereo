@@ -142,6 +142,16 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
             .appendingPathComponent("\(itemHash(for: relKey)).json", isDirectory: false)
     }
 
+    func settingsAutoDirectory(for folderURL: URL) -> URL {
+        settingsDirectory(for: folderURL)
+            .appendingPathComponent("auto", isDirectory: true)
+    }
+
+    func itemAutoSettingsFileURL(for relKey: String, in folderURL: URL) -> URL {
+        settingsAutoDirectory(for: folderURL)
+            .appendingPathComponent("\(itemHash(for: relKey)).json", isDirectory: false)
+    }
+
     func previewsRootURL() -> URL {
         libraryRootURL.appendingPathComponent("Previews", isDirectory: true)
     }
@@ -275,15 +285,20 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
     }
 
     private func countItemJSONs(in settingsDir: URL) -> Int {
-        let itemsDir = settingsDir.appendingPathComponent("items", isDirectory: true)
-        guard let contents = try? FileManager.default.contentsOfDirectory(
-            at: itemsDir,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
+        var uniqueNames = Set<String>()
+        for sub in ["items", "auto"] {
+            let subDir = settingsDir.appendingPathComponent(sub, isDirectory: true)
+            if let contents = try? FileManager.default.contentsOfDirectory(
+                at: subDir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) {
+                for url in contents where url.pathExtension.lowercased() == "json" {
+                    uniqueNames.insert(url.lastPathComponent)
+                }
+            }
         }
-        return contents.filter { $0.pathExtension.lowercased() == "json" }.count
+        return uniqueNames.count
     }
 
     /// 登録フォルダおよび孤立ディレクトリの一覧を取得する
@@ -484,14 +499,18 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
                 try fm.moveItem(at: oldSettings, to: newSettings)
             } else {
                 // 既に新ハッシュ先に設定が存在する場合は未存在アイテムのみマージして旧ディレクトリを削除
-                let oldItemsDir = oldSettings.appendingPathComponent("items", isDirectory: true)
-                let newItemsDir = newSettings.appendingPathComponent("items", isDirectory: true)
-                try fm.createDirectory(at: newItemsDir, withIntermediateDirectories: true)
-                if let files = try? fm.contentsOfDirectory(at: oldItemsDir, includingPropertiesForKeys: nil) {
-                    for file in files {
-                        let dst = newItemsDir.appendingPathComponent(file.lastPathComponent)
-                        if !fm.fileExists(atPath: dst.path) {
-                            try? fm.copyItem(at: file, to: dst)
+                for sub in ["items", "auto"] {
+                    let oldSubDir = oldSettings.appendingPathComponent(sub, isDirectory: true)
+                    let newSubDir = newSettings.appendingPathComponent(sub, isDirectory: true)
+                    if fm.fileExists(atPath: oldSubDir.path) {
+                        try fm.createDirectory(at: newSubDir, withIntermediateDirectories: true)
+                        if let files = try? fm.contentsOfDirectory(at: oldSubDir, includingPropertiesForKeys: nil) {
+                            for file in files {
+                                let dst = newSubDir.appendingPathComponent(file.lastPathComponent)
+                                if !fm.fileExists(atPath: dst.path) {
+                                    try? fm.copyItem(at: file, to: dst)
+                                }
+                            }
                         }
                     }
                 }
@@ -543,13 +562,15 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         let stdNew = newFolderURL.standardizedFileURL
         let fm = FileManager.default
 
-        // 既に新パス側に設定が存在するか、元フォルダ直下に ViewStereo_Settings.json がある場合は再接続不要
-        let newItemsDir = settingsItemsDirectory(for: stdNew)
-        if let existingItems = try? fm.contentsOfDirectory(at: newItemsDir, includingPropertiesForKeys: nil),
-           existingItems.contains(where: { $0.pathExtension.lowercased() == "json" }) {
-            return nil
+        // 既に新パス側に設定が存在するか、元フォルダ直下に ViewStereo_Settings.json / ViewStereo_AutoSettings.json がある場合は再接続不要
+        for existingDir in [settingsItemsDirectory(for: stdNew), settingsAutoDirectory(for: stdNew)] {
+            if let existingFiles = try? fm.contentsOfDirectory(at: existingDir, includingPropertiesForKeys: nil),
+               existingFiles.contains(where: { $0.pathExtension.lowercased() == "json" }) {
+                return nil
+            }
         }
-        if fm.fileExists(atPath: WorkspaceFolderSettingsStore.legacyFileURL(in: stdNew).path) {
+        if fm.fileExists(atPath: WorkspaceFolderSettingsStore.legacyFileURL(in: stdNew).path) ||
+           fm.fileExists(atPath: WorkspaceFolderSettingsStore.legacyAutoFileURL(in: stdNew).path) {
             return nil
         }
 
@@ -625,22 +646,40 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
     }
 
     private func collectRecordedFingerprints(forHash hash: String) -> Set<String> {
-        let itemsDir = settingsDirectory(forHash: hash).appendingPathComponent("items", isDirectory: true)
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: itemsDir,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var result = Set<String>()
-        for file in files.prefix(30) where file.pathExtension.lowercased() == "json" {
-            if let data = try? Data(contentsOf: file),
-               let rec = try? decoder.decode(LibraryItemRecord.self, from: data),
-               let fp = rec.fingerprint, !fp.isEmpty {
-                result.insert(fp)
+        let baseDir = settingsDirectory(forHash: hash)
+
+        let itemsDir = baseDir.appendingPathComponent("items", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(
+            at: itemsDir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) {
+            for file in files.prefix(30) where file.pathExtension.lowercased() == "json" {
+                if let data = try? Data(contentsOf: file),
+                   let rec = try? decoder.decode(LibraryItemRecord.self, from: data),
+                   let fp = rec.fingerprint, !fp.isEmpty {
+                    result.insert(fp)
+                }
+            }
+        }
+
+        if result.count < 10 {
+            let autoDir = baseDir.appendingPathComponent("auto", isDirectory: true)
+            if let files = try? FileManager.default.contentsOfDirectory(
+                at: autoDir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) {
+                for file in files.prefix(30) where file.pathExtension.lowercased() == "json" {
+                    if let data = try? Data(contentsOf: file),
+                       let rec = try? decoder.decode(LibraryAutoItemRecord.self, from: data),
+                       let fp = rec.fingerprint, !fp.isEmpty {
+                        result.insert(fp)
+                    }
+                }
             }
         }
         return result
@@ -811,9 +850,10 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
                 try fm.createDirectory(at: dstItemsDir, withIntermediateDirectories: true)
 
                 var folderTouched = false
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+
                 if let files = try? fm.contentsOfDirectory(at: srcItemsDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .iso8601
                     for srcFile in files where srcFile.pathExtension.lowercased() == "json" {
                         let dstFile = dstItemsDir.appendingPathComponent(srcFile.lastPathComponent)
                         if !fm.fileExists(atPath: dstFile.path) {
@@ -824,6 +864,30 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
                                   let dstData = try? Data(contentsOf: dstFile),
                                   let srcRec = try? decoder.decode(LibraryItemRecord.self, from: srcData),
                                   let dstRec = try? decoder.decode(LibraryItemRecord.self, from: dstData),
+                                  srcRec.updatedAt > dstRec.updatedAt {
+                            try? fm.removeItem(at: dstFile)
+                            try? fm.copyItem(at: srcFile, to: dstFile)
+                            restoredItems += 1
+                            folderTouched = true
+                        }
+                    }
+                }
+
+                let srcAutoDir = srcDir.appendingPathComponent("auto", isDirectory: true)
+                let dstAutoDir = dstDir.appendingPathComponent("auto", isDirectory: true)
+                if fm.fileExists(atPath: srcAutoDir.path),
+                   let autoFiles = try? fm.contentsOfDirectory(at: srcAutoDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                    try fm.createDirectory(at: dstAutoDir, withIntermediateDirectories: true)
+                    for srcFile in autoFiles where srcFile.pathExtension.lowercased() == "json" {
+                        let dstFile = dstAutoDir.appendingPathComponent(srcFile.lastPathComponent)
+                        if !fm.fileExists(atPath: dstFile.path) {
+                            try? fm.copyItem(at: srcFile, to: dstFile)
+                            restoredItems += 1
+                            folderTouched = true
+                        } else if let srcData = try? Data(contentsOf: srcFile),
+                                  let dstData = try? Data(contentsOf: dstFile),
+                                  let srcRec = try? decoder.decode(LibraryAutoItemRecord.self, from: srcData),
+                                  let dstRec = try? decoder.decode(LibraryAutoItemRecord.self, from: dstData),
                                   srcRec.updatedAt > dstRec.updatedAt {
                             try? fm.removeItem(at: dstFile)
                             try? fm.copyItem(at: srcFile, to: dstFile)

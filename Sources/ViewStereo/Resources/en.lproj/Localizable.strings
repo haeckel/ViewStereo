@@ -67,6 +67,7 @@
 "Auto Card Crop" = "Auto Card Crop";
 "Build Preview Cache" = "Build Preview Cache";
 "Inner Inset" = "Inner Inset";
+"Card Tilt" = "Card Tilt";
 "Generating preview cache..." = "Generating preview cache...";
 "Crop Inner" = "Rect Crop";
 "Keep Arch (Black)" = "Keep Original";
@@ -637,3 +638,6 @@
 "Anaglyph / SBS" = "Anaglyph / SBS";
 "Cutout Preview" = "Cutout Preview";
 "Auto-saved" = "Auto-saved";
+
+"Drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin";
+"Select or drop a working folder to browse stereoviews and batch process." = "Select or drop a working folder to browse stereoviews and batch process.";

@@ -990,7 +990,8 @@ enum StereoCardSegV3Benchmark {
                         gtW: gtW,
                         gtH: gtH,
                         evalW: 512,
-                        evalH: 256
+                        evalH: 256,
+                        deskew: StereoCardSegmenter.shared.currentDeskewResult
                     )
                     postMIoU = scores.miou * 100.0
                     postBg = scores.bgIoU * 100.0
@@ -1144,23 +1145,53 @@ enum StereoCardSegV3Benchmark {
     private static func evaluateOutputVsGT(
         alphaL: [UInt8], alphaR: [UInt8], outW: Int, outH: Int,
         gtLabels: [UInt8], gtW: Int, gtH: Int,
-        evalW: Int, evalH: Int
+        evalW: Int, evalH: Int,
+        deskew: CardDeskewResult? = nil
     ) -> (miou: Double, bgIoU: Double, lIoU: Double, rIoU: Double, boundaryIoU: Double) {
         let n = evalW * evalH
         var pred = [UInt8](repeating: 0, count: n)
         var gt = [UInt8](repeating: 0, count: n)
 
+        let useDeskewMapping = (deskew?.hasScanMargin == true)
+            && (deskew?.width == outW) && (deskew?.height == outH)
+        let midX = Double(deskew?.cardRectInSource.midX ?? 0)
+        let midY = Double(deskew?.cardRectInSource.midY ?? 0)
+        let skew = deskew?.skewAngleRad ?? 0.0
+        let cosS = cos(skew)
+        let sinS = sin(skew)
+        let halfOutW = Double(outW) * 0.5
+        let halfOutH = Double(outH) * 0.5
+
         for y in 0..<evalH {
-            let oy = min(outH - 1, max(0, (y * outH) / evalH))
             let gy = min(gtH - 1, max(0, (y * gtH) / evalH))
-            let oRow = oy * outW
             let gRow = gy * gtW
             let dRow = y * evalW
+            let sy = (Double(y) + 0.5) * Double(gtH) / Double(evalH)
+            let oyDefault = min(outH - 1, max(0, (y * outH) / evalH))
             for x in 0..<evalW {
-                let ox = min(outW - 1, max(0, (x * outW) / evalW))
                 let gx = min(gtW - 1, max(0, (x * gtW) / evalW))
-                let aL = alphaL[oRow + ox]
-                let aR = alphaR[oRow + ox]
+                let aL: UInt8
+                let aR: UInt8
+                if useDeskewMapping {
+                    let sx = (Double(x) + 0.5) * Double(gtW) / Double(evalW)
+                    let dx = sx - midX
+                    let dy = sy - midY
+                    let ox = Int((cosS * dx + sinS * dy + halfOutW).rounded(.down))
+                    let oy = Int((-sinS * dx + cosS * dy + halfOutH).rounded(.down))
+                    if ox >= 0 && ox < outW && oy >= 0 && oy < outH {
+                        let idx = oy * outW + ox
+                        aL = alphaL[idx]
+                        aR = alphaR[idx]
+                    } else {
+                        aL = 0
+                        aR = 0
+                    }
+                } else {
+                    let ox = min(outW - 1, max(0, (x * outW) / evalW))
+                    let idx = oyDefault * outW + ox
+                    aL = alphaL[idx]
+                    aR = alphaR[idx]
+                }
                 if aL >= 128 && aL >= aR {
                     pred[dRow + x] = 1
                 } else if aR >= 128 {

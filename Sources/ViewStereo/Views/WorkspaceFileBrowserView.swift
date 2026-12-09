@@ -263,7 +263,7 @@ private struct EmptyWorkspaceView: View {
                 Image(systemName: "folder.badge.questionmark")
                     .font(.system(size: 32))
                     .foregroundColor(.brightAmber.opacity(0.85))
-                Text(LocalizedStringKey("Select a working folder to browse stereoviews and batch process."))
+                Text(LocalizedStringKey("Select or drop a working folder to browse stereoviews and batch process."))
                     .appSystemFont(size: 11.5)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -343,6 +343,13 @@ private struct BrowserTreeContainerView: View {
                 currentWorkspaceMode: { vm.workspaceMode },
                 isBatchRunning: { vm.isBatchRunning },
                 onOpenItem: { item in
+                    if vm.interactionMode == .library {
+                        vm.openBrowserItem(item)
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                        return
+                    }
                     let alreadyLoaded = (vm.leftURL == item.leftURL && vm.rightURL == item.rightURL && (vm.hasLoadedImages || vm.isVideoLoaded))
                     if !alreadyLoaded {
                         vm.openBrowserItem(item)
@@ -350,13 +357,31 @@ private struct BrowserTreeContainerView: View {
                     vm.onOpenWorkbenchRequested?()
                 },
                 onOpenForce2D: { url in
+                    if vm.interactionMode == .library {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                    }
                     vm.loadSingleSBSImage(url: url, interpretationOverride: .force2D)
                 },
                 onOpenForceStereo: { url in
+                    if vm.interactionMode == .library {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                    }
                     vm.loadSingleSBSImage(url: url, interpretationOverride: .forceStereo)
                 },
                 onOpenLRPair: { left, right in
+                    if vm.interactionMode == .library {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.enterEditMode()
+                        }
+                    }
                     vm.loadSeparateImages(left: left, right: right)
+                },
+                onRequestRenameLRPair: { left, right in
+                    vm.pendingPairRenameFiles = (left, right)
                 },
                 onBatchSelection: {
                     vm.startBatchProcessingFromBrowser()
@@ -401,6 +426,13 @@ private struct BrowserEmptyOverlayView: View {
 private struct BrowserBottomActionBar: View {
     @ObservedObject var vm: ViewStereoViewModel
     @ObservedObject var store: WorkspaceBrowserStore
+    @State private var pairBaseName: String = ""
+    @State private var pairSwapOrder: Bool = false
+    @State private var pairRenameError: String? = nil
+
+    private var isJapanese: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+    }
 
     var body: some View {
         let batchCount = store.selectedBatchCount
@@ -452,18 +484,46 @@ private struct BrowserBottomActionBar: View {
                 )
             }
 
-            if vm.workspaceMode == .stereoRestore && selectedCount == 2 && store.twoSelectedUnpairedFiles() != nil {
-                Button {
-                    vm.openTwoSelectedAsLRPair()
-                } label: {
-                    Label("Open 2 Selected as L/R Pair", systemImage: "square.split.2x1")
-                        .appSystemFont(size: 11, weight: .semibold)
+            if selectedCount == 2, let (l, r) = store.twoSelectedUnpairedFiles() {
+                VStack(spacing: 5) {
+                    Button {
+                        pairSwapOrder = false
+                        pairRenameError = nil
+                        pairBaseName = Self.suggestedBaseName(from: l)
+                        vm.pendingPairRenameFiles = (l, r)
+                    } label: {
+                        Label(
+                            isJapanese ? "_L / _R にリネームしてペア化..." : "Rename as _L / _R Pair...",
+                            systemImage: "link.badge.plus"
+                        )
+                        .appSystemFont(size: 11, weight: .bold)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true, fullWidth: true))
+                    .disabled(vm.isBatchRunning)
+                    .popover(
+                        isPresented: Binding(
+                            get: { vm.pendingPairRenameFiles != nil },
+                            set: { if !$0 { vm.pendingPairRenameFiles = nil } }
+                        ),
+                        arrowEdge: .trailing
+                    ) {
+                        pairRenamePopoverContent
+                    }
+
+                    Button {
+                        vm.openTwoSelectedAsLRPair()
+                    } label: {
+                        Label("Open 2 Selected as L/R Pair", systemImage: "square.split.2x1")
+                            .appSystemFont(size: 10.5, weight: .medium)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.brightBlue)
+                    .disabled(vm.isBatchRunning)
                 }
-                .buttonStyle(.bordered)
-                .tint(.brightBlue)
-                .disabled(vm.isBatchRunning)
             }
 
             if vm.workspaceMode == .stereoRestore && vm.workspaceRootFolder != nil && !vm.isBatchRunning {
@@ -518,9 +578,147 @@ private struct BrowserBottomActionBar: View {
                     .disabled(isBatchDisabled)
                 }
             }
+            if vm.workspaceRootFolder != nil {
+                HStack(spacing: 5) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary.opacity(0.8))
+                    Text(isJapanese
+                         ? "ヒント: 同名ファイル末尾に _L / _R を付けると自動でペア認識されます"
+                         : "Tip: Files ending with _L / _R are automatically paired")
+                        .appSystemFont(size: 10)
+                        .foregroundColor(.secondary.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .onChange(of: vm.pendingPairRenameFiles?.left) { _, newLeft in
+            if let l = newLeft {
+                pairSwapOrder = false
+                pairRenameError = nil
+                pairBaseName = Self.suggestedBaseName(from: l)
+            }
+        }
+    }
+
+    private static func suggestedBaseName(from url: URL) -> String {
+        let stem = url.deletingPathExtension().lastPathComponent
+        for suf in ["_L", "_l", "-L", "-l", "_R", "_r", "-R", "-r", "_left", "_right", "_LEFT", "_RIGHT", "_Left", "_Right"] {
+            if stem.hasSuffix(suf), stem.count > suf.count {
+                return String(stem.dropLast(suf.count))
+            }
+        }
+        return stem
+    }
+
+    @ViewBuilder
+    private var pairRenamePopoverContent: some View {
+        if let pair = vm.pendingPairRenameFiles {
+            let effL = pairSwapOrder ? pair.right : pair.left
+            let effR = pairSwapOrder ? pair.left : pair.right
+            let extL = effL.pathExtension
+            let extR = effR.pathExtension
+            let trimmed = pairBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let previewL = extL.isEmpty ? "\(trimmed)_L" : "\(trimmed)_L.\(extL)"
+            let previewR = extR.isEmpty ? "\(trimmed)_R" : "\(trimmed)_R.\(extR)"
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "link.badge.plus")
+                        .foregroundColor(.brightTeal)
+                    Text(isJapanese ? "_L / _R にリネームしてペア化" : "Rename as _L / _R Pair")
+                        .appSystemFont(size: 13, weight: .bold)
+                }
+
+                Text(isJapanese
+                     ? "ファイル名末尾に _L / _R を付与して自動ペア認識を確定します（推奨）。"
+                     : "Adds _L / _R suffixes so the pair is automatically recognized (Recommended).")
+                    .appSystemFont(size: 11)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(isJapanese ? "共通ベース名" : "Base Filename")
+                        .appSystemFont(size: 11, weight: .semibold)
+                    TextField(isJapanese ? "ベース名を入力" : "Enter base filename", text: $pairBaseName)
+                        .textFieldStyle(.roundedBorder)
+                        .appSystemFont(size: 12)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(isJapanese ? "変換プレビュー" : "Preview")
+                            .appSystemFont(size: 11, weight: .semibold)
+                        Spacer()
+                        Button {
+                            pairSwapOrder.toggle()
+                        } label: {
+                            Label(isJapanese ? "L ⇄ R 入替" : "Swap L ⇄ R", systemImage: "arrow.left.arrow.right")
+                                .appSystemFont(size: 10.5, weight: .semibold)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("L:")
+                                .appSystemFont(size: 10.5, weight: .bold, design: .monospaced)
+                                .foregroundColor(.brightTeal)
+                            Text("\(effL.lastPathComponent) → \(previewL)")
+                                .appSystemFont(size: 10.5, design: .monospaced)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        HStack(spacing: 6) {
+                            Text("R:")
+                                .appSystemFont(size: 10.5, weight: .bold, design: .monospaced)
+                                .foregroundColor(.brightAmber)
+                            Text("\(effR.lastPathComponent) → \(previewR)")
+                                .appSystemFont(size: 10.5, design: .monospaced)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.25)))
+                }
+
+                if let err = pairRenameError {
+                    Text(err)
+                        .appSystemFont(size: 11)
+                        .foregroundColor(.palestineRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Button(isJapanese ? "キャンセル" : "Cancel") {
+                        vm.pendingPairRenameFiles = nil
+                    }
+                    .keyboardShortcut(.cancelAction)
+
+                    Spacer()
+
+                    Button(isJapanese ? "リネームしてペア化" : "Rename & Pair") {
+                        if let err = vm.renameSelectedTwoFilesAsLRPair(leftURL: effL, rightURL: effR, baseName: pairBaseName) {
+                            pairRenameError = err
+                        } else {
+                            vm.pendingPairRenameFiles = nil
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.brightTeal)
+                    .disabled(trimmed.isEmpty)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(14)
+            .frame(width: 340)
+        }
     }
 
     private func verifyButtonTitle(itemCount: Int, selectionCount: Int) -> String {

@@ -205,6 +205,14 @@ enum StereoInputInterpretation: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// アプリ全体の操作モード（ライブラリー閲覧 / 編集）
+enum AppInteractionMode: String, CaseIterable, Identifiable {
+    case library = "Library"
+    case edit = "Edit"
+
+    var id: String { rawValue }
+}
+
 /// アプリ全体の作業モード（ステレオ修復 / 2D→3D 専用）
 enum ViewStereoWorkspaceMode: String, CaseIterable, Identifiable {
     case stereoRestore = "Stereo Restore"
@@ -513,20 +521,28 @@ final class ViewStereoViewModel: ObservableObject {
                 includeSubfolders: batchIncludeSubfolders,
                 outputFolder: batchOutputFolder
             )
-            if !isVideoLoaded, hasLoadedImages, let url = leftURL, !isProcessing && !isBatchRunning {
+            if !isSwitchingInteractionModeInternally && interactionMode == .edit && !isVideoLoaded, hasLoadedImages, let url = leftURL, !isProcessing && !isBatchRunning {
                 loadSingleSBSImage(url: url, resetRestoration: false)
             }
         }
     }
+    /// 起動時は必ずライブラリーモード（元画像表示）をデフォルトにする
+    @Published var interactionMode: AppInteractionMode = .library
+    @Published var originalSourceImage: NSImage? = nil
+    @Published var originalSourceInfoText: String = ""
+    @Published var pendingPairRenameFiles: (left: URL, right: URL)? = nil
+    private var hasPreparedEditPipelineForCurrentItem: Bool = false
+    private var isCurrentItemVideo: Bool = false
+    private var isSwitchingInteractionModeInternally: Bool = false
     @Published var is2D3DSectionExpanded: Bool = true
     @Published var lastDepthEngineLabel: String = ""
     @Published var lastDepthInferenceMs: Double = 0.0
 
     var effectiveBrowserPairingMode: StereoBatchPairingMode {
-        workspaceMode == .convert2DTo3D ? .sbsOnly : batchPairingMode
+        (interactionMode == .edit && workspaceMode == .convert2DTo3D) ? .sbsOnly : batchPairingMode
     }
 
-    @Published var isShowingInspector: Bool = true
+    @Published var isShowingInspector: Bool = false
     @Published var selectedInspectorTab: Int = 0
     @Published var isRecipeSectionExpanded: Bool = true
     @Published var isWindowSectionExpanded: Bool = false
@@ -724,6 +740,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
     @Published var isRunningCardOCR: Bool = false
     @Published var currentMountContext: StereoCardSegmenter.OriginalCardMountContext? = nil
+    @Published var cachedMountHint: StereoCardMountRenderer.MountAppearanceHint? = nil
     @Published var isShowingMaskEditor: Bool = false
     @Published var isWorkbenchMode: Bool = false
     var onOpenWorkbenchRequested: (() -> Void)? = nil
@@ -802,9 +819,26 @@ final class ViewStereoViewModel: ObservableObject {
     func applyCardMountConfig() {
         appliedCardMountConfig = makeCardMountConfig()
         renderDisplayPreview()
+        if currentMountContext == nil && cachedMountHint == nil && isLoadedFromPreviewCache && cardMountPreset == .autoSampleColor {
+            hydrateMountContextForCardMountIfNeeded()
+        }
         captureActiveItemSettingsToFolderMap(force: true)
         saveWorkspaceFolderSettings(silent: true)
         statusMessage = "Applied stereoview card mount settings."
+    }
+
+    private func hydrateMountContextForCardMountIfNeeded() {
+        let needsMaskUpgrade = hasPreservedArch && previewAlignedCardMask == nil
+        guard isLoadedFromPreviewCache,
+              currentMountContext == nil || needsMaskUpgrade,
+              let targetURL = leftURL else { return }
+        Task {
+            _ = await ensureFullResAlignedSynced()
+            guard self.leftURL == targetURL else { return }
+            if self.currentMountContext != nil {
+                self.renderDisplayPreview()
+            }
+        }
     }
 
     var hasOriginalCardMount: Bool {
@@ -881,10 +915,12 @@ final class ViewStereoViewModel: ObservableObject {
         overrideArchParams: StereoCardSegmenter.ArchShapeParams? = nil,
         overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil,
         overrideInsetRatio: Double? = nil,
+        overrideSkewAngleDeg: Double? = nil,
+        sourceMountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
         explicitWindowShiftX: Double? = nil,
         explicitIsSwapped: Bool? = nil
     ) async -> Bool {
-        guard let ctx = currentMountContext else { return false }
+        guard let ctx = sourceMountContext ?? currentMountContext else { return false }
         let extMode: StereoCardCropper.ExtractionMode = (stereoCardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
         let sourceURL = leftURL
         let rootURL = URL(fileURLWithPath: trainingDatasetDirectoryPath, isDirectory: true)
@@ -967,12 +1003,14 @@ final class ViewStereoViewModel: ObservableObject {
         appliedCardMountConfig = makeCardMountConfig()
 
         if let ovBoxes = overrideBoxes {
+            let normSkew = overrideSkewAngleDeg.flatMap { abs($0) >= 0.01 ? $0 : nil }
             currentMaskGuideOverride = FolderMaskGuideOverride(
                 boxL: ovBoxes.left,
                 boxR: ovBoxes.right,
                 topArchRatio: overrideArchParams?.topRyRatio ?? 0.0,
                 botRoundRatio: overrideArchParams?.botRyRatio ?? 0.0,
-                insetRatio: overrideInsetRatio
+                insetRatio: overrideInsetRatio,
+                skewAngleDeg: normSkew
             )
         } else {
             currentMaskGuideOverride = nil
@@ -1326,7 +1364,7 @@ final class ViewStereoViewModel: ObservableObject {
                     guard case .success(let out) = res else { return false }
                     let shiftX = itemSetting?.windowShiftX ?? out.windowDecision.optimalShiftX
                     let swapped = itemSetting?.isSwapped ?? (out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic)
-                    let meta = StereoPreviewCache.Metadata(
+                    var meta = StereoPreviewCache.Metadata(
                         width: out.prevCW,
                         height: out.prevCH,
                         windowShiftX: shiftX,
@@ -1337,11 +1375,13 @@ final class ViewStereoViewModel: ObservableObject {
                         savedAt: Date(),
                         recipeSignature: expectedSig
                     )
+                    meta.applyMountContext(loaded.mountContext)
                     StereoPreviewCache.save(
                         folderURL: root,
                         relKey: relKey,
                         leftRGB: out.prevWarpedL,
                         rightRGB: out.prevWarpedR,
+                        cardMask: out.prevWarpedCardMask,
                         metadata: meta
                     )
                     return true
@@ -1499,8 +1539,8 @@ final class ViewStereoViewModel: ObservableObject {
         if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
         if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }
         #if SWIFT_PACKAGE
-        if let u = Bundle.module.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
-        if let u = Bundle.module.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }
         #endif
         return nil
     }
@@ -1509,8 +1549,8 @@ final class ViewStereoViewModel: ObservableObject {
         if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
         if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
         #if SWIFT_PACKAGE
-        if let u = Bundle.module.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
-        if let u = Bundle.module.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
         #endif
         return nil
     }
@@ -1722,6 +1762,7 @@ final class ViewStereoViewModel: ObservableObject {
         isSingleSBSInput = false
         hasPreservedArch = false
         currentMountContext = nil
+        cachedMountHint = nil
         currentItemBaselineSettings = nil
         currentMaskGuideOverride = nil
         pendingRestoredWindowShiftX = nil
@@ -1790,6 +1831,10 @@ final class ViewStereoViewModel: ObservableObject {
         restorationProgressMessage = ""
         statusMessage = ""
         displayImage = nil
+        originalSourceImage = nil
+        originalSourceInfoText = ""
+        hasPreparedEditPipelineForCurrentItem = false
+        isCurrentItemVideo = false
     }
 
     // ステレオウィンドウ設定（px単位）
@@ -2251,43 +2296,98 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
+    private func isURLInsideCurrentWorkspace(_ url: URL) -> Bool {
+        guard let root = workspaceRootFolder?.standardizedFileURL else { return false }
+        let target = url.standardizedFileURL.path
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        return target == root.path || target.hasPrefix(rootPath)
+    }
+
+    private func syncWorkspaceRootIfNeeded(for fileURL: URL) {
+        if !isTemporaryLocation(fileURL) && !isURLInsideCurrentWorkspace(fileURL) {
+            setWorkspaceRootFolder(fileURL.deletingLastPathComponent())
+            isShowingFileBrowser = true
+        } else if isTemporaryLocation(fileURL), let out = batchOutputFolder, isTemporaryLocation(out) {
+            batchOutputFolder = nil
+        }
+    }
+
+    func switchLibraryPackage(to url: URL) {
+        ViewStereoLibraryManager.shared.useCentralLibrary = true
+        let switched = ViewStereoLibraryManager.shared.switchLibrary(to: url)
+        if let root = workspaceRootFolder {
+            setWorkspaceRootFolder(root)
+        }
+        let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        statusMessage = isJapanese
+            ? "ライブラリを切り替えました: \(switched.lastPathComponent)"
+            : "Switched library to: \(switched.lastPathComponent)"
+    }
+
     func handleDroppedURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
         hasHandledStartupWorkspacePrompt = true
+
+        // 1. .vslib ライブラリパッケージ（ディレクトリでもあるためフォルダより先に判定）
+        if let vslibURL = urls.first(where: { $0.pathExtension.lowercased() == "vslib" }) {
+            switchLibraryPackage(to: vslibURL)
+            return
+        }
+
+        // 2. .vstereo サイドカーファイル
+        let sidecarURLs = urls.filter { $0.pathExtension.lowercased() == "vstereo" }
+        if !sidecarURLs.isEmpty {
+            if currentFolderRootURL() != nil {
+                let count = importAndMergeSidecarFiles(urls: sidecarURLs)
+                if count == 0 {
+                    statusMessage = String(localized: "No valid .vstereo files were found to import.")
+                }
+            } else if let firstSidecar = sidecarURLs.first {
+                let parentDir = firstSidecar.deletingLastPathComponent()
+                setWorkspaceRootFolder(parentDir)
+                isShowingFileBrowser = true
+                _ = importAndMergeSidecarFiles(urls: sidecarURLs)
+            }
+            return
+        }
+
+        // 3. フォルダ
         if let dir = urls.first(where: { $0.hasDirectoryPath }) {
             setWorkspaceRootFolder(dir)
             isShowingFileBrowser = true
             return
         }
+
+        // 4. 単一動画
         if let videoURL = urls.first(where: { WorkspaceScanner.supportedVideoExtensions.contains($0.pathExtension.lowercased()) }),
            urls.count == 1 {
-            if workspaceRootFolder == nil && !isTemporaryLocation(videoURL) {
-                setWorkspaceRootFolder(videoURL.deletingLastPathComponent())
-                isShowingFileBrowser = true
-            } else if isTemporaryLocation(videoURL), let out = batchOutputFolder, isTemporaryLocation(out) {
-                batchOutputFolder = nil
+            syncWorkspaceRootIfNeeded(for: videoURL)
+            if interactionMode == .library {
+                loadOriginalSourceForLibrary(left: videoURL, right: nil, isVideo: true)
+            } else {
+                loadVideo(url: videoURL)
             }
-            loadVideo(url: videoURL)
             return
         }
+
+        // 5. 画像ファイル（複数 / ペア / 単一）
         let filtered = urls.filter { Self.supportedImageExtensions.contains($0.pathExtension.lowercased()) }
-        if filtered.count >= 3 || (workspaceMode == .convert2DTo3D && filtered.count >= 2) {
+        if filtered.count >= 3 || (interactionMode == .edit && workspaceMode == .convert2DTo3D && filtered.count >= 2) {
             setVirtualWorkspaceSelection(urls: filtered)
         } else if filtered.count >= 2 {
-            if workspaceRootFolder == nil && !isTemporaryLocation(filtered[0]) {
-                setWorkspaceRootFolder(filtered[0].deletingLastPathComponent())
-                isShowingFileBrowser = true
-            } else if isTemporaryLocation(filtered[0]), let out = batchOutputFolder, isTemporaryLocation(out) {
-                batchOutputFolder = nil
+            syncWorkspaceRootIfNeeded(for: filtered[0])
+            if interactionMode == .library {
+                loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1], isVideo: false)
+            } else {
+                loadSeparateImages(left: filtered[0], right: filtered[1])
             }
-            loadSeparateImages(left: filtered[0], right: filtered[1])
         } else if let single = filtered.first {
-            if workspaceRootFolder == nil && !isTemporaryLocation(single) {
-                setWorkspaceRootFolder(single.deletingLastPathComponent())
-                isShowingFileBrowser = true
-            } else if isTemporaryLocation(single), let out = batchOutputFolder, isTemporaryLocation(out) {
-                batchOutputFolder = nil
+            syncWorkspaceRootIfNeeded(for: single)
+            if interactionMode == .library {
+                loadOriginalSourceForLibrary(left: single, right: nil, isVideo: false)
+            } else {
+                loadSingleSBSImage(url: single)
             }
-            loadSingleSBSImage(url: single)
         }
     }
 
@@ -2343,6 +2443,8 @@ final class ViewStereoViewModel: ObservableObject {
         currentMaskGuideOverride = restoredFolderSettings?.maskGuideOverride
         let pendingMaskOverride = pendingRestoredMaskGuideOverride
         isSingleSBSInput = true
+        isCurrentItemVideo = false
+        hasPreparedEditPipelineForCurrentItem = true
         isProcessing = true
         let cardMode = stereoCardMode
         let useCoreML = useCoreMLCardSegmentation
@@ -2369,6 +2471,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let preservedArch: Bool
                 let mountCtx: StereoCardSegmenter.OriginalCardMountContext?
                 let is2DPhoto: Bool
+                let cardMask: [UInt8]?
                 let cachedMeta: StereoPreviewCache.Metadata?
             }
 
@@ -2397,6 +2500,7 @@ final class ViewStereoViewModel: ObservableObject {
                             preservedArch: cached.metadata.preservedArch,
                             mountCtx: nil,
                             is2DPhoto: false,
+                            cardMask: cached.cardMask,
                             cachedMeta: cached.metadata
                         )
                     } else {
@@ -2416,7 +2520,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: lPair, right: rPair, width: pw0, height: ph0,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: true, preservedArch: false, mountCtx: nil, is2DPhoto: false, cachedMeta: nil
+                        isContainerStereo: true, preservedArch: false, mountCtx: nil, is2DPhoto: false, cardMask: nil, cachedMeta: nil
                     )
                 }
 
@@ -2432,7 +2536,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cachedMeta: nil
+                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cardMask: nil, cachedMeta: nil
                     )
                 }
 
@@ -2469,7 +2573,8 @@ final class ViewStereoViewModel: ObservableObject {
                             maskH: baseCtx.maskHeight,
                             mode: extMode,
                             overrideArchParams: arch,
-                            overrideBoxes: (left: ov.boxL, right: ov.boxR)
+                            overrideBoxes: (left: ov.boxL, right: ov.boxR),
+                            overrideInsetRatio: ov.insetRatio ?? 0.006
                         ) {
                             card = finalized.cropResult
                             mountCtx = finalized.mountContext
@@ -2480,7 +2585,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: card.leftRGB, right: card.rightRGB, width: card.width, height: card.height,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: card.preservedArch, mountCtx: mountCtx, is2DPhoto: false, cachedMeta: nil
+                        isContainerStereo: false, preservedArch: card.preservedArch, mountCtx: mountCtx, is2DPhoto: false, cardMask: nil, cachedMeta: nil
                     )
                 }
 
@@ -2491,7 +2596,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cachedMeta: nil
+                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cardMask: nil, cachedMeta: nil
                     )
                 }
 
@@ -2511,7 +2616,7 @@ final class ViewStereoViewModel: ObservableObject {
                 return LoadedSingleResult(
                     left: tmpL, right: tmpR, width: w, height: h,
                     prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                    isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: false, cachedMeta: nil
+                    isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: false, cardMask: nil, cachedMeta: nil
                 )
             }.value
 
@@ -2527,6 +2632,7 @@ final class ViewStereoViewModel: ObservableObject {
             isSingleSBSInput = !res.isContainerStereo && !res.is2DPhoto
             hasPreservedArch = res.preservedArch
             currentMountContext = res.mountCtx
+            cachedMountHint = res.cachedMeta?.mountAppearanceHint
             pendingRestoredMaskGuideOverride = nil
             if cardTextMode == .ocrAuto && restoredFolderSettings == nil {
                 clearCardMountTexts()
@@ -2607,6 +2713,7 @@ final class ViewStereoViewModel: ObservableObject {
                 croppedHeight = cMeta.height
                 previewAlignedLeftRGB = loadedUnwrapped.prevL
                 previewAlignedRightRGB = loadedUnwrapped.prevR
+                previewAlignedCardMask = loadedUnwrapped.cardMask
                 previewCroppedWidth = loadedUnwrapped.prevW
                 previewCroppedHeight = loadedUnwrapped.prevH
                 windowShiftX = pendingRestoredWindowShiftX ?? cMeta.windowShiftX
@@ -2615,12 +2722,22 @@ final class ViewStereoViewModel: ObservableObject {
                 pendingRestoredIsSwapped = nil
                 verticalRMSE = cMeta.verticalRMSE
                 maxDisparityPercent = cMeta.disparityRangePercent
+                if let root = currentFolderRootURL(),
+                   let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root),
+                   let ver = initialVerificationsMap[relKey] {
+                    autoOptimalShiftX = ver.autoWindowShiftX
+                } else if pendingRestoredWindowShiftX == nil {
+                    autoOptimalShiftX = cMeta.windowShiftX
+                }
                 isAligned = true
                 isProcessing = false
                 workspaceItemStatuses[url.path] = .completed
                 statusMessage = String(format: "Cached preview (%dx%d)", cMeta.width, cMeta.height)
                 currentItemBaselineSettings = snapshotCurrentItemSettings()
                 renderDisplayPreview()
+                if ((currentMountContext == nil && cachedMountHint == nil) || (hasPreservedArch && previewAlignedCardMask == nil)) && stereoCardMode != .off && isSingleSBSInput && workspaceMode != .convert2DTo3D {
+                    hydrateMountContextForCardMountIfNeeded()
+                }
             } else if autoAlignOnLoad || forceAutoAlign {
                 isLoadedFromPreviewCache = false
                 runAutoAlignment()
@@ -2636,6 +2753,9 @@ final class ViewStereoViewModel: ObservableObject {
                 }
                 currentItemBaselineSettings = snapshotCurrentItemSettings()
                 renderDisplayPreview()
+                if ((currentMountContext == nil && cachedMountHint == nil) || (hasPreservedArch && previewAlignedCardMask == nil)) && stereoCardMode != .off && isSingleSBSInput && workspaceMode != .convert2DTo3D {
+                    hydrateMountContextForCardMountIfNeeded()
+                }
             }
         }
     }
@@ -2683,6 +2803,8 @@ final class ViewStereoViewModel: ObservableObject {
         currentMaskGuideOverride = nil
         pendingRestoredMaskGuideOverride = nil
         isSingleSBSInput = false
+        isCurrentItemVideo = false
+        hasPreparedEditPipelineForCurrentItem = true
         isProcessing = true
         statusMessage = "Loading L/R images..."
 
@@ -2712,6 +2834,7 @@ final class ViewStereoViewModel: ObservableObject {
             rawRightRGB = rRGB
             hasPreservedArch = false
             currentMountContext = nil
+        cachedMountHint = nil
             if cardTextMode == .ocrAuto {
                 clearCardMountTexts()
             }
@@ -2769,6 +2892,9 @@ final class ViewStereoViewModel: ObservableObject {
                 }
                 currentItemBaselineSettings = snapshotCurrentItemSettings()
                 renderDisplayPreview()
+                if ((currentMountContext == nil && cachedMountHint == nil) || (hasPreservedArch && previewAlignedCardMask == nil)) && stereoCardMode != .off && isSingleSBSInput && workspaceMode != .convert2DTo3D {
+                    hydrateMountContextForCardMountIfNeeded()
+                }
             }
         }
     }
@@ -3145,7 +3271,7 @@ final class ViewStereoViewModel: ObservableObject {
            let root = workspaceRootFolder,
            let url = leftURL,
            let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
-            let meta = StereoPreviewCache.Metadata(
+            var meta = StereoPreviewCache.Metadata(
                 width: out.prevCW,
                 height: out.prevCH,
                 windowShiftX: windowShiftX,
@@ -3156,10 +3282,11 @@ final class ViewStereoViewModel: ObservableObject {
                 savedAt: Date(),
                 recipeSignature: currentPreviewCacheRecipeSignature()
             )
+            meta.applyMountContext(currentMountContext)
             let pL = out.prevWarpedL
             let pR = out.prevWarpedR
             Task.detached(priority: .utility) {
-                StereoPreviewCache.save(folderURL: root, relKey: relKey, leftRGB: pL, rightRGB: pR, metadata: meta)
+                StereoPreviewCache.save(folderURL: root, relKey: relKey, leftRGB: pL, rightRGB: pR, cardMask: out.prevWarpedCardMask, metadata: meta)
             }
         }
     }
@@ -3584,15 +3711,10 @@ final class ViewStereoViewModel: ObservableObject {
             warpedR = cleaned.right
         }
 
-        // 8.5 Keep Arch 時は左右交差マスク（またはフォールバックでパラメトリック角丸）で黒枠適用
-        if preserveArch {
-            if let cardMask = warpedCardMask {
-                StereoCardSegmenter.applyAlphaMaskBlack(&warpedL, alpha: cardMask, width: cw, height: ch)
-                StereoCardSegmenter.applyAlphaMaskBlack(&warpedR, alpha: cardMask, width: cw, height: ch)
-            } else {
-                let archParams = StereoCardSegmenter.shared.currentArchParams
-                StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
-            }
+        // 8.5 Keep Arch 時は左右交差マスクが存在する場合、黒塗りは表示・書き出し側へ委譲し、ここでは境界色パディング済み画像を維持する（黒フリンジ防止）
+        if preserveArch && warpedCardMask == nil {
+            let archParams = StereoCardSegmenter.shared.currentArchParams
+            StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
         }
 
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
@@ -4465,6 +4587,8 @@ final class ViewStereoViewModel: ObservableObject {
         applySidecarIfPresent(for: url)
         isSingleSBSInput = true
         isVideoLoaded = true
+        isCurrentItemVideo = true
+        hasPreparedEditPipelineForCurrentItem = true
         currentVideoURL = url
         isProcessing = true
         statusMessage = String(localized: "Loading video metadata...")
@@ -5503,6 +5627,7 @@ final class ViewStereoViewModel: ObservableObject {
         let negInverted = isNegativeInverted
         let cardCfg = appliedCardMountConfig
         let mountCtx = currentMountContext
+        let mountHint = cachedMountHint
         let restOpts = makeVintageRestorationOptions()
 
         var sl = Self.cropHorizontalSlice(rL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
@@ -5533,6 +5658,7 @@ final class ViewStereoViewModel: ObservableObject {
             transparentCorners: (style != .off),
             cardConfig: cardCfg,
             mountContext: mountCtx,
+            mountHint: mountHint,
             cardAlphaMask: dragMask
         )
         if let img {
@@ -5704,6 +5830,7 @@ final class ViewStereoViewModel: ObservableObject {
         let pw = previewWidth, ph = previewHeight
         let preserveArch = hasPreservedArch
         let mountCtx = currentMountContext
+        let mountHint = cachedMountHint
         let isCardSource = preserveArch || (mountCtx != nil)
         let rawTx = windowShiftX
         let maxArchShift = Double(w) * 0.28
@@ -5879,14 +6006,9 @@ final class ViewStereoViewModel: ObservableObject {
                     warpedPR = cleaned.right
                 }
 
-                if preserveArch {
-                    if let cardMask = prevCardMask {
-                        StereoCardSegmenter.applyAlphaMaskBlack(&warpedPL, alpha: cardMask, width: prevCW, height: prevCH)
-                        StereoCardSegmenter.applyAlphaMaskBlack(&warpedPR, alpha: cardMask, width: prevCW, height: prevCH)
-                    } else {
-                        let archParams = StereoCardSegmenter.shared.currentArchParams
-                        StereoCardSegmenter.applyArchMaskPair(&warpedPL, &warpedPR, width: prevCW, height: prevCH, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
-                    }
+                if preserveArch && prevCardMask == nil {
+                    let archParams = StereoCardSegmenter.shared.currentArchParams
+                    StereoCardSegmenter.applyArchMaskPair(&warpedPL, &warpedPR, width: prevCW, height: prevCH, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
                 }
 
                 var dispL = warpedPL
@@ -5936,7 +6058,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let previewImg = Self.renderPreviewNSImage(
                     left: tl, right: tr, width: tw, height: th,
                     mode: mode, isSwapped: swapped, transparentCorners: true,
-                    cardConfig: cardCfg, mountContext: mountCtx,
+                    cardConfig: cardCfg, mountContext: mountCtx, mountHint: mountHint,
                     cardAlphaMask: tMask
                 )
                 return (warpedPL, warpedPR, prevCardMask, prevCW, prevCH, fullCW, fullCH, erg.hasWindowViolationRisk, erg.requiresFloatingWindow, erg.dispRangePct, erg.nearPct, erg.farPct, previewImg)
@@ -5963,7 +6085,7 @@ final class ViewStereoViewModel: ObservableObject {
 
                 if let cRoot = cacheRootForSave,
                    let cKey = cacheRelKeyForSave {
-                    let cacheMeta = StereoPreviewCache.Metadata(
+                    var cacheMeta = StereoPreviewCache.Metadata(
                         width: prevCW,
                         height: prevCH,
                         windowShiftX: tx,
@@ -5974,12 +6096,17 @@ final class ViewStereoViewModel: ObservableObject {
                         savedAt: Date(),
                         recipeSignature: cacheRecipeSigForSave
                     )
+                    cacheMeta.applyMountContext(mountCtx)
+                    if mountCtx == nil {
+                        cacheMeta.applyMountHint(mountHint)
+                    }
                     Task.detached(priority: .utility) {
                         StereoPreviewCache.save(
                             folderURL: cRoot,
                             relKey: cKey,
                             leftRGB: warpedPL,
                             rightRGB: warpedPR,
+                            cardMask: prevCardMask,
                             metadata: cacheMeta
                         )
                     }
@@ -6066,6 +6193,7 @@ final class ViewStereoViewModel: ObservableObject {
                 imageHeight = hydrated.loaded.height
                 hasPreservedArch = hydrated.loaded.preservedArch
                 currentMountContext = hydrated.loaded.mountContext
+                cachedMountHint = hydrated.loaded.mountContext.map { StereoCardMountRenderer.MountAppearanceHint(from: $0) }
                 lastRectResult = hydrated.out.rectRes
                 alignedLeftRGB = hydrated.out.warpedL
                 alignedRightRGB = hydrated.out.warpedR
@@ -6081,6 +6209,30 @@ final class ViewStereoViewModel: ObservableObject {
                 lastFullResRemoveNoise = removeNoise
                 windowShiftX = desiredShiftX
                 isLoadedFromPreviewCache = false
+                if let mountCtx = hydrated.loaded.mountContext,
+                   !isWorkbenchMode,
+                   !stereoReconstructionMode.isSingleEyeDepth,
+                   let root = workspaceRootFolder,
+                   let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
+                    var upgradedMeta = StereoPreviewCache.Metadata(
+                        width: hydrated.out.prevCW,
+                        height: hydrated.out.prevCH,
+                        windowShiftX: desiredShiftX,
+                        isSwapped: isSwapped,
+                        preservedArch: hydrated.loaded.preservedArch,
+                        verticalRMSE: hydrated.out.rectRes.verticalRMSEPixels,
+                        disparityRangePercent: hydrated.out.dispRangePct,
+                        savedAt: Date(),
+                        recipeSignature: currentPreviewCacheRecipeSignature()
+                    )
+                    upgradedMeta.applyMountContext(mountCtx)
+                    let pL = hydrated.out.prevWarpedL
+                    let pR = hydrated.out.prevWarpedR
+                    let pM = hydrated.out.prevWarpedCardMask
+                    Task.detached(priority: .utility) {
+                        StereoPreviewCache.save(folderURL: root, relKey: relKey, leftRGB: pL, rightRGB: pR, cardMask: pM, metadata: upgradedMeta)
+                    }
+                }
                 renderDisplayPreview()
             }
         }
@@ -6229,14 +6381,9 @@ final class ViewStereoViewModel: ObservableObject {
                 warpedL = cleaned.left
                 warpedR = cleaned.right
             }
-            if preserveArch {
-                if let cardMask = syncedMask {
-                    StereoCardSegmenter.applyAlphaMaskBlack(&warpedL, alpha: cardMask, width: cw, height: ch)
-                    StereoCardSegmenter.applyAlphaMaskBlack(&warpedR, alpha: cardMask, width: cw, height: ch)
-                } else {
-                    let archParams = StereoCardSegmenter.shared.currentArchParams
-                    StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
-                }
+            if preserveArch && syncedMask == nil {
+                let archParams = StereoCardSegmenter.shared.currentArchParams
+                StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
             }
             return (warpedL, warpedR, syncedMask, cw, ch)
         }.value
@@ -6370,6 +6517,7 @@ final class ViewStereoViewModel: ObservableObject {
         let negInverted = isNegativeInverted
         let cardCfg = appliedCardMountConfig
         let mountCtx = currentMountContext
+        let mountHint = cachedMountHint
         let prevMask = activePreviewCardMask
         let preserveArch = hasPreservedArch
         let restOpts = makeVintageRestorationOptions()
@@ -6435,7 +6583,7 @@ final class ViewStereoViewModel: ObservableObject {
                 return Self.renderPreviewNSImage(
                     left: tl, right: tr, width: tw, height: th,
                     mode: mode, isSwapped: swapped, transparentCorners: true,
-                    cardConfig: cardCfg, mountContext: mountCtx,
+                    cardConfig: cardCfg, mountContext: mountCtx, mountHint: mountHint,
                     cardAlphaMask: tMask
                 )
             }.value
@@ -6921,10 +7069,13 @@ final class ViewStereoViewModel: ObservableObject {
 
     @discardableResult
     func applyFolderItemSettingsBeforeLoad(for url: URL) -> FolderItemSettings? {
-        // もし folderSettingsMap が空で、親フォルダに ViewStereo_Settings.json があれば自動ロード
-        if folderSettingsMap.isEmpty, let root = currentFolderRootURL() {
+        // もし folderSettingsMap が空で、親フォルダに ViewStereo_Settings.json / ViewStereo_AutoSettings.json があれば自動ロード
+        if folderSettingsMap.isEmpty, initialVerificationsMap.isEmpty, let root = currentFolderRootURL() {
             if let doc = WorkspaceFolderSettingsStore.load(from: root) {
                 folderSettingsMap = doc.items
+                if let ver = doc.initialVerifications {
+                    initialVerificationsMap = ver
+                }
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
                 syncBrowserReconstructionModes()
             }
@@ -7205,12 +7356,14 @@ final class ViewStereoViewModel: ObservableObject {
                         return
                     }
                     let w = activeWidth, h = activeHeight
+                    let maskForSep = self.activeCardMask
                     let ok = await Task.detached(priority: .userInitiated) {
                         Self.renderAndSaveSeparateLR(
                             left: swapped ? rRaw : lRaw,
                             right: swapped ? lRaw : rRaw,
                             width: w, height: h,
                             style: style, imageFormat: imgFormat,
+                            cardAlphaMask: maskForSep,
                             restorationOptions: restOpts,
                             detailOptions: detailOpts,
                             colorOptions: colorOpts,
@@ -7282,7 +7435,7 @@ final class ViewStereoViewModel: ObservableObject {
                     return
                 }
                 let w = activeWidth, h = activeHeight
-                let maskForSave = (layout == .stereoviewCard) ? self.activeCardMask : nil
+                let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
                 let ok = await Task.detached(priority: .userInitiated) {
                     Self.renderAndSaveSingleFile(
@@ -7427,7 +7580,7 @@ final class ViewStereoViewModel: ObservableObject {
                 case .separateLR: suffix = ""; targetExt = ext
                 }
                 let outURL = baseDir.appendingPathComponent("\(base)\(suffix).\(targetExt)")
-                let maskForSave = (layout == .stereoviewCard) ? self.activeCardMask : nil
+                let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
                 ok = await Task.detached(priority: .userInitiated) {
                     Self.renderAndSaveSingleFile(
@@ -7659,6 +7812,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func setWorkspaceRootFolder(_ folder: URL) {
+        enterLibraryMode()
         initialVerificationTask?.cancel()
         initialVerificationTask = nil
         isRunningInitialVerification = false
@@ -7729,9 +7883,11 @@ final class ViewStereoViewModel: ObservableObject {
             statusMessage = "Workspace: \(stdFolder.lastPathComponent)"
         }
         let settingsFileURL = stdFolder.appendingPathComponent(WorkspaceFolderSettingsStore.filename)
+        let autoSettingsFileURL = WorkspaceFolderSettingsStore.legacyAutoFileURL(in: stdFolder)
         let hasExistingSettings = !initialVerificationsMap.isEmpty
             || !folderSettingsMap.isEmpty
             || FileManager.default.fileExists(atPath: settingsFileURL.path)
+            || FileManager.default.fileExists(atPath: autoSettingsFileURL.path)
         if hasExistingSettings {
             // 既存設定があるフォルダのみ、保存済みステータスをファイルブラウザへ反映（自動一括復元は走らせない）
             syncExistingVerificationStatuses(in: stdFolder)
@@ -8058,7 +8214,7 @@ final class ViewStereoViewModel: ObservableObject {
                             reconstructionKey: StereoReconstructionMode.trueStereo.storageKey,
                             maskGuideOverride: nil
                         )
-                        let cacheMeta = StereoPreviewCache.Metadata(
+                        var cacheMeta = StereoPreviewCache.Metadata(
                             width: out.prevCW,
                             height: out.prevCH,
                             windowShiftX: out.windowDecision.optimalShiftX,
@@ -8069,11 +8225,13 @@ final class ViewStereoViewModel: ObservableObject {
                             savedAt: Date(),
                             recipeSignature: cacheSig
                         )
+                        cacheMeta.applyMountContext(loaded.mountContext)
                         StereoPreviewCache.save(
                             folderURL: stdFolder,
                             relKey: relKey,
                             leftRGB: out.prevWarpedL,
                             rightRGB: out.prevWarpedR,
+                            cardMask: out.prevWarpedCardMask,
                             metadata: cacheMeta
                         )
                         return InitialStereoVerificationRecord(
@@ -8165,15 +8323,161 @@ final class ViewStereoViewModel: ObservableObject {
         browserStore.refreshAsync()
     }
 
+    // MARK: - ライブラリー / 編集 モード切替 & 元画像プレビュー
+
+    func enterLibraryMode() {
+        guard interactionMode != .library else { return }
+        if isWorkbenchMode {
+            isWorkbenchMode = false
+        }
+        isSwitchingInteractionModeInternally = true
+        interactionMode = .library
+        isShowingInspector = false
+        browserStore.configureOptions(
+            pairingMode: effectiveBrowserPairingMode,
+            includeSubfolders: batchIncludeSubfolders,
+            outputFolder: batchOutputFolder
+        )
+        isSwitchingInteractionModeInternally = false
+        if originalSourceImage == nil, let l = leftURL {
+            refreshOriginalSourceImageOnly(left: l, right: rightURL, isVideo: isVideoLoaded || isCurrentItemVideo)
+        }
+    }
+
+    func enterEditMode(targetWorkspaceMode: ViewStereoWorkspaceMode? = nil) {
+        let targetChanged = (targetWorkspaceMode != nil && targetWorkspaceMode != workspaceMode)
+        isSwitchingInteractionModeInternally = true
+        if let target = targetWorkspaceMode, workspaceMode != target {
+            workspaceMode = target
+        }
+        interactionMode = .edit
+        isShowingInspector = true
+        browserStore.configureOptions(
+            pairingMode: effectiveBrowserPairingMode,
+            includeSubfolders: batchIncludeSubfolders,
+            outputFolder: batchOutputFolder
+        )
+        isSwitchingInteractionModeInternally = false
+
+        guard let l = leftURL, !isProcessing && !isBatchRunning else { return }
+        if !hasPreparedEditPipelineForCurrentItem || targetChanged {
+            if isCurrentItemVideo || isVideoLoaded {
+                loadVideo(url: l)
+            } else if let r = rightURL, r != l {
+                pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(l)
+                loadSeparateImages(left: l, right: r)
+            } else {
+                pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(l)
+                loadSingleSBSImage(url: l, resetRestoration: false)
+            }
+        }
+    }
+
+    private func shouldForceAutoAlignForURL(_ url: URL) -> Bool {
+        if let root = currentFolderRootURL(),
+           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
+            return folderSettingsMap[relKey] == nil
+        }
+        return true
+    }
+
+    func loadOriginalSourceForLibrary(left: URL, right: URL?, isVideo: Bool) {
+        currentImageLoadTask?.cancel()
+        if isWorkbenchMode, let session = activeWorkbenchSession, session.isDirty {
+            session.saveCurrentChangesToQueue(applyToMainVM: false)
+        }
+        if hasPreparedEditPipelineForCurrentItem {
+            captureActiveItemSettingsToFolderMap(force: false)
+            if hasUnsavedFolderSettings {
+                saveWorkspaceFolderSettings(silent: true)
+            }
+        }
+        clearVideoState()
+        imageLoadGeneration += 1
+        let gen = imageLoadGeneration
+
+        let activeID = (right != nil) ? (left.path + right!.path) : left.path
+        workspaceActiveItemID = activeID
+        leftURL = left
+        rightURL = right
+        isCurrentItemVideo = isVideo
+        hasPreparedEditPipelineForCurrentItem = false
+        rawLeftRGB = nil
+        rawRightRGB = nil
+        alignedLeftRGB = nil
+        alignedRightRGB = nil
+        alignedCardMask = nil
+        previewRawLeftRGB = nil
+        previewRawRightRGB = nil
+        previewAlignedLeftRGB = nil
+        previewAlignedRightRGB = nil
+        previewAlignedCardMask = nil
+        displayImage = nil
+        isAligned = false
+        statusMessage = left.lastPathComponent
+
+        refreshOriginalSourceImageOnly(left: left, right: right, isVideo: isVideo, generationOverride: gen)
+    }
+
+    func refreshOriginalSourceImageOnly(left: URL, right: URL?, isVideo: Bool, generationOverride: Int? = nil) {
+        let gen = generationOverride ?? imageLoadGeneration
+        currentImageLoadTask = Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (NSImage?, String)? in
+                if Task.isCancelled { return nil }
+                if isVideo {
+                    let asset = AVURLAsset(url: left)
+                    let generator = AVAssetImageGenerator(asset: asset)
+                    generator.appliesPreferredTrackTransform = true
+                    generator.maximumSize = CGSize(width: Self.previewMaxDimension, height: Self.previewMaxDimension)
+                    if let cgImg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+                        let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                        return (nsImg, "Video · \(cgImg.width)×\(cgImg.height)")
+                    }
+                    return nil
+                }
+
+                if let r = right, r != left {
+                    guard let (lRGB, lw, lh) = Self.loadNormalizedRGB(url: left),
+                          let (rRGBRaw, rw, rh) = Self.loadNormalizedRGB(url: r) else {
+                        return nil
+                    }
+                    if Task.isCancelled { return nil }
+                    let rRGB = (lw == rw && lh == rh) ? rRGBRaw : Self.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
+                    let (pL, pw, ph) = Self.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                    let (pR, _, _) = Self.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                    let combined = Self.combineSBS(left: pL, right: pR, width: pw, height: ph)
+                    let img = Self.makeNSImage(from: combined, width: pw * 2, height: ph)
+                    return (img, "L/R Pair · \(lw)×\(lh)")
+                } else {
+                    guard let (rgb, w, h) = Self.loadNormalizedRGB(url: left) else {
+                        return nil
+                    }
+                    if Task.isCancelled { return nil }
+                    let (pRGB, pw, ph) = Self.downsampleForPreview(rgb, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    let img = Self.makeNSImage(from: pRGB, width: pw, height: ph)
+                    return (img, "\(w)×\(h)")
+                }
+            }.value
+
+            guard !Task.isCancelled, self.imageLoadGeneration == gen else { return }
+            if let (img, info) = result {
+                self.originalSourceImage = img
+                self.originalSourceInfoText = info
+            } else {
+                self.originalSourceImage = nil
+                self.originalSourceInfoText = ""
+            }
+        }
+    }
+
     func openBrowserItem(_ item: StereoBatchItem) {
         guard !isBatchRunning && !isExportingVideo else { return }
-        // 未調整（フォルダ設定に未登録）の場合は必ず自動調整状態で表示する
-        if let root = currentFolderRootURL(),
-           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) {
-            pendingForceAutoAlignOnLoad = (folderSettingsMap[relKey] == nil)
-        } else {
-            pendingForceAutoAlignOnLoad = true
+        if interactionMode == .library {
+            loadOriginalSourceForLibrary(left: item.leftURL, right: item.rightURL, isVideo: item.isVideo)
+            return
         }
+        // 未調整（フォルダ設定に未登録）の場合は必ず自動調整状態で表示する
+        pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(item.leftURL)
         if item.isVideo {
             pendingForceAutoAlignOnLoad = false
             loadVideo(url: item.leftURL)
@@ -8193,7 +8497,65 @@ final class ViewStereoViewModel: ObservableObject {
     func openTwoSelectedAsLRPair() {
         guard !isBatchRunning,
               let (l, r) = twoSelectedUnpairedFiles() else { return }
+        if interactionMode == .library {
+            isSwitchingInteractionModeInternally = true
+            interactionMode = .edit
+            isShowingInspector = true
+            isSwitchingInteractionModeInternally = false
+        }
         loadSeparateImages(left: l, right: r)
+    }
+
+    /// 2ファイルを `_L` / `_R` 命名規則にリネームして自動ペア化を確定する
+    func renameSelectedTwoFilesAsLRPair(leftURL lURL: URL, rightURL rURL: URL, baseName rawBase: String) -> String? {
+        let trimmedBase = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBase.isEmpty else {
+            return String(localized: "Please enter a valid base filename.")
+        }
+        let invalidChars = CharacterSet(charactersIn: "/:\\")
+        guard trimmedBase.rangeOfCharacter(from: invalidChars) == nil else {
+            return String(localized: "Filename cannot contain '/', ':', or '\\'.")
+        }
+
+        let extL = lURL.pathExtension
+        let extR = rURL.pathExtension
+        let dirL = lURL.deletingLastPathComponent()
+        let dirR = rURL.deletingLastPathComponent()
+        let newLeftName = extL.isEmpty ? "\(trimmedBase)_L" : "\(trimmedBase)_L.\(extL)"
+        let newRightName = extR.isEmpty ? "\(trimmedBase)_R" : "\(trimmedBase)_R.\(extR)"
+        let destL = dirL.appendingPathComponent(newLeftName)
+        let destR = dirR.appendingPathComponent(newRightName)
+
+        let fm = FileManager.default
+        if destL != lURL && fm.fileExists(atPath: destL.path) {
+            return String(format: String(localized: "File already exists: %@"), newLeftName)
+        }
+        if destR != rURL && fm.fileExists(atPath: destR.path) {
+            return String(format: String(localized: "File already exists: %@"), newRightName)
+        }
+        if destL == destR {
+            return String(localized: "Left and Right target filenames must be different.")
+        }
+
+        do {
+            if destL != lURL {
+                try fm.moveItem(at: lURL, to: destL)
+            }
+            if destR != rURL {
+                try fm.moveItem(at: rURL, to: destR)
+            }
+        } catch {
+            return error.localizedDescription
+        }
+
+        refreshWorkspaceBrowser()
+        if interactionMode == .library {
+            loadOriginalSourceForLibrary(left: destL, right: destR, isVideo: false)
+        } else {
+            loadSeparateImages(left: destL, right: destR)
+        }
+        statusMessage = String(format: String(localized: "Paired as %@ + %@"), newLeftName, newRightName)
+        return nil
     }
 
     func resolveSelectedBatchItems() -> [StereoBatchItem] {
@@ -8895,7 +9257,8 @@ final class ViewStereoViewModel: ObservableObject {
                         maskH: baseCtx.maskHeight,
                         mode: extMode,
                         overrideArchParams: arch,
-                        overrideBoxes: (left: ov.boxL, right: ov.boxR)
+                        overrideBoxes: (left: ov.boxL, right: ov.boxR),
+                        overrideInsetRatio: ov.insetRatio ?? 0.006
                     ) {
                         card = finalized.cropResult
                         mountCtx = finalized.mountContext
@@ -8926,6 +9289,7 @@ final class ViewStereoViewModel: ObservableObject {
         height: Int,
         style: StereoFrameStyle,
         imageFormat: StereoExportImageFormat,
+        cardAlphaMask: [UInt8]? = nil,
         restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
@@ -8944,6 +9308,10 @@ final class ViewStereoViewModel: ObservableObject {
             let restored = applyVintagePipeline(left: l, right: r, width: width, height: height, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
             l = restored.left
             r = restored.right
+        }
+        if let mask = cardAlphaMask, mask.count >= width * height {
+            StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
+            StereoCardSegmenter.applyAlphaMaskBlack(&r, alpha: mask, width: width, height: height)
         }
         applyFrameStyleIfNeeded(left: &l, right: &r, width: width, height: height, style: style)
         let trimmed = trimToTightBoundingBox(left: l, right: r, width: width, height: height)
@@ -8971,6 +9339,7 @@ final class ViewStereoViewModel: ObservableObject {
         isSwapped: Bool,
         cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
         mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
+        mountHint: StereoCardMountRenderer.MountAppearanceHint? = nil,
         cardAlphaMask: [UInt8]? = nil,
         restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
@@ -8991,6 +9360,10 @@ final class ViewStereoViewModel: ObservableObject {
             r = restored.right
         }
         if layout != .stereoviewCard {
+            if let mask = cardAlphaMask, mask.count >= width * height {
+                StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
+                StereoCardSegmenter.applyAlphaMaskBlack(&r, alpha: mask, width: width, height: height)
+            }
             applyFrameStyleIfNeeded(left: &l, right: &r, width: width, height: height, style: style)
         }
         let trimmed = trimToTightBoundingBox(
@@ -9160,42 +9533,49 @@ final class ViewStereoViewModel: ObservableObject {
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .twoD, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_2D.\(ext)")
             )
         case .sbs:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .sbs, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_SBS.\(ext)")
             )
         case .lrrl:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .lrrl, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_LRRL.\(ext)")
             )
         case .dubois:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .dubois, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_Dubois.\(ext)")
             )
         case .colorAnaglyph:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .colorAnaglyph, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_ColorAnaglyph.\(ext)")
             )
         case .grayAnaglyph:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .grayAnaglyph, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_GrayAnaglyph.\(ext)")
             )
         case .polarized:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .polarized, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_Polarized.\(ext)")
             )
         case .stereoviewCard:
@@ -9210,12 +9590,14 @@ final class ViewStereoViewModel: ObservableObject {
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .spatialPhoto, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base)_Spatial.heic")
             )
         case .mpo:
             ok = renderAndSaveSingleFile(
                 left: wL, right: wR, width: w, height: h,
                 style: frameStyle, layout: .mpo, imageFormat: imageFormat, isSwapped: isSwapped,
+                cardAlphaMask: out?.warpedCardMask,
                 to: outDir.appendingPathComponent("\(base).mpo")
             )
         case .separateLR:
@@ -9224,6 +9606,7 @@ final class ViewStereoViewModel: ObservableObject {
                 right: isSwapped ? wL : wR,
                 width: w, height: h,
                 style: frameStyle, imageFormat: imageFormat,
+                cardAlphaMask: out?.warpedCardMask,
                 outL: outDir.appendingPathComponent("\(base)_L.\(ext)"),
                 outR: outDir.appendingPathComponent("\(base)_R.\(ext)")
             )
@@ -9849,11 +10232,12 @@ final class ViewStereoViewModel: ObservableObject {
         transparentCorners: Bool,
         cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
         mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
+        mountHint: StereoCardMountRenderer.MountAppearanceHint? = nil,
         cardAlphaMask: [UInt8]? = nil
     ) -> NSImage? {
         var tl = isSwapped ? right : left
         var tr = isSwapped ? left : right
-        if let mask = cardAlphaMask, mask.count >= width * height {
+        if mode != .stereoviewCard, let mask = cardAlphaMask, mask.count >= width * height {
             StereoCardSegmenter.applyAlphaMaskBlack(&tl, alpha: mask, width: width, height: height)
             StereoCardSegmenter.applyAlphaMaskBlack(&tr, alpha: mask, width: width, height: height)
         }
@@ -9908,6 +10292,7 @@ final class ViewStereoViewModel: ObservableObject {
                 printHeight: height,
                 config: cardConfig,
                 mountContext: mountContext,
+                mountHint: mountHint,
                 transparentOuterCorners: true,
                 printAlphaMask: cardAlphaMask
             )

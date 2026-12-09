@@ -44,6 +44,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
     let onOpenForce2D: (URL) -> Void
     let onOpenForceStereo: (URL) -> Void
     let onOpenLRPair: (URL, URL) -> Void
+    let onRequestRenameLRPair: (URL, URL) -> Void
     let onBatchSelection: () -> Void
     let onVerifySelection: () -> Void
     let onSetRootFolder: (URL) -> Void
@@ -494,7 +495,18 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 menu.addItem(openStereo)
             }
 
-            if mode == .stereoRestore, let (l, r) = parent.store.twoSelectedUnpairedFiles() {
+            if let (l, r) = parent.store.twoSelectedUnpairedFiles() {
+                let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+                let renamePairItem = NSMenuItem(
+                    title: isJa ? "_L / _R にリネームしてペア化..." : "Rename as _L / _R Pair...",
+                    action: #selector(ctxRequestRenameLRPair(_:)),
+                    keyEquivalent: ""
+                )
+                renamePairItem.target = self
+                renamePairItem.representedObject = [l, r]
+                renamePairItem.isEnabled = !batchBusy
+                menu.addItem(renamePairItem)
+
                 let lrItem = NSMenuItem(title: String(localized: "Open Selected 2 Files as L/R Pair"), action: #selector(ctxOpenLRPair(_:)), keyEquivalent: "")
                 lrItem.target = self
                 lrItem.representedObject = [l, r]
@@ -544,6 +556,11 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         @objc private func ctxOpenLRPair(_ sender: NSMenuItem) {
             guard let urls = sender.representedObject as? [URL], urls.count == 2 else { return }
             parent.onOpenLRPair(urls[0], urls[1])
+        }
+
+        @objc private func ctxRequestRenameLRPair(_ sender: NSMenuItem) {
+            guard let urls = sender.representedObject as? [URL], urls.count == 2 else { return }
+            parent.onRequestRenameLRPair(urls[0], urls[1])
         }
 
         @objc private func ctxBatchSelection() {

@@ -19,6 +19,58 @@ enum StereoPreviewCache {
         let disparityRangePercent: Double
         let savedAt: Date
         var recipeSignature: String? = nil
+        var sampledCardR: UInt8? = nil
+        var sampledCardG: UInt8? = nil
+        var sampledCardB: UInt8? = nil
+        var centerGapRatio: Double? = nil
+        var archTopRxRatio: Double? = nil
+        var archTopRyRatio: Double? = nil
+        var archBotRxRatio: Double? = nil
+        var archBotRyRatio: Double? = nil
+        var archTopExp: Double? = nil
+
+        var mountAppearanceHint: StereoCardMountRenderer.MountAppearanceHint? {
+            guard let r = sampledCardR, let g = sampledCardG, let b = sampledCardB else {
+                return nil
+            }
+            let arch: StereoCardSegmenter.ArchShapeParams?
+            if let trx = archTopRxRatio, let tryR = archTopRyRatio {
+                arch = StereoCardSegmenter.ArchShapeParams(
+                    topRxRatio: trx,
+                    topRyRatio: tryR,
+                    botRxRatio: archBotRxRatio ?? 0.0,
+                    botRyRatio: archBotRyRatio ?? 0.0,
+                    topArchExp: archTopExp ?? 2.0
+                )
+            } else {
+                arch = nil
+            }
+            return StereoCardMountRenderer.MountAppearanceHint(
+                sampledCardRGB: (r, g, b),
+                centerGapRatio: centerGapRatio,
+                archParams: arch
+            )
+        }
+
+        mutating func applyMountHint(_ hint: StereoCardMountRenderer.MountAppearanceHint?) {
+            guard let hint else { return }
+            sampledCardR = hint.sampledR
+            sampledCardG = hint.sampledG
+            sampledCardB = hint.sampledB
+            centerGapRatio = hint.centerGapRatio
+            if let arch = hint.archParams {
+                archTopRxRatio = arch.topRxRatio
+                archTopRyRatio = arch.topRyRatio
+                archBotRxRatio = arch.botRxRatio
+                archBotRyRatio = arch.botRyRatio
+                archTopExp = arch.topArchExp
+            }
+        }
+
+        mutating func applyMountContext(_ ctx: StereoCardSegmenter.OriginalCardMountContext?) {
+            guard let ctx else { return }
+            applyMountHint(StereoCardMountRenderer.MountAppearanceHint(from: ctx))
+        }
 
         func matches(
             expectedSignature: String,
@@ -59,10 +111,10 @@ enum StereoPreviewCache {
         let maskSig: String
         if let ov = maskGuideOverride {
             maskSig = String(
-                format: "%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f",
+                format: "%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.4f,%.2f",
                 ov.boxL.normMinX, ov.boxL.normMinY, ov.boxL.normMaxX, ov.boxL.normMaxY,
                 ov.boxR.normMinX, ov.boxR.normMinY, ov.boxR.normMaxX, ov.boxR.normMaxY,
-                ov.topArchRatio, ov.botRoundRatio, ov.insetRatio ?? 0.006
+                ov.topArchRatio, ov.botRoundRatio, ov.insetRatio ?? 0.006, ov.skewAngleDeg ?? 0.0
             )
         } else {
             maskSig = "none"
@@ -73,6 +125,7 @@ enum StereoPreviewCache {
     struct CachedEntry: Sendable {
         let leftRGB: [UInt8]
         let rightRGB: [UInt8]
+        let cardMask: [UInt8]?
         let metadata: Metadata
     }
 
@@ -109,6 +162,7 @@ enum StereoPreviewCache {
         relKey: String,
         leftRGB: [UInt8],
         rightRGB: [UInt8],
+        cardMask: [UInt8]? = nil,
         metadata: Metadata
     ) {
         let w = metadata.width
@@ -124,11 +178,17 @@ enum StereoPreviewCache {
             let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
             let leftURL = dir.appendingPathComponent("\(keyHash)_L.jpg")
             let rightURL = dir.appendingPathComponent("\(keyHash)_R.jpg")
+            let maskURL = dir.appendingPathComponent("\(keyHash)_M.png")
             let metaURL = dir.appendingPathComponent("\(keyHash).json")
 
             guard writeJPEG(rgb: leftRGB, width: w, height: h, to: leftURL),
                   writeJPEG(rgb: rightRGB, width: w, height: h, to: rightURL) else {
                 return
+            }
+            if let mask = cardMask, mask.count >= w * h {
+                _ = writePNGGray8(mask: mask, width: w, height: h, to: maskURL)
+            } else {
+                try? FileManager.default.removeItem(at: maskURL)
             }
             let data = try JSONEncoder().encode(metadata)
             try data.write(to: metaURL, options: .atomic)
@@ -142,6 +202,7 @@ enum StereoPreviewCache {
         let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
         let leftURL = dir.appendingPathComponent("\(keyHash)_L.jpg")
         let rightURL = dir.appendingPathComponent("\(keyHash)_R.jpg")
+        let maskURL = dir.appendingPathComponent("\(keyHash)_M.png")
         let metaURL = dir.appendingPathComponent("\(keyHash).json")
 
         guard FileManager.default.fileExists(atPath: metaURL.path),
@@ -151,13 +212,19 @@ enum StereoPreviewCache {
               let rightRGB = readJPEGAsRGB(from: rightURL, expectedW: meta.width, expectedH: meta.height) else {
             return nil
         }
-        return CachedEntry(leftRGB: leftRGB, rightRGB: rightRGB, metadata: meta)
+        let cardMask: [UInt8]?
+        if FileManager.default.fileExists(atPath: maskURL.path) {
+            cardMask = readPNGAsGray8(from: maskURL, expectedW: meta.width, expectedH: meta.height)
+        } else {
+            cardMask = nil
+        }
+        return CachedEntry(leftRGB: leftRGB, rightRGB: rightRGB, cardMask: cardMask, metadata: meta)
     }
 
     nonisolated static func invalidate(folderURL: URL, relKey: String) {
         guard let dir = cacheDirectory(for: folderURL) else { return }
         let keyHash = ViewStereoLibraryManager.shared.itemHash(for: relKey)
-        for suffix in ["_L.jpg", "_R.jpg", ".json"] {
+        for suffix in ["_L.jpg", "_R.jpg", "_M.png", ".json"] {
             let u = dir.appendingPathComponent("\(keyHash)\(suffix)")
             try? FileManager.default.removeItem(at: u)
         }
@@ -255,5 +322,54 @@ enum StereoPreviewCache {
             rgb[i * 3 + 2] = rgba[i * 4 + 2]
         }
         return rgb
+    }
+
+    private static func writePNGGray8(mask: [UInt8], width: Int, height: Int, to url: URL) -> Bool {
+        let count = width * height
+        guard mask.count >= count else { return false }
+        let data = Data(mask.prefix(count))
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgImage = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 8,
+                bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        return CGImageDestinationFinalize(dest)
+    }
+
+    private static func readPNGAsGray8(from url: URL, expectedW: Int, expectedH: Int) -> [UInt8]? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w == expectedW, h == expectedH, w > 0, h > 0 else { return nil }
+        var gray = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(
+            data: &gray,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return gray
     }
 }

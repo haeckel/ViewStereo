@@ -64,6 +64,7 @@ struct WorkbenchSnapshot {
     let probR: [Float]
     let guideTopArchRatio: Double
     let guideBotRoundRatio: Double
+    let guideSkewAngleDeg: Double
     let isDirectGuideMaskActive: Bool
     let windowShiftX: Double
     let isSwapped: Bool
@@ -78,7 +79,7 @@ final class StereoWorkbenchSession: ObservableObject {
     let saveQueue = StereoWorkbenchSaveQueue.shared
 
     // MARK: - Layout & Navigation
-    @Published var layoutMode: WorkbenchLayoutMode = .windowOnly
+    @Published var layoutMode: WorkbenchLayoutMode = .split
     @Published var currentItemIndex: Int = 0
     @Published var totalItemCount: Int = 0
     @Published var currentFileName: String = ""
@@ -125,6 +126,15 @@ final class StereoWorkbenchSession: ObservableObject {
             }
         }
     }
+    @Published var guideSkewAngleDeg: Double = 0.0 {
+        didSet {
+            if oldValue != guideSkewAngleDeg && !isPreparingEmbedding && !isResettingState {
+                isDirectGuideMaskActive = true
+                isDirty = true
+            }
+        }
+    }
+    @Published private(set) var autoDeskewAngleDeg: Double = 0.0
     @Published var isDirectGuideMaskActive: Bool = true
 
     @Published var points: [InteractivePromptPoint] = []
@@ -171,6 +181,8 @@ final class StereoWorkbenchSession: ObservableObject {
     private var currentMaskR: [Bool] = []
     private var currentProbR: [Float] = []
 
+    private var rawMountContext: StereoCardSegmenter.OriginalCardMountContext? = nil
+    private var rawPreviewBaseRGB: [UInt8] = []
     private var previewBaseRGB: [UInt8] = []
     private var previewBaseW: Int = 0
     private var previewBaseH: Int = 0
@@ -337,8 +349,13 @@ final class StereoWorkbenchSession: ObservableObject {
         loadedImageURL = vm.leftURL
 
         isPreparingEmbedding = true
-        let cardW = max(1, ctx.cardWidth)
-        let cardH = max(1, ctx.cardHeight)
+        if !isSameImage || rawMountContext == nil {
+            rawMountContext = ctx
+        }
+        let baseCtx = rawMountContext ?? ctx
+        let cardW = max(1, baseCtx.cardWidth)
+        let cardH = max(1, baseCtx.cardHeight)
+        autoDeskewAngleDeg = baseCtx.autoDeskewAngleRad * 180.0 / .pi
 
         // フォルダ保存済みオーバーライドがあれば優先適用、なければ初期自動推定枠
         if let ov = vm.currentMaskGuideOverride {
@@ -347,25 +364,27 @@ final class StereoWorkbenchSession: ObservableObject {
             guideTopArchRatio = ov.topArchRatio
             guideBotRoundRatio = ov.botRoundRatio
             guideInsetRatio = ov.insetRatio ?? 0.006
+            guideSkewAngleDeg = ov.skewAngleDeg ?? autoDeskewAngleDeg
             hasCustomBoxL = true
             hasCustomBoxR = true
             isDirectGuideMaskActive = true
         } else {
             baseAnchorBoxL = InteractivePromptBox(
-                normMinX: Double(ctx.leftBox.x0) / Double(cardW),
-                normMinY: Double(ctx.leftBox.y0) / Double(cardH),
-                normMaxX: Double(ctx.leftBox.x1) / Double(cardW),
-                normMaxY: Double(ctx.leftBox.y1) / Double(cardH)
+                normMinX: Double(baseCtx.leftBox.x0) / Double(cardW),
+                normMinY: Double(baseCtx.leftBox.y0) / Double(cardH),
+                normMaxX: Double(baseCtx.leftBox.x1) / Double(cardW),
+                normMaxY: Double(baseCtx.leftBox.y1) / Double(cardH)
             )
             baseAnchorBoxR = InteractivePromptBox(
-                normMinX: Double(ctx.rightBox.x0) / Double(cardW),
-                normMinY: Double(ctx.rightBox.y0) / Double(cardH),
-                normMaxX: Double(ctx.rightBox.x1) / Double(cardW),
-                normMaxY: Double(ctx.rightBox.y1) / Double(cardH)
+                normMinX: Double(baseCtx.rightBox.x0) / Double(cardW),
+                normMinY: Double(baseCtx.rightBox.y0) / Double(cardH),
+                normMaxX: Double(baseCtx.rightBox.x1) / Double(cardW),
+                normMaxY: Double(baseCtx.rightBox.y1) / Double(cardH)
             )
-            guideTopArchRatio = ctx.archParams.topRyRatio
-            guideBotRoundRatio = ctx.archParams.botRyRatio
+            guideTopArchRatio = baseCtx.archParams.topRyRatio
+            guideBotRoundRatio = baseCtx.archParams.botRyRatio
             guideInsetRatio = 0.006
+            guideSkewAngleDeg = autoDeskewAngleDeg
             hasCustomBoxL = false
             hasCustomBoxR = false
             isDirectGuideMaskActive = true
@@ -407,10 +426,11 @@ final class StereoWorkbenchSession: ObservableObject {
         updateNavigationMetadata()
 
         // プレビュー用カードRGB
-        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(ctx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
-        previewBaseRGB = prevRGB
+        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(baseCtx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
+        rawPreviewBaseRGB = prevRGB
         previewBaseW = pw
         previewBaseH = ph
+        applyPreviewRotation(rebuild: false)
 
         // SAM 2.1 キャッシュ取得
         let cache = await Task.detached(priority: .userInitiated) { () -> SAMImageEmbeddingCache? in
@@ -517,7 +537,7 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     func saveCurrentChangesToQueue(applyToMainVM: Bool = true) {
-        guard let ctx = vm.currentMountContext, let url = loadedImageURL else { return }
+        guard let ctx = effectiveMountContext(), let url = loadedImageURL else { return }
         let overrides = currentDirectOverrides()
         let baseSet = vm.snapshotCurrentItemSettings()
 
@@ -538,7 +558,8 @@ final class StereoWorkbenchSession: ObservableObject {
                 boxR: ovBoxes.right,
                 topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
                 botRoundRatio: overrides.arch?.botRyRatio ?? 0.0,
-                insetRatio: guideInsetRatio
+                insetRatio: guideInsetRatio,
+                skewAngleDeg: abs(guideSkewAngleDeg - autoDeskewAngleDeg) >= 0.01 ? guideSkewAngleDeg : nil
             )
         }
         if let root = rootFolder, let relKey = relKey {
@@ -580,6 +601,8 @@ final class StereoWorkbenchSession: ObservableObject {
             let curShiftX = self.windowShiftX
             let curSwapped = self.isSwapped
 
+            let curSkewDeg = self.guideSkewAngleDeg
+
             Task { @MainActor in
                 _ = await self.vm.applyInteractiveMaskCorrection(
                     maskL: curMaskL,
@@ -593,6 +616,8 @@ final class StereoWorkbenchSession: ObservableObject {
                     overrideArchParams: overrides.arch,
                     overrideBoxes: overrides.boxes,
                     overrideInsetRatio: guideInsetRatio,
+                    overrideSkewAngleDeg: curSkewDeg,
+                    sourceMountContext: ctx,
                     explicitWindowShiftX: curShiftX,
                     explicitIsSwapped: curSwapped
                 )
@@ -614,6 +639,7 @@ final class StereoWorkbenchSession: ObservableObject {
             points: points,
             overrideArchParams: overrides.arch,
             overrideBoxes: overrides.boxes,
+            overrideInsetRatio: guideInsetRatio,
             windowShiftX: windowShiftX,
             isSwapped: isSwapped,
             exportTrainingData: vm.autoExportTrainingDatasetOnMaskApply,
@@ -667,6 +693,8 @@ final class StereoWorkbenchSession: ObservableObject {
 
         renderedCardImage = nil
         renderedStereoImage = nil
+        rawMountContext = nil
+        rawPreviewBaseRGB = []
         previewBaseRGB = []
         previewBaseW = 0
         previewBaseH = 0
@@ -687,6 +715,8 @@ final class StereoWorkbenchSession: ObservableObject {
         guideTopArchRatio = 0.0
         guideBotRoundRatio = 0.0
         guideInsetRatio = 0.006
+        guideSkewAngleDeg = 0.0
+        autoDeskewAngleDeg = 0.0
         isDirectGuideMaskActive = true
 
         windowShiftX = 0.0
@@ -769,7 +799,8 @@ final class StereoWorkbenchSession: ObservableObject {
                     boxR: ovBoxes.right,
                     topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
                     botRoundRatio: overrides.arch?.botRyRatio ?? 0.0,
-                    insetRatio: guideInsetRatio
+                    insetRatio: guideInsetRatio,
+                    skewAngleDeg: abs(guideSkewAngleDeg - autoDeskewAngleDeg) >= 0.01 ? guideSkewAngleDeg : nil
                 )
             }
             vm.folderSettingsMap[relKey] = itemSettings
@@ -787,6 +818,8 @@ final class StereoWorkbenchSession: ObservableObject {
         let curPoints = self.points
         let curShiftX = self.windowShiftX
         let curSwapped = self.isSwapped
+        let curSkewDeg = self.guideSkewAngleDeg
+        let effCtx = effectiveMountContext()
 
         syncMaskTask = Task { @MainActor in
             _ = await self.vm.applyInteractiveMaskCorrection(
@@ -801,6 +834,8 @@ final class StereoWorkbenchSession: ObservableObject {
                 overrideArchParams: overrides.arch,
                 overrideBoxes: overrides.boxes,
                 overrideInsetRatio: guideInsetRatio,
+                overrideSkewAngleDeg: curSkewDeg,
+                sourceMountContext: effCtx,
                 explicitWindowShiftX: curShiftX,
                 explicitIsSwapped: curSwapped
             )
@@ -860,6 +895,71 @@ final class StereoWorkbenchSession: ObservableObject {
     /// ガイド調整・アーチスライダー等の操作完了時に ViewModel へのフル解像度同期をトリガー
     func commitGuideMaskChange() {
         applyDirectGuideMask(recordUndo: false, syncToViewModel: true)
+    }
+
+    /// rawPreviewBaseRGB に対して自動補正角との差分回転を適用してプレビュー画像を更新
+    func applyPreviewRotation(rebuild: Bool = true) {
+        let w = previewBaseW
+        let h = previewBaseH
+        guard w > 0, h > 0, rawPreviewBaseRGB.count >= w * h * 3 else { return }
+        let deltaDeg = guideSkewAngleDeg - autoDeskewAngleDeg
+        if abs(deltaDeg) < 0.01 {
+            previewBaseRGB = rawPreviewBaseRGB
+        } else {
+            let rad = deltaDeg * .pi / 180.0
+            previewBaseRGB = StereoCardSegmenter.shared.cropRotatedRGB(
+                rawPreviewBaseRGB,
+                srcW: w,
+                srcH: h,
+                centerX: Double(w) * 0.5,
+                centerY: Double(h) * 0.5,
+                width: w,
+                height: h,
+                angleRad: rad
+            )
+        }
+        if rebuild {
+            rebuildCardPreview()
+        }
+    }
+
+    /// ユーザーの傾き補正角度を反映した実効 MountContext を返す（自動補正値から未変更時は元の rawMountContext）
+    func effectiveMountContext() -> StereoCardSegmenter.OriginalCardMountContext? {
+        guard let base = rawMountContext ?? vm.currentMountContext else { return nil }
+        let deltaDeg = guideSkewAngleDeg - autoDeskewAngleDeg
+        guard abs(deltaDeg) >= 0.01 else { return base }
+        let rad = deltaDeg * .pi / 180.0
+        let rotatedCardRGB = StereoCardSegmenter.shared.cropRotatedRGB(
+            base.cardRGB,
+            srcW: base.cardWidth,
+            srcH: base.cardHeight,
+            centerX: Double(base.cardWidth) * 0.5,
+            centerY: Double(base.cardHeight) * 0.5,
+            width: base.cardWidth,
+            height: base.cardHeight,
+            angleRad: rad
+        )
+        return StereoCardSegmenter.OriginalCardMountContext(
+            cardRGB: rotatedCardRGB,
+            cardWidth: base.cardWidth,
+            cardHeight: base.cardHeight,
+            leftBox: base.leftBox,
+            rightBox: base.rightBox,
+            maskL: base.maskL,
+            maskR: base.maskR,
+            maskWidth: base.maskWidth,
+            maskHeight: base.maskHeight,
+            skewAngleRad: 0.0,
+            autoDeskewAngleRad: base.autoDeskewAngleRad,
+            sampledCardRGB: base.sampledCardRGB,
+            archParams: base.archParams,
+            unmaskedLeftRGB: base.unmaskedLeftRGB,
+            unmaskedRightRGB: base.unmaskedRightRGB,
+            unmaskedAlphaL: base.unmaskedAlphaL,
+            unmaskedAlphaR: base.unmaskedAlphaR,
+            unmaskedWidth: base.unmaskedWidth,
+            unmaskedHeight: base.unmaskedHeight
+        )
     }
 
     func toggleDirectGuideMask() {
@@ -1357,6 +1457,7 @@ final class StereoWorkbenchSession: ObservableObject {
             probR: currentProbR,
             guideTopArchRatio: guideTopArchRatio,
             guideBotRoundRatio: guideBotRoundRatio,
+            guideSkewAngleDeg: guideSkewAngleDeg,
             isDirectGuideMaskActive: isDirectGuideMaskActive,
             windowShiftX: windowShiftX,
             isSwapped: isSwapped,
@@ -1390,11 +1491,13 @@ final class StereoWorkbenchSession: ObservableObject {
         currentProbR = snap.probR
         guideTopArchRatio = snap.guideTopArchRatio
         guideBotRoundRatio = snap.guideBotRoundRatio
+        guideSkewAngleDeg = snap.guideSkewAngleDeg
         isDirectGuideMaskActive = snap.isDirectGuideMaskActive
         windowShiftX = snap.windowShiftX
         isSwapped = snap.isSwapped
         isNegativeInverted = snap.isNegativeInverted
         isDirty = true
+        applyPreviewRotation(rebuild: false)
         rebuildCardPreview()
         updateStereoPreview()
         syncMaskToViewModel()

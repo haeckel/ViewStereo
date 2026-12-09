@@ -762,6 +762,80 @@ struct StereoCardWorkbenchView: View {
                 }
             }
 
+            // カード傾き補正 (-15.0° 〜 +15.0°、初期値は Stage 0 の自動補正値)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(LocalizedStringKey("Card Tilt"))
+                        .appSystemFont(size: 11, weight: .medium)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
+                        session.guideSkewAngleDeg = session.autoDeskewAngleDeg
+                        session.applyPreviewRotation()
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9, weight: .semibold))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(abs(session.guideSkewAngleDeg - session.autoDeskewAngleDeg) < 0.01)
+
+                    Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
+                        let next = max(-15.0, ((session.guideSkewAngleDeg - 0.1) * 10.0).rounded() / 10.0)
+                        session.guideSkewAngleDeg = next
+                        session.applyPreviewRotation()
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideSkewAngleDeg <= -15.0)
+
+                    Text(String(format: "%+.1f°", session.guideSkewAngleDeg))
+                        .appSystemFont(size: 11, weight: .semibold, design: .monospaced)
+                        .foregroundColor(.primary)
+                        .frame(minWidth: 46, alignment: .center)
+
+                    Button {
+                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
+                        let next = min(15.0, ((session.guideSkewAngleDeg + 0.1) * 10.0).rounded() / 10.0)
+                        session.guideSkewAngleDeg = next
+                        session.applyPreviewRotation()
+                        session.commitGuideMaskChange()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(session.guideSkewAngleDeg >= 15.0)
+                }
+                Slider(
+                    value: $session.guideSkewAngleDeg,
+                    in: -15.0...15.0,
+                    step: 0.1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
+                        } else {
+                            session.commitGuideMaskChange()
+                        }
+                    }
+                )
+                .tint(.brightBlue)
+                .onChange(of: session.guideSkewAngleDeg) { _, _ in
+                    session.applyPreviewRotation()
+                }
+            }
+
             // プレビュースタイル切替
             HStack {
                 Text("Preview:")
@@ -774,7 +848,9 @@ struct StereoCardWorkbenchView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 150)
+                .frame(width: 210)
+                .fixedSize()
+                .transaction { $0.animation = nil }
             }
         }
     }

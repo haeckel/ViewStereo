@@ -16,6 +16,11 @@
 		SW0100070000000000000001 /* StereoCore in Frameworks */ = {isa = PBXBuildFile; productRef = SW0800020000000000000001 /* StereoCore */; };
 		SW0100080000000000000001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = SW0200060000000000000001 /* Localizable.strings */; };
 		SW0100090000000000000001 /* StereoCardSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200090000000000000001 /* StereoCardSegmenter.swift */; };
+		SW0100510000000000000001 /* StereoCardSegmenter+Heuristic.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */; };
+		SW0100520000000000000001 /* StereoCardSegmenter+SAM.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */; };
+		SW0100530000000000000001 /* StereoCardSegmenter+MaskOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */; };
+		SW0100540000000000000001 /* StereoCardSegmenter+ArchMask.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */; };
+		SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200550000000000000001 /* StereoCardMountRenderer.swift */; };
 		SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */; };
 		SW0100100000000000000001 /* StereoCardSeg.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200100000000000000001 /* StereoCardSeg.mlmodelc */; };
 		SW0100130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */; };
@@ -57,6 +62,11 @@
 		SW0200070000000000000001 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200080000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200090000000000000001 /* StereoCardSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSegmenter.swift; sourceTree = "<group>"; };
+		SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+Heuristic.swift"; sourceTree = "<group>"; };
+		SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+SAM.swift"; sourceTree = "<group>"; };
+		SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+MaskOps.swift"; sourceTree = "<group>"; };
+		SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+ArchMask.swift"; sourceTree = "<group>"; };
+		SW0200550000000000000001 /* StereoCardMountRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountRenderer.swift; sourceTree = "<group>"; };
 		SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDepthSynthesizer.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -141,6 +151,11 @@
 			children = (
 				SW0200020000000000000001 /* ViewStereoModels.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
+				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
+				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
+				SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */,
+				SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */,
+				SW0200550000000000000001 /* StereoCardMountRenderer.swift */,
 				SW1100000000000000000001 /* StereoRedStampRemover.swift */,
 				SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */,
 				SW0200210000000000000001 /* WorkspaceBrowserModels.swift */,
@@ -291,6 +306,11 @@
 				SW0100020000000000000001 /* ViewStereoModels.swift in Sources */,
 				SW0100030000000000000001 /* ContentView.swift in Sources */,
 				SW0100090000000000000001 /* StereoCardSegmenter.swift in Sources */,
+				SW0100510000000000000001 /* StereoCardSegmenter+Heuristic.swift in Sources */,
+				SW0100520000000000000001 /* StereoCardSegmenter+SAM.swift in Sources */,
+				SW0100530000000000000001 /* StereoCardSegmenter+MaskOps.swift in Sources */,
+				SW0100540000000000000001 /* StereoCardSegmenter+ArchMask.swift in Sources */,
+				SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */,
 				SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */,
 				SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */,
 				SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */,
@@ -374,7 +394,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -399,7 +419,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

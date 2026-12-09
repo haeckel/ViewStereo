@@ -10,7 +10,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.3.0",
+        fallbackVersion: "0.3.1",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -71,14 +71,7 @@ struct ViewStereoApp: App {
                 }
                 .onOpenURL { url in
                     if url.pathExtension.lowercased() == "vslib" {
-                        ViewStereoLibraryManager.shared.useCentralLibrary = true
-                        let switched = ViewStereoLibraryManager.shared.switchLibrary(to: url)
-                        if let root = vm.workspaceRootFolder {
-                            vm.setWorkspaceRootFolder(root)
-                        }
-                        vm.statusMessage = isJapanese
-                            ? "ライブラリを切り替えました: \(switched.lastPathComponent)"
-                            : "Switched library to: \(switched.lastPathComponent)"
+                        vm.switchLibraryPackage(to: url)
                     } else {
                         vm.handleDroppedURLs([url])
                     }
@@ -242,6 +235,22 @@ struct ViewStereoApp: App {
                     .keyboardShortcut("8", modifiers: .command)
             }
             CommandMenu("Panels") {
+                Button(isJapanese ? "ライブラリーモード (L / G)" : "Library Mode (L / G)") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        vm.enterLibraryMode()
+                    }
+                }
+                .disabled(vm.isProcessing || vm.isBatchRunning)
+
+                Button(isJapanese ? "編集モード (E / D)" : "Edit Mode (E / D)") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        vm.enterEditMode()
+                    }
+                }
+                .disabled(vm.isProcessing || vm.isBatchRunning)
+
+                Divider()
+
                 Button("Toggle File Browser") {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         vm.isShowingFileBrowser.toggle()
@@ -395,6 +404,7 @@ private struct AIModelsSettingsTab: View {
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
+    @State private var showDeleteSAM3Alert: Bool = false
 
     private var isJapanese: Bool {
         Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
@@ -600,7 +610,7 @@ private struct AIModelsSettingsTab: View {
                             .frame(maxWidth: 260)
                             Spacer()
                             Button("Delete", role: .destructive) {
-                                sam3Downloader.deleteModels()
+                                showDeleteSAM3Alert = true
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -631,6 +641,18 @@ private struct AIModelsSettingsTab: View {
                 }
             }
             .padding(18)
+        }
+        .alert(isPresented: $showDeleteSAM3Alert) {
+            Alert(
+                title: Text(isJapanese ? "SAM 3 モデルを削除" : "Delete SAM 3 Models"),
+                message: Text(isJapanese
+                              ? "ダウンロード済みの SAM 3 モデル（~1.69 GB）を削除しますか？必要な場合は再度ダウンロードできます。"
+                              : "Are you sure you want to delete the downloaded SAM 3 models (~1.69 GB)? You can re-download them later if needed."),
+                primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
+                    sam3Downloader.deleteModels()
+                },
+                secondaryButton: .cancel()
+            )
         }
     }
 
@@ -761,19 +783,20 @@ private struct LibrarySettingsTab: View {
     @State private var statusBanner: String? = nil
     @State private var errorBanner: String? = nil
 
-    @State private var pendingDeleteEntry: LibraryFolderEntry? = nil
-    @State private var pendingBulkAction: BulkCleanupAction? = nil
+    @State private var activeAlert: LibraryAlertAction? = nil
 
-    private enum BulkCleanupAction: Identifiable {
+    private enum LibraryAlertAction: Identifiable {
+        case deleteFolder(LibraryFolderEntry)
         case clearAllPreviews
         case cleanupMissing
         case cleanupOrphans
 
-        var id: Int {
+        var id: String {
             switch self {
-            case .clearAllPreviews: return 0
-            case .cleanupMissing: return 1
-            case .cleanupOrphans: return 2
+            case .deleteFolder(let entry): return "deleteFolder:\(entry.hash)"
+            case .clearAllPreviews: return "clearAllPreviews"
+            case .cleanupMissing: return "cleanupMissing"
+            case .cleanupOrphans: return "cleanupOrphans"
             }
         }
     }
@@ -977,7 +1000,7 @@ private struct LibrarySettingsTab: View {
 
                     HStack(spacing: 8) {
                         Button(isJapanese ? "プレビューキャッシュをすべて削除" : "Clear All Preview Caches", role: .destructive) {
-                            pendingBulkAction = .clearAllPreviews
+                            activeAlert = .clearAllPreviews
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -1022,7 +1045,7 @@ private struct LibrarySettingsTab: View {
                                    ? "リンク切れを削除 (\(summary.missingFolders))"
                                    : "Remove Missing (\(summary.missingFolders))",
                                    role: .destructive) {
-                                pendingBulkAction = .cleanupMissing
+                                activeAlert = .cleanupMissing
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -1034,7 +1057,7 @@ private struct LibrarySettingsTab: View {
                                    ? "孤立データを削除 (\(summary.orphanFolders))"
                                    : "Remove Orphans (\(summary.orphanFolders))",
                                    role: .destructive) {
-                                pendingBulkAction = .cleanupOrphans
+                                activeAlert = .cleanupOrphans
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -1072,24 +1095,23 @@ private struct LibrarySettingsTab: View {
             libraryPath = ViewStereoLibraryManager.shared.libraryRootURL.path
             refreshLibraryState()
         }
-        .alert(item: $pendingDeleteEntry) { entry in
-            Alert(
-                title: Text(isJapanese ? "ライブラリからフォルダデータを削除" : "Remove Folder Data from Library"),
-                message: Text(isJapanese
-                              ? "「\(entry.displayName)」の調整設定とプレビューキャッシュをライブラリから削除します。\n（※ 元の画像フォルダや画像ファイル自体は削除されません）"
-                              : "Removes saved adjustments and preview caches for \"\(entry.displayName)\" from the library.\n(Original image files will NOT be deleted.)"),
-                primaryButton: .destructive(Text(isJapanese ? "削除" : "Remove")) {
-                    ViewStereoLibraryManager.shared.removeFolderData(hash: entry.hash)
-                    statusBanner = isJapanese
-                        ? "「\(entry.displayName)」のライブラリデータを削除しました"
-                        : "Removed library data for \"\(entry.displayName)\""
-                    refreshLibraryState()
-                },
-                secondaryButton: .cancel()
-            )
-        }
-        .alert(item: $pendingBulkAction) { action in
+        .alert(item: $activeAlert) { action in
             switch action {
+            case .deleteFolder(let entry):
+                return Alert(
+                    title: Text(isJapanese ? "ライブラリからフォルダデータを削除" : "Remove Folder Data from Library"),
+                    message: Text(isJapanese
+                                  ? "「\(entry.displayName)」の調整設定とプレビューキャッシュをライブラリから削除します。\n（※ 元の画像フォルダや画像ファイル自体は削除されません）"
+                                  : "Removes saved adjustments and preview caches for \"\(entry.displayName)\" from the library.\n(Original image files will NOT be deleted.)"),
+                    primaryButton: .destructive(Text(isJapanese ? "削除" : "Remove")) {
+                        ViewStereoLibraryManager.shared.removeFolderData(hash: entry.hash)
+                        statusBanner = isJapanese
+                            ? "「\(entry.displayName)」のライブラリデータを削除しました"
+                            : "Removed library data for \"\(entry.displayName)\""
+                        refreshLibraryState()
+                    },
+                    secondaryButton: .cancel()
+                )
             case .clearAllPreviews:
                 return Alert(
                     title: Text(isJapanese ? "プレビューキャッシュをすべて削除" : "Clear All Preview Caches"),
@@ -1246,7 +1268,7 @@ private struct LibrarySettingsTab: View {
                 }
 
                 Button(role: .destructive) {
-                    pendingDeleteEntry = entry
+                    activeAlert = .deleteFolder(entry)
                 } label: {
                     Image(systemName: "trash")
                 }
@@ -1456,4 +1478,25 @@ private struct LibrarySettingsTab: View {
         }
         isOperating = false
     }
+}
+
+extension Bundle {
+    /// SwiftPM の自動生成 `Bundle.module` はリソースバンドルが見つからない場合に fatalError で即死するため、
+    /// `.app` バンドル実行時（`Bundle.main` で完結する構成）でも安全に nil を返す代替アクセサ。
+    static let safeViewStereoModule: Bundle? = {
+        let bundleName = "ViewStereo_ViewStereo"
+        let candidates: [URL?] = [
+            Bundle.main.resourceURL,
+            Bundle.main.bundleURL,
+            Bundle.main.executableURL?.deletingLastPathComponent(),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        ]
+        for base in candidates.compactMap({ $0 }) {
+            let candidate = base.appendingPathComponent("\(bundleName).bundle")
+            if let b = Bundle(url: candidate) {
+                return b
+            }
+        }
+        return nil
+    }()
 }

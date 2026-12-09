@@ -9,6 +9,7 @@ struct FolderMaskGuideOverride: Codable, Equatable, Sendable {
     let topArchRatio: Double
     let botRoundRatio: Double
     var insetRatio: Double? = nil
+    var skewAngleDeg: Double? = nil
 }
 
 /// フォルダ内の 1 アイテム（画像ファイル）に対する個別設定スナップショット
@@ -141,6 +142,13 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
         self.exportLayoutRaw = exportLayoutRaw
         self.exportImageFormatRaw = exportImageFormatRaw
     }
+    /// 手動設定ファイルから自動推定フィールドを除外したクリーンなコピーを返す
+    func strippingAutoFields() -> FolderItemSettings {
+        var copy = self
+        copy.autoOptimalShiftX = nil
+        copy.autoMaskGuide = nil
+        return copy
+    }
 }
 
 /// 起動・フォルダ追加時の自動ステレオ検証による初期設定記録（手動設定とは別枠・不変）
@@ -161,30 +169,53 @@ struct InitialStereoVerificationRecord: Codable, Equatable, Sendable {
     var ocrRightMargin: String? = nil
 }
 
-/// ワークスペースフォルダ直下の ViewStereo_Settings.json ドキュメント
+/// ワークスペースフォルダ直下の ViewStereo_Settings.json ドキュメント（手動設定用）
 struct FolderSettingsDocument: Codable, Sendable {
-    var version: Int = 2
+    var version: Int = 3
     var updatedAt: Date
     var items: [String: FolderItemSettings]
+    /// v2以前の旧形式との読み込み互換用（v3以降の保存時は nil にして自動設定ファイルへ分離）
     var initialVerifications: [String: InitialStereoVerificationRecord]? = nil
 }
 
-/// ローカルライブラリ内の 1 画像ファイルに対応する個別設定レコード（items/<itemHash>.json）
-struct LibraryItemRecord: Codable, Sendable {
+/// ワークスペースフォルダ直下の ViewStereo_AutoSettings.json ドキュメント（自動設定・初期検証用）
+struct FolderAutoSettingsDocument: Codable, Sendable {
     var version: Int = 1
+    var updatedAt: Date
+    var initialVerifications: [String: InitialStereoVerificationRecord]
+}
+
+/// ローカルライブラリ内の 1 画像ファイルに対応する手動設定レコード（items/<itemHash>.json）
+struct LibraryItemRecord: Codable, Sendable {
+    var version: Int = 2
     var relKey: String
     var updatedAt: Date
     var settings: FolderItemSettings?
-    var initialVerification: InitialStereoVerificationRecord?
+    /// v1以前の旧形式との読み込み互換用（v2以降の保存時は nil にして auto/<itemHash>.json へ分離）
+    var initialVerification: InitialStereoVerificationRecord? = nil
+    var fingerprint: String? = nil
+}
+
+/// ローカルライブラリ内の 1 画像ファイルに対応する自動設定・初期検証レコード（auto/<itemHash>.json）
+struct LibraryAutoItemRecord: Codable, Sendable {
+    var version: Int = 1
+    var relKey: String
+    var updatedAt: Date
+    var initialVerification: InitialStereoVerificationRecord
     var fingerprint: String? = nil
 }
 
 /// フォルダ単位設定ファイルの読み書きと相対キー解決を担当するストア
 enum WorkspaceFolderSettingsStore {
     static let filename = "ViewStereo_Settings.json"
+    static let autoFilename = "ViewStereo_AutoSettings.json"
 
     static func legacyFileURL(in folder: URL) -> URL {
         folder.standardizedFileURL.appendingPathComponent(filename, isDirectory: false)
+    }
+
+    static func legacyAutoFileURL(in folder: URL) -> URL {
+        folder.standardizedFileURL.appendingPathComponent(autoFilename, isDirectory: false)
     }
 
     static func fileURL(in folder: URL) -> URL {
@@ -210,66 +241,121 @@ enum WorkspaceFolderSettingsStore {
 
         if lib.useCentralLibrary {
             let itemsDir = lib.settingsItemsDirectory(for: folder)
+            let autoDir = lib.settingsAutoDirectory(for: folder)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+
+            var items: [String: FolderItemSettings] = [:]
+            var verifications: [String: InitialStereoVerificationRecord] = [:]
+            var legacySplitKeys: Set<String> = []
+            var latestDate = Date.distantPast
+
+            // 1. 手動設定（items/*.json）の読み込み
             if let fileURLs = try? fm.contentsOfDirectory(
                 at: itemsDir,
                 includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles]
             ) {
-                let jsonFiles = fileURLs.filter { $0.pathExtension.lowercased() == "json" }
-                if !jsonFiles.isEmpty {
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .iso8601
-                    var items: [String: FolderItemSettings] = [:]
-                    var verifications: [String: InitialStereoVerificationRecord] = [:]
-                    var latestDate = Date.distantPast
-                    for fileURL in jsonFiles {
-                        guard let data = try? Data(contentsOf: fileURL),
-                              let rec = try? decoder.decode(LibraryItemRecord.self, from: data) else {
-                            continue
-                        }
-                        if rec.updatedAt > latestDate {
-                            latestDate = rec.updatedAt
-                        }
-                        if let s = rec.settings {
-                            items[rec.relKey] = s
-                        }
-                        if let v = rec.initialVerification {
-                            verifications[rec.relKey] = v
+                for fileURL in fileURLs where fileURL.pathExtension.lowercased() == "json" {
+                    guard let data = try? Data(contentsOf: fileURL),
+                          let rec = try? decoder.decode(LibraryItemRecord.self, from: data) else {
+                        continue
+                    }
+                    if rec.updatedAt > latestDate {
+                        latestDate = rec.updatedAt
+                    }
+                    if let s = rec.settings {
+                        items[rec.relKey] = s
+                        if s.autoOptimalShiftX != nil || s.autoMaskGuide != nil {
+                            legacySplitKeys.insert(rec.relKey)
                         }
                     }
-                    if !items.isEmpty || !verifications.isEmpty {
-                        return FolderSettingsDocument(
-                            version: 2,
-                            updatedAt: latestDate == .distantPast ? Date() : latestDate,
-                            items: items,
-                            initialVerifications: verifications.isEmpty ? nil : verifications
-                        )
+                    if let v = rec.initialVerification {
+                        verifications[rec.relKey] = v
+                        legacySplitKeys.insert(rec.relKey)
                     }
                 }
             }
 
-            // 既存の単一 ViewStereo_Settings.json（ライブラリ内旧形式 or 画像フォルダ直下）からの自動マイグレーション
+            // 2. 自動設定（auto/*.json）の読み込み（分離ファイル側を優先）
+            if let autoURLs = try? fm.contentsOfDirectory(
+                at: autoDir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) {
+                for fileURL in autoURLs where fileURL.pathExtension.lowercased() == "json" {
+                    guard let data = try? Data(contentsOf: fileURL),
+                          let rec = try? decoder.decode(LibraryAutoItemRecord.self, from: data) else {
+                        continue
+                    }
+                    if rec.updatedAt > latestDate {
+                        latestDate = rec.updatedAt
+                    }
+                    verifications[rec.relKey] = rec.initialVerification
+                }
+            }
+
+            // 旧 v1 形式（1ファイル混在）から v2 分離形式へ透過マイグレーション
+            if !legacySplitKeys.isEmpty {
+                for key in legacySplitKeys {
+                    try? saveItem(
+                        relKey: key,
+                        settings: items[key],
+                        initialVerification: verifications[key],
+                        in: folder
+                    )
+                }
+            }
+
+            if !items.isEmpty || !verifications.isEmpty {
+                return FolderSettingsDocument(
+                    version: 3,
+                    updatedAt: latestDate == .distantPast ? Date() : latestDate,
+                    items: items,
+                    initialVerifications: verifications.isEmpty ? nil : verifications
+                )
+            }
+
+            // 既存の単一 ViewStereo_Settings.json / ViewStereo_AutoSettings.json からの自動マイグレーション
             let centralSingleURL = lib.settingsFileURL(for: folder)
             let legacyURL = legacyFileURL(in: folder)
+            let legacyAutoURL = legacyAutoFileURL(in: folder)
             let sourceURL: URL? = fm.fileExists(atPath: centralSingleURL.path)
                 ? centralSingleURL
                 : (fm.fileExists(atPath: legacyURL.path) ? legacyURL : nil)
 
+            var migratedDoc: FolderSettingsDocument? = nil
             if let srcURL = sourceURL {
                 do {
                     let data = try Data(contentsOf: srcURL)
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .iso8601
-                    let doc = try decoder.decode(FolderSettingsDocument.self, from: data)
+                    migratedDoc = try decoder.decode(FolderSettingsDocument.self, from: data)
+                } catch {
+                    NSLog("[WorkspaceFolderSettings] Failed to migrate %@: %@", srcURL.path, error.localizedDescription)
+                }
+            }
+            if fm.fileExists(atPath: legacyAutoURL.path),
+               let autoData = try? Data(contentsOf: legacyAutoURL),
+               let autoDoc = try? decoder.decode(FolderAutoSettingsDocument.self, from: autoData) {
+                var base = migratedDoc ?? FolderSettingsDocument(version: 3, updatedAt: autoDoc.updatedAt, items: [:], initialVerifications: nil)
+                var mergedVer = base.initialVerifications ?? [:]
+                for (k, v) in autoDoc.initialVerifications {
+                    mergedVer[k] = v
+                }
+                base.initialVerifications = mergedVer
+                base.updatedAt = max(base.updatedAt, autoDoc.updatedAt)
+                migratedDoc = base
+            }
+            if let doc = migratedDoc {
+                do {
                     _ = try save(doc, to: folder)
-                    if srcURL == centralSingleURL {
+                    if sourceURL == centralSingleURL {
                         let backupURL = lib.migratedSettingsFileURL(for: folder)
                         try? fm.removeItem(at: backupURL)
                         try? fm.moveItem(at: centralSingleURL, to: backupURL)
                     }
                     return doc
                 } catch {
-                    NSLog("[WorkspaceFolderSettings] Failed to migrate %@: %@", srcURL.path, error.localizedDescription)
+                    NSLog("[WorkspaceFolderSettings] Failed to save migrated doc: %@", error.localizedDescription)
                 }
             }
             return nil
@@ -277,18 +363,47 @@ enum WorkspaceFolderSettingsStore {
 
         // 元フォルダ直下モード（useCentralLibrary == false）
         let url = legacyFileURL(in: folder)
+        let autoURL = legacyAutoFileURL(in: folder)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        var manualDoc: FolderSettingsDocument? = nil
         if fm.fileExists(atPath: url.path) {
             do {
                 let data = try Data(contentsOf: url)
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                return try decoder.decode(FolderSettingsDocument.self, from: data)
+                manualDoc = try decoder.decode(FolderSettingsDocument.self, from: data)
             } catch {
                 NSLog("[WorkspaceFolderSettings] Failed to load %@: %@", url.path, error.localizedDescription)
-                return nil
             }
         }
-        return nil
+
+        var autoDoc: FolderAutoSettingsDocument? = nil
+        if fm.fileExists(atPath: autoURL.path) {
+            do {
+                let data = try Data(contentsOf: autoURL)
+                autoDoc = try decoder.decode(FolderAutoSettingsDocument.self, from: data)
+            } catch {
+                NSLog("[WorkspaceFolderSettings] Failed to load %@: %@", autoURL.path, error.localizedDescription)
+            }
+        }
+
+        if manualDoc == nil && autoDoc == nil {
+            return nil
+        }
+
+        var mergedVerifications = manualDoc?.initialVerifications ?? [:]
+        if let autoVer = autoDoc?.initialVerifications {
+            for (k, v) in autoVer {
+                mergedVerifications[k] = v
+            }
+        }
+        let latest = max(manualDoc?.updatedAt ?? .distantPast, autoDoc?.updatedAt ?? .distantPast)
+        return FolderSettingsDocument(
+            version: 3,
+            updatedAt: latest == .distantPast ? Date() : latest,
+            items: manualDoc?.items ?? [:],
+            initialVerifications: mergedVerifications.isEmpty ? nil : mergedVerifications
+        )
     }
 
     static func saveItem(
@@ -301,63 +416,74 @@ enum WorkspaceFolderSettingsStore {
         let lib = ViewStereoLibraryManager.shared
         guard lib.useCentralLibrary else { return }
 
-        let fileURL = lib.itemSettingsFileURL(for: relKey, in: folder)
-        if settings == nil && initialVerification == nil {
-            try? FileManager.default.removeItem(at: fileURL)
-            return
-        }
-
-        let itemsDir = lib.settingsItemsDirectory(for: folder)
-        try FileManager.default.createDirectory(at: itemsDir, withIntermediateDirectories: true)
-
-        var existing: LibraryItemRecord? = nil
-        if let existingData = try? Data(contentsOf: fileURL) {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            existing = try? decoder.decode(LibraryItemRecord.self, from: existingData)
-        }
-
-        let mergedVerification = initialVerification ?? existing?.initialVerification
-        var mergedSettings = settings
-        if var s = mergedSettings {
-            let hasValidAutoShift = (s.autoOptimalShiftX.map { abs($0) > 1e-6 } ?? false)
-            if !hasValidAutoShift {
-                if let prev = existing?.settings?.autoOptimalShiftX, abs(prev) > 1e-6 {
-                    s.autoOptimalShiftX = prev
-                } else if let verShift = initialVerification?.autoWindowShiftX, abs(verShift) > 1e-6 {
-                    s.autoOptimalShiftX = verShift
-                } else if let prevVerShift = existing?.initialVerification?.autoWindowShiftX, abs(prevVerShift) > 1e-6 {
-                    s.autoOptimalShiftX = prevVerShift
-                }
-            }
-            if s.autoMaskGuide == nil {
-                s.autoMaskGuide = existing?.settings?.autoMaskGuide
-                    ?? initialVerification?.autoMaskGuide
-                    ?? existing?.initialVerification?.autoMaskGuide
-            }
-            mergedSettings = s
-        }
-
-        var resolvedFingerprint = fingerprint ?? existing?.fingerprint
-        if resolvedFingerprint == nil {
-            let sourceFileURL = folder.standardizedFileURL.appendingPathComponent(relKey, isDirectory: false)
-            resolvedFingerprint = ViewStereoLibraryManager.fastFingerprint(for: sourceFileURL)
-        }
-
-        let record = LibraryItemRecord(
-            version: 1,
-            relKey: relKey,
-            updatedAt: mergedSettings?.updatedAt ?? mergedVerification?.verifiedAt ?? Date(),
-            settings: mergedSettings,
-            initialVerification: mergedVerification,
-            fingerprint: resolvedFingerprint
-        )
+        let fm = FileManager.default
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(record)
-        try data.write(to: fileURL, options: [.atomic])
-        lib.recordFolderAccess(folder)
+
+        let sourceFileURL = folder.standardizedFileURL.appendingPathComponent(relKey, isDirectory: false)
+        var cachedFingerprint = fingerprint
+        func resolveFingerprint(existing: String?) -> String? {
+            if let fp = existing, !fp.isEmpty { return fp }
+            if let fp = cachedFingerprint, !fp.isEmpty { return fp }
+            cachedFingerprint = ViewStereoLibraryManager.fastFingerprint(for: sourceFileURL)
+            return cachedFingerprint
+        }
+
+        // 1. 手動設定ファイル（items/<itemHash>.json）の保存または削除
+        let manualFileURL = lib.itemSettingsFileURL(for: relKey, in: folder)
+        if let s = settings {
+            let itemsDir = lib.settingsItemsDirectory(for: folder)
+            try fm.createDirectory(at: itemsDir, withIntermediateDirectories: true)
+
+            var existingFP: String? = nil
+            if let existingData = try? Data(contentsOf: manualFileURL) {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                existingFP = (try? decoder.decode(LibraryItemRecord.self, from: existingData))?.fingerprint
+            }
+
+            let record = LibraryItemRecord(
+                version: 2,
+                relKey: relKey,
+                updatedAt: s.updatedAt,
+                settings: s.strippingAutoFields(),
+                initialVerification: nil,
+                fingerprint: resolveFingerprint(existing: existingFP)
+            )
+            let data = try encoder.encode(record)
+            try data.write(to: manualFileURL, options: [.atomic])
+        } else {
+            try? fm.removeItem(at: manualFileURL)
+        }
+
+        // 2. 自動設定ファイル（auto/<itemHash>.json）の保存（既存自動設定は nil 指定では消さない）
+        if let ver = initialVerification {
+            let autoDir = lib.settingsAutoDirectory(for: folder)
+            try fm.createDirectory(at: autoDir, withIntermediateDirectories: true)
+            let autoFileURL = lib.itemAutoSettingsFileURL(for: relKey, in: folder)
+
+            var existingFP: String? = nil
+            if let existingData = try? Data(contentsOf: autoFileURL) {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                existingFP = (try? decoder.decode(LibraryAutoItemRecord.self, from: existingData))?.fingerprint
+            }
+
+            let autoRecord = LibraryAutoItemRecord(
+                version: 1,
+                relKey: relKey,
+                updatedAt: ver.verifiedAt,
+                initialVerification: ver,
+                fingerprint: resolveFingerprint(existing: existingFP)
+            )
+            let data = try encoder.encode(autoRecord)
+            try data.write(to: autoFileURL, options: [.atomic])
+        }
+
+        if settings != nil || initialVerification != nil {
+            lib.recordFolderAccess(folder)
+        }
     }
 
     @discardableResult
@@ -382,18 +508,40 @@ enum WorkspaceFolderSettingsStore {
             return itemsDir
         }
 
-        let url = legacyFileURL(in: folder)
-        let parentDir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let fm = FileManager.default
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(document)
+
+        // 1. 手動設定ファイル（ViewStereo_Settings.json）
+        let url = legacyFileURL(in: folder)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let cleanItems = document.items.mapValues { $0.strippingAutoFields() }
+        let manualDoc = FolderSettingsDocument(
+            version: 3,
+            updatedAt: document.updatedAt,
+            items: cleanItems,
+            initialVerifications: nil
+        )
+        let data = try encoder.encode(manualDoc)
         try data.write(to: url, options: [.atomic])
+
+        // 2. 自動設定ファイル（ViewStereo_AutoSettings.json）
+        if let verifications = document.initialVerifications, !verifications.isEmpty {
+            let autoURL = legacyAutoFileURL(in: folder)
+            let autoDoc = FolderAutoSettingsDocument(
+                version: 1,
+                updatedAt: document.updatedAt,
+                initialVerifications: verifications
+            )
+            let autoData = try encoder.encode(autoDoc)
+            try autoData.write(to: autoURL, options: [.atomic])
+        }
+
         return url
     }
 
-    /// 中央ライブラリに保存されている指定フォルダの設定を、元フォルダ直下の ViewStereo_Settings.json へ逆書き出しする
+    /// 中央ライブラリに保存されている指定フォルダの設定を、元フォルダ直下の ViewStereo_Settings.json（手動）と ViewStereo_AutoSettings.json（自動）へ逆書き出しする
     @discardableResult
     static func exportPortableSettings(for folder: URL) throws -> (outputURL: URL, itemCount: Int) {
         let stdFolder = folder.standardizedFileURL
@@ -411,12 +559,32 @@ enum WorkspaceFolderSettingsStore {
                 userInfo: [NSLocalizedDescriptionKey: "No saved settings found in library for \(stdFolder.lastPathComponent)."]
             )
         }
-        let url = legacyFileURL(in: stdFolder)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(doc)
+
+        let url = legacyFileURL(in: stdFolder)
+        let cleanItems = doc.items.mapValues { $0.strippingAutoFields() }
+        let manualDoc = FolderSettingsDocument(
+            version: 3,
+            updatedAt: doc.updatedAt,
+            items: cleanItems,
+            initialVerifications: nil
+        )
+        let data = try encoder.encode(manualDoc)
         try data.write(to: url, options: [.atomic])
+
+        if let verifications = doc.initialVerifications, !verifications.isEmpty {
+            let autoURL = legacyAutoFileURL(in: stdFolder)
+            let autoDoc = FolderAutoSettingsDocument(
+                version: 1,
+                updatedAt: doc.updatedAt,
+                initialVerifications: verifications
+            )
+            let autoData = try encoder.encode(autoDoc)
+            try autoData.write(to: autoURL, options: [.atomic])
+        }
+
         return (url, doc.items.count)
     }
 }

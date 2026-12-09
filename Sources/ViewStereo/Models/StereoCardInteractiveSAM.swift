@@ -1116,6 +1116,7 @@ extension StereoCardSegmenter {
             maskWidth: maskW,
             maskHeight: maskH,
             skewAngleRad: theta,
+            autoDeskewAngleRad: mountContext.autoDeskewAngleRad,
             sampledCardRGB: mountContext.sampledCardRGB,
             archParams: smoothed.archParams,
             unmaskedLeftRGB: fullOutL,
