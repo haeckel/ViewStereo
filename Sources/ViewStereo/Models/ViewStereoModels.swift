@@ -1023,8 +1023,6 @@ final class ViewStereoViewModel: ObservableObject {
                 isSwapped = sw
                 pendingRestoredIsSwapped = sw
             }
-            captureActiveItemSettingsToFolderMap(force: true)
-            saveWorkspaceFolderSettings()
 
             if let exported {
                 statusMessage = "Updated mask & saved 3-class PNG: \(exported.maskURL.lastPathComponent)"
@@ -2687,7 +2685,6 @@ final class ViewStereoViewModel: ObservableObject {
                 return
             }
 
-            isProcessing = false
             statusMessage = res.isContainerStereo ? "Loaded Stereo Container (\(res.width)×\(res.height))" : "Loaded SBS (\(res.width)×\(res.height))"
             if cardTextMode == .ocrAuto, res.mountCtx != nil, restoredFolderSettings == nil {
                 if let root = currentFolderRootURL(),
@@ -2706,6 +2703,7 @@ final class ViewStereoViewModel: ObservableObject {
             let forceAutoAlign = pendingForceAutoAlignOnLoad
             pendingForceAutoAlignOnLoad = false
             if let loadedUnwrapped = loaded, let cMeta = loadedUnwrapped.cachedMeta {
+                isProcessing = false
                 isLoadedFromPreviewCache = true
                 alignedLeftRGB = loadedUnwrapped.left
                 alignedRightRGB = loadedUnwrapped.right
@@ -2742,6 +2740,7 @@ final class ViewStereoViewModel: ObservableObject {
                 isLoadedFromPreviewCache = false
                 runAutoAlignment()
             } else {
+                isProcessing = false
                 isLoadedFromPreviewCache = false
                 if let savedShift = pendingRestoredWindowShiftX {
                     windowShiftX = savedShift
@@ -2873,7 +2872,6 @@ final class ViewStereoViewModel: ObservableObject {
             originalTrueStereoAlignedL = nil
             originalTrueStereoAlignedR = nil
             clearDepthSynthesisCache()
-            isProcessing = false
             statusMessage = "Loaded L/R (\(lw)×\(lh))"
             appliedCardMountConfig = makeCardMountConfig()
             appliedRecipeConfig = currentRecipeConfig
@@ -2882,6 +2880,7 @@ final class ViewStereoViewModel: ObservableObject {
             if autoAlignOnLoad || forceAutoAlign {
                 runAutoAlignment()
             } else {
+                isProcessing = false
                 if let savedShift = pendingRestoredWindowShiftX {
                     windowShiftX = savedShift
                     pendingRestoredWindowShiftX = nil
@@ -3101,7 +3100,10 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func runAutoAlignment(preserveExistingWindowShift: Bool = false) {
-        guard let lRGB = rawLeftRGB, let rRGB = rawRightRGB else { return }
+        guard let lRGB = rawLeftRGB, let rRGB = rawRightRGB else {
+            isProcessing = false
+            return
+        }
         let w = imageWidth, h = imageHeight
         let useMask = usePersonMotionMask
         let useSaliency = useAttentionSaliency
@@ -6206,6 +6208,9 @@ final class ViewStereoViewModel: ObservableObject {
                 previewCroppedWidth = hydrated.out.prevCW
                 previewCroppedHeight = hydrated.out.prevCH
                 lastFullResShiftX = hydrated.out.windowDecision.optimalShiftX
+                if abs(autoOptimalShiftX) < 1e-4 {
+                    autoOptimalShiftX = hydrated.out.windowDecision.optimalShiftX
+                }
                 lastFullResRemoveNoise = removeNoise
                 windowShiftX = desiredShiftX
                 isLoadedFromPreviewCache = false

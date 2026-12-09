@@ -984,9 +984,9 @@ struct StereoCardWorkbenchView: View {
                 hasWindowViolation: session.hasWindowViolationRisk,
                 isAvailable: true,
                 compact: false,
-                onAutoOptimize: {
+                onAutoOptimize: abs(session.windowShiftX - session.autoOptimalShiftX) > 0.5 ? {
                     session.resetWindowShiftToAuto()
-                }
+                } : nil
             )
             .padding(.top, 4)
         }

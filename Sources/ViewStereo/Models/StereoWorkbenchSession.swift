@@ -214,6 +214,8 @@ final class StereoWorkbenchSession: ObservableObject {
             .sink { [weak self] newCtx in
                 guard let self, self.navigationTargetURL == nil else { return }
                 if newCtx != nil {
+                    // runAutoAlignment() 等の処理完了後に loadCurrentVMState() を走らせるため、処理中は完了を待つ
+                    guard !self.vm.isProcessing else { return }
                     self.isLoadingCard = false
                     self.statusBanner = nil
                     Task {
@@ -238,7 +240,7 @@ final class StereoWorkbenchSession: ObservableObject {
                     }
                 } else {
                     self.isLoadingCard = false
-                    if self.vm.currentMountContext != nil && self.renderedCardImage == nil {
+                    if self.vm.currentMountContext != nil && (self.renderedCardImage == nil || self.loadedImageURL != self.vm.leftURL) {
                         Task {
                             await self.loadCurrentVMState()
                         }
@@ -313,9 +315,18 @@ final class StereoWorkbenchSession: ObservableObject {
             .store(in: &cancellables)
 
         vm.$windowShiftX
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
                 guard let self, !self.isLoadingCard, !self.isResettingState, abs(self.windowShiftX - val) > 1e-4 else { return }
                 self.windowShiftX = val
+            }
+            .store(in: &cancellables)
+
+        vm.$autoOptimalShiftX
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] val in
+                guard let self, !self.isResettingState, abs(self.autoOptimalShiftX - val) > 1e-4 else { return }
+                self.autoOptimalShiftX = val
             }
             .store(in: &cancellables)
     }
@@ -447,6 +458,13 @@ final class StereoWorkbenchSession: ObservableObject {
             cacheStatusText = "SAM 2.1 Ready"
         } else {
             cacheStatusText = "SAM 2.1 Off"
+        }
+
+        // embedding 準備中に ViewModel 側の自動アライメントやウィンドウ値が確定した場合に備えて最新値を同期
+        if abs(windowShiftX - vm.windowShiftX) > 1e-4 || abs(autoOptimalShiftX - vm.autoOptimalShiftX) > 1e-4 {
+            windowShiftX = vm.windowShiftX
+            autoOptimalShiftX = vm.autoOptimalShiftX
+            initialWindowShiftX = vm.windowShiftX
         }
 
         let targetW = cache?.validW ?? max(64, ctx.maskWidth)
