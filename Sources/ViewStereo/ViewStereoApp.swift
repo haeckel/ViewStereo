@@ -10,7 +10,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.3.3",
+        fallbackVersion: "0.3.4",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -334,7 +334,7 @@ struct ViewStereoApp: App {
         Window("ViewStereo Help", id: "help") {
             HelpView(isJapanese: isJapanese, fallbackAppName: "ViewStereo")
         }
-        .defaultSize(width: 720, height: 560)
+        .defaultSize(width: 900, height: 680)
 
         // 3. アバウトウィンドウ
         Window("About ViewStereo", id: "about") {

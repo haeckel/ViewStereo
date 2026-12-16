@@ -2,40 +2,892 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<title>ViewStereo ヘルプ</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ViewStereo クイックリファレンス (v0.3.3)</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; background: #141417; color: #e5e5ea; line-height: 1.7; padding: 28px; max-width: 780px; margin: 0 auto; }
-  h1 { color: #f5a623; border-bottom: 1px solid #2c2c32; padding-bottom: 10px; }
-  h2 { color: #66ccff; margin-top: 28px; }
-  .card { background: #1e1e23; border: 1px solid #2e2e36; border-radius: 10px; padding: 16px; margin-top: 12px; }
-  code { background: #2c2c34; padding: 2px 6px; border-radius: 4px; font-family: "SF Mono", monospace; }
+  :root {
+    --bg: #0c0e13;
+    --bg-elev: #141821;
+    --bg-card: #171c27;
+    --bg-chip: rgba(255, 255, 255, 0.06);
+    --border: rgba(255, 255, 255, 0.09);
+    --border-amber: rgba(245, 166, 35, 0.35);
+    --text: #eef1f6;
+    --text-sub: #a9b2c1;
+    --text-muted: #788295;
+    --amber: #f5a623;
+    --amber-bright: #ffb84d;
+    --sky: #38bdf8;
+    --emerald: #10b981;
+    --red: #f87171;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    font-size: 13.5px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--amber-bright); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Sticky Top Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(12, 14, 19, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px 10px;
+  }
+
+  .topbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    max-width: 920px;
+    margin: 0 auto;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #f5a623, #d97706);
+    color: #0b0d11;
+    font-weight: 900;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .brand-title {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  .brand-title span { color: var(--amber); }
+
+  .ver-pill {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--amber-bright);
+    background: rgba(245, 166, 35, 0.14);
+    border: 1px solid var(--border-amber);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+
+  .online-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0b0d11;
+    background: var(--amber);
+    padding: 6px 12px;
+    border-radius: 8px;
+    white-space: nowrap;
+    transition: background 0.15s ease;
+  }
+  .online-btn:hover { background: var(--amber-bright); text-decoration: none; }
+
+  /* Search + Jump Nav */
+  .search-wrap {
+    max-width: 920px;
+    margin: 10px auto 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .search-box {
+    position: relative;
+    flex: 1;
+  }
+
+  .search-input {
+    width: 100%;
+    background: #141923;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 9px;
+    color: var(--text);
+    font-size: 13px;
+    padding: 8px 70px 8px 34px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .search-input:focus { border-color: var(--amber); }
+  .search-input::placeholder { color: var(--text-muted); }
+
+  .search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    font-size: 13px;
+    pointer-events: none;
+  }
+
+  .search-clear {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-sub);
+    border: none;
+    border-radius: 5px;
+    font-size: 11px;
+    padding: 2px 7px;
+    cursor: pointer;
+    display: none;
+  }
+  .search-clear.visible { display: inline-block; }
+
+  .search-status {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    min-width: 72px;
+    text-align: right;
+  }
+
+  .nav-chips {
+    max-width: 920px;
+    margin: 8px auto 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .chip {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-sub);
+    background: var(--bg-chip);
+    border: 1px solid var(--border);
+    padding: 3px 10px;
+    border-radius: 999px;
+    transition: all 0.15s ease;
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: var(--border-amber);
+    background: rgba(245, 166, 35, 0.12);
+    text-decoration: none;
+  }
+
+  /* Main Container */
+  main {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 18px 20px 44px;
+  }
+
+  section {
+    margin-bottom: 26px;
+    scroll-margin-top: 130px;
+  }
+
+  h2 {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sec-tag {
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--amber-bright);
+    background: rgba(245, 166, 35, 0.14);
+    padding: 2px 7px;
+    border-radius: 5px;
+  }
+
+  h3 {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--sky);
+    margin: 14px 0 6px;
+  }
+
+  p { color: var(--text-sub); margin-bottom: 8px; }
+
+  /* Cards & Grids */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 14px 16px;
+  }
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--amber-bright);
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .card ul { padding-left: 18px; color: var(--text-sub); }
+  .card li { margin-bottom: 5px; }
+  .card li strong { color: var(--text); }
+
+  /* Keyboard keys & code */
+  kbd {
+    display: inline-block;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text);
+    background: #232938;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    padding: 1px 6px;
+    line-height: 1.4;
+    vertical-align: middle;
+  }
+
+  code {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 12px;
+    color: #93c5fd;
+    background: rgba(56, 189, 248, 0.1);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    vertical-align: top;
+  }
+
+  th {
+    color: var(--text-muted);
+    font-weight: 700;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  td:first-child { white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+
+  /* Rescue Accordion */
+  details.rescue {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 8px;
+    overflow: hidden;
+  }
+
+  details.rescue[open] {
+    border-color: var(--border-amber);
+  }
+
+  details.rescue summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-weight: 700;
+    color: var(--text);
+    user-select: none;
+  }
+  details.rescue summary::-webkit-details-marker { display: none; }
+
+  .rescue-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .rescue-badge {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--amber-bright);
+    background: rgba(245, 166, 35, 0.15);
+    padding: 2px 7px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  .rescue-body {
+    padding: 0 14px 12px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding-top: 10px;
+    color: var(--text-sub);
+  }
+
+  .rescue-body ul, .rescue-body ol { padding-left: 18px; margin-top: 6px; }
+  .rescue-body li { margin-bottom: 4px; }
+  .rescue-body li strong { color: var(--text); }
+
+  /* SVG Figure */
+  .figure-box {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px;
+    margin-top: 8px;
+  }
+  .figure-box svg { width: 100%; height: auto; display: block; }
+  .figure-caption {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    text-align: center;
+    margin-top: 6px;
+  }
+
+  /* Online Guide Banner */
+  .online-banner {
+    background: linear-gradient(135deg, rgba(245, 166, 35, 0.14), rgba(56, 189, 248, 0.08));
+    border: 1px solid var(--border-amber);
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .online-banner h3 { margin: 0 0 4px; color: var(--amber-bright); font-size: 14px; }
+  .online-banner p { margin: 0; font-size: 12.5px; }
+
+  .hidden { display: none !important; }
+  .empty-state {
+    text-align: center;
+    padding: 36px 16px;
+    color: var(--text-muted);
+    display: none;
+  }
+  .empty-state.visible { display: block; }
 </style>
 </head>
 <body>
-  <h1>ViewStereo ヘルプ</h1>
-  <p><strong>ViewStereo（ビューステレオ）</strong> は、19世紀の歴史的ステレオカード（Stereoview / Stereograph）および現代のステレオ写真を、最先端のCore MLと数理幾何最適化によって自動検出・位置調整・ステレオウィンドウ調整し、高品位なデジタル写真（空間写真 / SBS / アナグリフ等）に復元・変換するスタジオアプリケーションです。</p>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <div class="brand-badge">V</div>
+        <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
+        <span class="ver-pill">v0.3.3</span>
+      </div>
+      <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
+    </div>
 
-  <h2>主な機能</h2>
-  <div class="card">
-    <ul>
-      <li><strong>ステレオカード自動検出・分割 (Card Segmentation)</strong>: 台紙付きステレオカードをドロップするだけで、Core ML（StereoCardSeg + SAM 2.1 Tiny）が左右の写真領域およびアーチ型（Arch-top）枠を高精度に認識・抽出します。</li>
-      <li><strong>7自由度対称ホモグラフィ最適化</strong>: 手貼りによる回転・スケール差・キーストーン・垂直視差を LAPACK <code>dposv_</code> ＋ IRLS でサブピクセル精度に完全解消します。</li>
-      <li><strong>インテリジェント・ステレオウィンドウ決定</strong>: 最前景（最近接被写体）を基準にステレオウィンドウを自動設定し、目への負担（網膜闘争・ウィンドウバイオレーション）を防止します。</li>
-      <li><strong>MAAIR 最大共通内接矩形</strong>: 幾何補正後の左右領域から有効領域を最大化した共通矩形を算出して自動トリミングします。</li>
-      <li><strong>ヴィンテージ復元 &amp; カラーマッチング</strong>: 左右レンズの露光差や経年褪色を自動補正し、自然な立体視を実現します。</li>
-      <li><strong>Apple Vision Pro 空間写真（Spatial Photo）出力</strong>: 最新の空間写真フォーマット（HEIC）やVR向けSBS、3Dモニター、アナグリフへワンクリック書き出しできます。</li>
-    </ul>
-  </div>
+    <div class="search-wrap">
+      <div class="search-box">
+        <span class="search-icon">🔍</span>
+        <input id="q" class="search-input" type="search" placeholder="キーワード検索（例: 赤スタンプ、湾曲、Workbench、ショートカット、ネガ、書き出し...）" autocomplete="off">
+        <button id="clearBtn" class="search-clear" type="button">クリア</button>
+      </div>
+      <div id="status" class="search-status">オフライン完結</div>
+    </div>
 
-  <h2>ショートカット</h2>
-  <div class="card">
-    <ul>
-      <li><code>⌘O</code>: ステレオカード画像、左右ペア画像、または SBS 画像を開く</li>
-      <li><code>⇧⌘A</code>: 自動カード検出・位置合わせ＆ウィンドウ決定を実行</li>
-      <li><code>X</code>: 左右スワップ</li>
-      <li><code>⌘1</code> / <code>⌘2</code> / <code>⌘3</code>: Alignment / Window / Export タブ切替</li>
-      <li><code>⇧⌘B</code>: フォルダ一括バッチ処理</li>
-    </ul>
-  </div>
+    <nav class="nav-chips" aria-label="セクション移動">
+      <a class="chip" href="#shortcuts">ショートカット</a>
+      <a class="chip" href="#rescue">5秒レスキュー</a>
+      <a class="chip" href="#map">画面構成図</a>
+      <a class="chip" href="#tabs">5タブ早見</a>
+      <a class="chip" href="#dewarp">湾曲平面化</a>
+      <a class="chip" href="#glossary">用語辞典</a>
+    </nav>
+  </header>
+
+  <main>
+    <div id="emptyState" class="empty-state">
+      該当する項目が見つかりませんでした。別のキーワードで検索するか、右上の「オンラインマニュアル」をご参照ください。
+    </div>
+
+    <!-- 1. SHORTCUTS -->
+    <section id="shortcuts" data-section>
+      <h2><span class="sec-tag">Quick Keys</span> キーボードショートカット早見表</h2>
+      <div class="grid-2">
+        <div class="card" data-searchable>
+          <div class="card-title">ファイル・処理・書き出し</div>
+          <table>
+            <tbody>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>O</kbd></td><td>画像を開く（ステレオカード / L・Rペア / 2D写真・動画）</td></tr>
+              <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd></td><td>作業フォルダを開く（左ファイルブラウザへ読込）</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>N</kbd></td><td>新規セッションを開始</td></tr>
+              <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>A</kbd></td><td>自動カード検出・7-DoF 整準＆ウィンドウ決定を実行</td></tr>
+              <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>B</kbd></td><td>選択項目 / フォルダを一括バッチ処理</td></tr>
+              <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd></td><td>選択中のステレオ画像を検証</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>S</kbd></td><td>調整を保存（<code>.vstereo</code> / ライブラリ設定）</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>E</kbd> / <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>E</kbd></td><td>書き出しダイアログ / 出力フォルダへクイック書き出し</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>Z</kbd> / <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Z</kbd></td><td>取り消す (Undo) / やり直す (Redo)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card" data-searchable>
+          <div class="card-title">表示モード・パネル・操作</div>
+          <table>
+            <tbody>
+              <tr data-searchable><td><kbd>X</kbd></td><td>左右画像スワップ（L ⇄ R 入れ替え）</td></tr>
+              <tr data-searchable><td><kbd>I</kbd></td><td>ネガ / ポジ反転（ガラス乾板ネガ用）</td></tr>
+              <tr data-searchable><td><kbd>L</kbd> or <kbd>G</kbd> / <kbd>E</kbd> or <kbd>D</kbd></td><td>ライブラリーモード / 編集モード切替</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>1</kbd> 〜 <kbd>⌘</kbd> <kbd>8</kbd></td><td>表示切替（1:StereoView / 2:SBS / 3:LR・RL / 4:Dubois / 5:Color / 6:Gray / 7:Polarized / 8:2D）</td></tr>
+              <tr data-searchable><td><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>1</kbd> 〜 <kbd>5</kbd></td><td>右インスペクターのタブ 0（基本）〜 4（出力）へ移動</td></tr>
+              <tr data-searchable><td><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>L</kbd> / <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>0</kbd></td><td>左ブラウザ表示切替 / 右インスペクター表示切替</td></tr>
+              <tr data-searchable><td><kbd>←</kbd> / <kbd>→</kbd> / <kbd>Space</kbd></td><td>前後の画像へ移動 / 動画の再生・一時停止</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>A</kbd> / <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>A</kbd></td><td>ブラウザ内の全選択 / 選択解除</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>,</kbd> / <kbd>⌘</kbd> <kbd>?</kbd></td><td>設定（AIモデル・ライブラリ） / このヘルプ</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 12px;" data-searchable>
+        <div class="card-title">StereoCard Workbench（<kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>M</kbd>）内ショートカット</div>
+        <table>
+          <tbody>
+            <tr data-searchable><td><kbd>⌘</kbd> <kbd>↩</kbd> / <kbd>Esc</kbd></td><td>変更を適用して閉じる / 破棄して閉じる</td></tr>
+            <tr data-searchable><td><kbd>Space</kbd> / <kbd>V</kbd></td><td>オーバーレイ・白背景切替 / Anaglyph・SBS 切替</td></tr>
+            <tr data-searchable><td><kbd>G</kbd> / <kbd>D</kbd></td><td>ガイド調整・SAM 点補正切替 / ダイレクトガイドマスク</td></tr>
+            <tr data-searchable><td><kbd>←</kbd> / <kbd>→</kbd></td><td>ステレオウィンドウ微調整 ±1px（<kbd>⇧</kbd> 併用で ±5px）</td></tr>
+            <tr data-searchable><td><kbd>⌘</kbd> <kbd>←</kbd> / <kbd>⌘</kbd> <kbd>→</kbd></td><td>Workbench を開いたまま前後の画像へ移動</td></tr>
+            <tr data-searchable><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>B</kbd></td><td>マスク編集中：追加点 / 除外点 / 背景（白・通常）切替</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. 5-SECOND RESCUE -->
+    <section id="rescue" data-section>
+      <h2><span class="sec-tag">Rescue</span> 症状別 5秒レスキューガイド</h2>
+
+      <details class="rescue" open data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">逆立体</span>立体感が逆（手前が奥に凹み、奥が飛び出して）に見える</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li><strong>即効解決：</strong> <kbd>X</kbd> キーを1回押して左右を入れ替えます（ステレオウィンドウも自動再計算されます）。</li>
+            <li><strong>自動化：</strong> 設定（<kbd>⌘</kbd><kbd>,</kbd>）＞「Auto-Swap Reversed Stereo」をオンにすると読み込み時に自動修正します。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">枠ズレ</span>ステレオカードの切り抜きがズレた／黒線・アーチが不自然</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li><strong>Workbench を開く：</strong> <kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd> で専用ウィンドウを開きます。</li>
+            <li><strong>SAM 2.1 / SAM 3 クリック補正：</strong> マスク編集モードで残したい写真側をクリック（追加 <kbd>1</kbd>）、余分な台紙をクリック（除外 <kbd>2</kbd>）すると輪郭を再計算します。</li>
+            <li><strong>楕円・上下角丸カード：</strong> ガイド調整の「上アーチ」「下角丸（最大 50%）」スライダーで微調整できます。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">ネガ原版</span>ガラス乾板ネガで白黒が反転している</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li><kbd>I</kbd> キーで即座にポジ反転できます。反転した状態でそのまま退色復元（Tab 2）や AI 彩色（Tab 3）も適用可能です。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">目の疲れ</span>画面端で被写体が切れている・飛び出しすぎて目が疲れる</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <p><strong>Tab 0 ＞ STEREO WINDOW</strong> の <strong>Auto</strong> を押すか、<code>Horizontal Shift</code> を動かして Depth Budget メーターが<strong>緑色（快適域）</strong>に入る位置へ合わせます。</p>
+          <div class="figure-box">
+            <svg viewBox="0 0 840 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ウィンドウバイオレーションとDepth Budgetの図解">
+              <rect width="840" height="210" rx="10" fill="#0A0C10"/>
+              <rect x="16" y="16" width="388" height="178" rx="9" fill="#181214" stroke="#EF4444" stroke-opacity="0.5"/>
+              <text x="34" y="42" fill="#FCA5A5" font-size="13" font-weight="800" font-family="sans-serif">✕ 悪い例：手前の被写体が画面端で切れている</text>
+              <rect x="44" y="58" width="332" height="92" rx="6" fill="#0B0D11" stroke="rgba(255,255,255,0.2)"/>
+              <circle cx="50" cy="104" r="22" fill="#EF4444" fill-opacity="0.45" stroke="#EF4444"/>
+              <text x="82" y="100" fill="#FCA5A5" font-size="11.5" font-family="sans-serif">手前（+飛び出し）なのに端で切れて</text>
+              <text x="82" y="116" fill="#FCA5A5" font-size="11.5" font-family="sans-serif">脳が奥行きの矛盾を感じる</text>
+              <text x="34" y="176" fill="#FCA5A5" font-size="11.5" font-weight="700" font-family="sans-serif">Depth Budget：赤色警告（許容視差オーバー）</text>
+
+              <rect x="436" y="16" width="388" height="178" rx="9" fill="#101A16" stroke="#10B981" stroke-opacity="0.5"/>
+              <text x="454" y="42" fill="#6EE7B7" font-size="13" font-weight="800" font-family="sans-serif">◯ 良い例：窓枠を一番手前に合わせる</text>
+              <rect x="464" y="58" width="332" height="92" rx="6" fill="#0B0D11" stroke="rgba(255,255,255,0.2)"/>
+              <circle cx="508" cy="104" r="22" fill="#10B981" fill-opacity="0.35" stroke="#10B981"/>
+              <text x="542" y="100" fill="#6EE7B7" font-size="11.5" font-family="sans-serif">Horizontal Shift で窓の奥へ収めると</text>
+              <text x="542" y="116" fill="#6EE7B7" font-size="11.5" font-family="sans-serif">窓から景色を覗くように快適に見える</text>
+              <text x="454" y="176" fill="#6EE7B7" font-size="11.5" font-weight="700" font-family="sans-serif">Depth Budget：緑色（パーシバルの快適域）</text>
+            </svg>
+          </div>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">片側損傷</span>片側の写真だけ破れ・大きなシミ・強いピンボケがある</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li><strong>片目サルベージ（Single-Eye Depth 3D）：</strong> キャンバス上の警告バナーまたは Tab 0 の <code>Stereo Source</code> から <code>Left Depth 3D</code> / <code>Right Depth 3D</code> を選ぶと、綺麗な片側の画像だけから AI が立体ペアを再合成します。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">赤スタンプ・退色</span>赤スタンプ印を消したい／黄ばみ・ピンボケ・モノクロを復元したい</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li><strong>赤スタンプ除去（Tab 2 / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>3</kbd>）：</strong> 赤い検印を自動検出し、反対眼の実写テクスチャから非破壊で自然修復します（手彩色ドレス等を誤爆しない整合性チェック付き）。</li>
+            <li><strong>退色・ピンボケ（Tab 2）：</strong> <code>Auto-Level</code>・<code>CLAHE</code>・<code>NAFNet AI光学デブラー</code> をオンにします。</li>
+            <li><strong>カラー化（Tab 3 / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>4</kbd>）：</strong> <code>1890s 明治手彩色風</code> または <code>AI ナチュラルカラー化</code> を選択します。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="rescue" data-searchable>
+        <summary><span class="rescue-left"><span class="rescue-badge">湾曲・反り</span>湾曲マウントや経年反りで歪んでいる／中央が鼓型にくびれる</span><span>▾</span></summary>
+        <div class="rescue-body">
+          <ul>
+            <li>物理的に押し潰さず、そのまま正面撮影・スキャンして <strong>Workbench（<kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>）＞「1. 幾何・湾曲」</strong> で非破壊平面化します（詳細は下の「湾曲平面化」参照）。</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <!-- 3. WORKSPACE MAP -->
+    <section id="map" data-section>
+      <h2><span class="sec-tag">Layout</span> 画面構成マップ（3ペイン ＋ 5タブ）</h2>
+      <div class="figure-box" data-searchable>
+        <svg viewBox="0 0 920 450" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ViewStereo 3ペイン画面構成図">
+          <rect width="920" height="450" rx="12" fill="#0A0C10"/>
+          <rect x="12" y="12" width="896" height="42" rx="9" fill="#151922" stroke="rgba(255,255,255,0.1)"/>
+          <circle cx="34" cy="33" r="5" fill="#EF4444"/>
+          <circle cx="50" cy="33" r="5" fill="#F5A623"/>
+          <circle cx="66" cy="33" r="5" fill="#10B981"/>
+          <rect x="106" y="20" width="168" height="26" rx="6" fill="rgba(245,166,35,0.16)" stroke="#F5A623"/>
+          <text x="190" y="37" fill="#FFB84D" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">モード: ステレオ修復 / 2D→3D</text>
+          <rect x="298" y="20" width="328" height="26" rx="6" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.1)"/>
+          <text x="462" y="37" fill="#C2C8D1" font-size="11" text-anchor="middle" font-family="sans-serif">表示切替 (⌘1〜⌘8): StereoView | SBS | Dubois | 2D</text>
+          <rect x="646" y="20" width="120" height="26" rx="6" fill="rgba(56,189,248,0.14)" stroke="rgba(56,189,248,0.4)"/>
+          <text x="706" y="37" fill="#7DD3FC" font-size="11" font-weight="700" text-anchor="middle" font-family="sans-serif">Workbench ⌥⌘M</text>
+          <rect x="778" y="20" width="118" height="26" rx="6" fill="#F5A623"/>
+          <text x="837" y="37" fill="#0B0D11" font-size="11.5" font-weight="800" text-anchor="middle" font-family="sans-serif">書き出し ⌘E / 配信</text>
+
+          <rect x="12" y="64" width="190" height="374" rx="9" fill="#12161E" stroke="rgba(255,255,255,0.1)"/>
+          <text x="26" y="88" fill="#FFB84D" font-size="12" font-weight="700" font-family="sans-serif">① 左ペイン (⌥⌘L)</text>
+          <text x="26" y="105" fill="#8C96A5" font-size="10.5" font-family="sans-serif">ツリーブラウザ &amp; OCR検索</text>
+          <rect x="24" y="116" width="166" height="24" rx="6" fill="#0A0C10" stroke="rgba(255,255,255,0.12)"/>
+          <text x="34" y="132" fill="#8C96A5" font-size="10.5" font-family="sans-serif">🔍 タイトル / OCR検索...</text>
+          <rect x="24" y="150" width="166" height="32" rx="6" fill="rgba(245,166,35,0.16)" stroke="rgba(245,166,35,0.45)"/>
+          <text x="34" y="170" fill="#fff" font-size="11" font-weight="600" font-family="sans-serif">✓ card_01_geisha.jpg</text>
+          <rect x="24" y="190" width="166" height="32" rx="6" fill="rgba(255,255,255,0.03)"/>
+          <text x="34" y="210" fill="#C2C8D1" font-size="11" font-family="sans-serif">⚠️ card_02_arch.jpg</text>
+          <rect x="24" y="230" width="166" height="32" rx="6" fill="rgba(255,255,255,0.03)"/>
+          <text x="34" y="250" fill="#C2C8D1" font-size="11" font-family="sans-serif">✓ pair_03_L / _R</text>
+          <rect x="24" y="270" width="166" height="32" rx="6" fill="rgba(255,255,255,0.03)"/>
+          <text x="34" y="290" fill="#C2C8D1" font-size="11" font-family="sans-serif">🎬 trip_2d_video.mov</text>
+          <text x="26" y="336" fill="#8C96A5" font-size="10" font-family="sans-serif">L/G: ライブラリ表示</text>
+          <text x="26" y="354" fill="#8C96A5" font-size="10" font-family="sans-serif">E/D: 編集モード</text>
+
+          <rect x="212" y="64" width="444" height="374" rx="9" fill="#0F131A" stroke="rgba(255,255,255,0.1)"/>
+          <text x="230" y="88" fill="#FFB84D" font-size="12" font-weight="700" font-family="sans-serif">② 中央：リアルタイム・ステレオキャンバス</text>
+          <rect x="242" y="104" width="384" height="214" rx="10" fill="#231D15" stroke="rgba(245,166,35,0.35)"/>
+          <path d="M 262 300 L 262 146 Q 262 122 342 122 Q 422 122 422 146 L 422 300 Z" fill="#3B3124" stroke="#F5A623" stroke-opacity="0.5"/>
+          <path d="M 442 300 L 442 146 Q 442 122 522 122 Q 602 122 602 146 L 602 300 Z" fill="#3B3124" stroke="#F5A623" stroke-opacity="0.5"/>
+          <text x="342" y="216" fill="#FDE68A" font-size="13" font-weight="700" text-anchor="middle" font-family="sans-serif">LEFT (L)</text>
+          <text x="522" y="216" fill="#FDE68A" font-size="13" font-weight="700" text-anchor="middle" font-family="sans-serif">RIGHT (R)</text>
+          <rect x="242" y="330" width="384" height="44" rx="8" fill="#161B24" stroke="rgba(255,255,255,0.1)"/>
+          <text x="256" y="348" fill="#C2C8D1" font-size="10.5" font-weight="700" font-family="sans-serif">Stereo Depth Budget メーター</text>
+          <rect x="256" y="356" width="356" height="8" rx="4" fill="#0B0D11"/>
+          <rect x="330" y="356" width="190" height="8" rx="4" fill="#10B981"/>
+          <circle cx="425" cy="360" r="5" fill="#FFB84D"/>
+          <rect x="242" y="384" width="384" height="40" rx="8" fill="#151922" stroke="rgba(255,255,255,0.08)"/>
+          <text x="434" y="408" fill="#C2C8D1" font-size="11" text-anchor="middle" font-family="sans-serif">X: 左右スワップ | I: ネガ反転 | Auto 整準 (⇧⌘A)</text>
+
+          <rect x="666" y="64" width="242" height="374" rx="9" fill="#12161E" stroke="rgba(255,255,255,0.1)"/>
+          <text x="682" y="88" fill="#FFB84D" font-size="12" font-weight="700" font-family="sans-serif">③ 右ペイン：5タブ (⌥⌘1〜5)</text>
+          <rect x="678" y="102" width="42" height="24" rx="5" fill="#F5A623"/>
+          <text x="699" y="118" fill="#0B0D11" font-size="10" font-weight="800" text-anchor="middle" font-family="sans-serif">0 基本</text>
+          <rect x="723" y="102" width="42" height="24" rx="5" fill="rgba(255,255,255,0.06)"/>
+          <text x="744" y="118" fill="#C2C8D1" font-size="10" text-anchor="middle" font-family="sans-serif">1 台紙</text>
+          <rect x="768" y="102" width="42" height="24" rx="5" fill="rgba(255,255,255,0.06)"/>
+          <text x="789" y="118" fill="#C2C8D1" font-size="10" text-anchor="middle" font-family="sans-serif">2 復元</text>
+          <rect x="813" y="102" width="42" height="24" rx="5" fill="rgba(255,255,255,0.06)"/>
+          <text x="834" y="118" fill="#C2C8D1" font-size="10" text-anchor="middle" font-family="sans-serif">3 彩色</text>
+          <rect x="858" y="102" width="42" height="24" rx="5" fill="rgba(255,255,255,0.06)"/>
+          <text x="879" y="118" fill="#C2C8D1" font-size="10" text-anchor="middle" font-family="sans-serif">4 出力</text>
+
+          <rect x="678" y="138" width="218" height="60" rx="7" fill="#181C24" stroke="rgba(255,255,255,0.08)"/>
+          <text x="690" y="158" fill="#fff" font-size="11" font-weight="700" font-family="sans-serif">Card Detection &amp; 7-DoF</text>
+          <text x="690" y="177" fill="#8C96A5" font-size="10" font-family="sans-serif">Crop Inner / Keep Arch / Off</text>
+          <rect x="678" y="208" width="218" height="68" rx="7" fill="#181C24" stroke="rgba(255,255,255,0.08)"/>
+          <text x="690" y="228" fill="#fff" font-size="11" font-weight="700" font-family="sans-serif">Stereo Window (奥行き位置)</text>
+          <rect x="690" y="242" width="194" height="6" rx="3" fill="#0B0D11"/>
+          <rect x="690" y="242" width="110" height="6" rx="3" fill="#F5A623"/>
+          <text x="690" y="264" fill="#8C96A5" font-size="10" font-family="sans-serif">Auto最適化 / Horizontal Shift</text>
+          <rect x="678" y="286" width="218" height="136" rx="7" fill="#181C24" stroke="rgba(255,255,255,0.08)"/>
+          <text x="690" y="308" fill="#FFB84D" font-size="11" font-weight="700" font-family="sans-serif">保存と次工程</text>
+          <text x="690" y="328" fill="#C2C8D1" font-size="10.5" font-family="sans-serif">• ⌘S : .vstereo 非破壊保存</text>
+          <text x="690" y="348" fill="#C2C8D1" font-size="10.5" font-family="sans-serif">• ⌘E / ⇧⌘E : 書出 / クイック書出</text>
+          <text x="690" y="368" fill="#C2C8D1" font-size="10.5" font-family="sans-serif">• ⇧⌘B : フォルダ一括書き出し</text>
+          <text x="690" y="388" fill="#C2C8D1" font-size="10.5" font-family="sans-serif">• 写真アプリ / Send to Studio</text>
+        </svg>
+        <div class="figure-caption">右インスペクターは「Tab 0 → Tab 4」の順に左から進めるだけで完成する設計です</div>
+      </div>
+    </section>
+
+    <!-- 4. 5 TABS REFERENCE -->
+    <section id="tabs" data-section>
+      <h2><span class="sec-tag">Inspector</span> 5タブ・インスペクター早見リファレンス</h2>
+      <div class="grid-2">
+        <div class="card" data-searchable>
+          <div class="card-title">Tab 0：基本・検出・7-DoF / 2D→3D <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>1</kbd></span></div>
+          <ul>
+            <li><strong>Card Mode：</strong> <code>Crop Inner</code>（MAAIR 矩形切抜・推奨）/ <code>Keep Arch (Black)</code>（アーチ枠保持）/ <code>Off</code>（SBS・現代ペア用）。</li>
+            <li><strong>3段階カスケード解析：</strong> Core ML（<code>StereoCardSeg</code> + <code>SAM 2.1 Tiny</code> / オンデマンド <code>SAM 3</code>）＋ LAPACK <code>dposv_</code> &amp; IRLS による 7-DoF 整準。</li>
+            <li><strong>入力オーバーライド：</strong> <code>Auto</code> / <code>Force Stereo</code> / <code>Force 2D → 3D</code>、既存 SBS 動画からの片眼抽出サルベージ対応。</li>
+            <li><strong>Cha-Cha 人物動体マスク：</strong> 時間差撮影で動いた人物を自動マスクして背景基準で整準。</li>
+          </ul>
+        </div>
+
+        <div class="card" data-searchable>
+          <div class="card-title">Tab 1：デジタル・リマウント &amp; OCR <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
+          <ul>
+            <li><strong>表示切替：</strong> <kbd>⌘</kbd><kbd>1</kbd>（StereoView）でリマウント結果をリアルタイム確認。</li>
+            <li><strong>時代別台紙プリセット（8種）：</strong> Original / Auto Sample / 1900s Keystone Dark / 1880s Buff / 1870s Terracotta・Victorian Green / 1860s Chrome Yellow / 1850s Ivory。</li>
+            <li><strong>物理仕様：</strong> Standard (7×3.5 in) / Cabinet / Imperial、印画カット（Arched Top / Rounded / Square）。</li>
+            <li><strong>2パス Vision OCR：</strong> タイトルや出版社クレジットを抽出し活版風再印字＋EXIF/IPTC 埋込。</li>
+          </ul>
+        </div>
+
+        <div class="card" data-searchable>
+          <div class="card-title">Tab 2：退色復元・赤スタンプ・AIデブラー <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>3</kbd></span></div>
+          <ul>
+            <li><strong>Auto Color Match：</strong> 左右レンズの露出・色温度差を自動整合（Left / Right Ref）。</li>
+            <li><strong>片側ノイズ＆赤スタンプ自動修復：</strong> 片側だけのゴミ・傷や赤い検印を反対眼の実写テクスチャから非破壊修復。</li>
+            <li><strong>階調復元：</strong> 鶏卵紙セピア・Warm Silver 等のプリントトーン、<code>Auto-Level</code>、<code>CLAHE</code>。</li>
+            <li><strong>AI光学デブラー（NAFNet）：</strong> オフライン鮮鋭化＋<code>Texture Protection</code> で木葉のチラつきを抑制。</li>
+          </ul>
+        </div>
+
+        <div class="card" data-searchable>
+          <div class="card-title">Tab 3：手彩色風・AI カラー化 <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>4</kbd></span></div>
+          <ul>
+            <li><strong>1890s 明治手彩色風（透明水彩）：</strong> 横浜写真などの古写真らしい淡く上品な彩色。</li>
+            <li><strong>AI ナチュラルカラー化：</strong> 内蔵 Core ML（StereoColorizer）で左右整合性を保ちつつフルカラー化。</li>
+            <li><strong>既存手彩色の左右色ムラ同期：</strong> 元から手彩色されたカードの左右の色ズレを調和。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 12px;" data-searchable>
+        <div class="card-title">Tab 4：書き出し・集中ライブラリ・他スタジオ連携 <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>5</kbd></span></div>
+        <ul>
+          <li><strong>静止画（11形式）：</strong> <code>Spatial Photo (HEIC)</code>、<code>StereoView Card</code>、<code>SBS</code>、<code>LR/RL</code>、<code>Separate L/R</code>、<code>Dubois / Color / Gray Anaglyph</code>、<code>Polarized</code>、<code>MPO</code>、<code>2D</code>。</li>
+          <li><strong>動画 2D→3D（10形式）：</strong> Apple Depth Pro 2 Stateful + Metal DIBR で <code>Spatial Video (MV-HEVC .mov)</code>、<code>Full/Half SBS</code>、各種アナグリフ等へ出力。</li>
+          <li><strong>完全非破壊管理：</strong> 調整とキャッシュは集中ライブラリ（<code>~/Pictures/ViewStereo Library.vslib</code>）や <code>.vstereo</code> に保存され、元画像は一切上書きされません。</li>
+          <li><strong>連携機能：</strong> ツールバーから macOS「写真」アプリへ空間配信、<code>File ＞ Send to Studio</code> で <strong>SplatStereo / DepthStereo / PanorStereo</strong> へ直接連携。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 5. CURVED MOUNT DEWARP -->
+    <section id="dewarp" data-section>
+      <h2><span class="sec-tag">v0.3.3</span> 湾曲マウント・経年反りの非破壊平面化</h2>
+      <div class="card" data-searchable>
+        <p><strong>Workbench（<kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>）＞「1. 幾何・湾曲」＞「湾曲・平面化」</strong> で、脆弱な原版を押し潰さずに 3D 円筒面等弧長モデルで平面展開します。</p>
+        <table>
+          <thead>
+            <tr><th>湾曲タイプ</th><th>見た目の特徴</th><th>湾曲軸</th><th>標準プリセット / スライダー</th></tr>
+          </thead>
+          <tbody>
+            <tr data-searchable>
+              <td><strong>湾曲マウント型</strong></td>
+              <td>左右端が奥（または手前）に反り、上下辺が弧を描く</td>
+              <td><code>左右</code></td>
+              <td><code>16° 標準</code> / <code>22° 強</code>・左右湾曲角・上辺/下辺湾曲</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>経年劣化・短辺湾曲型</strong></td>
+              <td>短辺（縦辺）が写真面側へ凹み、中央がくびれる鼓型歪み</td>
+              <td><code>上下</code></td>
+              <td><code>10° 標準</code> / <code>15° 強</code>・垂直湾曲角・左辺/右辺湾曲</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
+      </div>
+    </section>
+
+    <!-- 6. GLOSSARY -->
+    <section id="glossary" data-section>
+      <h2><span class="sec-tag">Glossary</span> 立体視・ViewStereo 用語ミニ辞典</h2>
+      <div class="card" data-searchable>
+        <table>
+          <tbody>
+            <tr data-searchable><td><strong>ステレオカード (Stereoview)</strong></td><td>19世紀〜20世紀初頭に流行した、左右2枚の写真を厚紙台紙に貼った立体写真カード。</td></tr>
+            <tr data-searchable><td><strong>垂直視差 (Vertical Disparity)</strong></td><td>左右の写真の上下ズレ。目の疲れ・頭痛の最大原因で、7-DoF 整準でサブピクセル精度に解消します。</td></tr>
+            <tr data-searchable><td><strong>ステレオウィンドウ</strong></td><td>写真の「枠」が空間のどの奥行きにあるか。一番手前の被写体より前に枠を置くと快適に立体視できます。</td></tr>
+            <tr data-searchable><td><strong>Depth Budget</strong></td><td>人間工学（パーシバルの快適域）に基づく許容視差ゲージ。緑色に収まる範囲が目に優しい目安です。</td></tr>
+            <tr data-searchable><td><strong>MAAIR</strong></td><td>幾何補正後の回転領域から、黒い余白を一切含まない最大面積の内接矩形を自動算出して切り抜く手法。</td></tr>
+            <tr data-searchable><td><strong>Dubois アナグリフ</strong></td><td>赤青メガネ用の色分離方式。通常のアナグリフよりカラー写真の色味を自然に保ちます。</td></tr>
+            <tr data-searchable><td><strong>MV-HEVC</strong></td><td>Apple Vision Pro や iOS で標準採用されている空間写真・空間ビデオの立体メディア規格。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ONLINE MANUAL BRIDGE -->
+    <div class="online-banner">
+      <div>
+        <h3>スクリーンショット付きチュートリアル・最新情報はこちら</h3>
+        <p>初回セットアップ、AI 深度モデルの選び方、3つの実践チュートリアル、アーカイブ活用ガイド、最新 FAQ はオンラインマニュアルでご覧いただけます。</p>
+      </div>
+      <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアルを開く ↗</a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const input = document.getElementById('q');
+      const clearBtn = document.getElementById('clearBtn');
+      const status = document.getElementById('status');
+      const emptyState = document.getElementById('emptyState');
+      const sections = Array.from(document.querySelectorAll('[data-section]'));
+      const rescues = Array.from(document.querySelectorAll('details.rescue'));
+
+      function applyFilter() {
+        const raw = input.value.trim();
+        const terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
+        clearBtn.classList.toggle('visible', raw.length > 0);
+
+        if (terms.length === 0) {
+          document.querySelectorAll('[data-searchable]').forEach(el => el.classList.remove('hidden'));
+          sections.forEach(sec => sec.classList.remove('hidden'));
+          emptyState.classList.remove('visible');
+          status.textContent = 'オフライン完結';
+          return;
+        }
+
+        let totalMatches = 0;
+
+        sections.forEach(sec => {
+          let secMatches = 0;
+          const rows = Array.from(sec.querySelectorAll('tr[data-searchable]'));
+          const details = Array.from(sec.querySelectorAll('details[data-searchable]'));
+          const cards = Array.from(sec.querySelectorAll('.card[data-searchable], .figure-box[data-searchable]'));
+
+          if (rows.length > 0) {
+            cards.forEach(card => {
+              const cardRows = Array.from(card.querySelectorAll('tr[data-searchable]'));
+              if (cardRows.length === 0) {
+                const text = card.textContent.toLowerCase();
+                const hit = terms.every(t => text.includes(t));
+                card.classList.toggle('hidden', !hit);
+                if (hit) secMatches++;
+                return;
+              }
+              const cardHeader = (card.querySelector('.card-title')?.textContent || '').toLowerCase();
+              const headerHit = terms.every(t => cardHeader.includes(t));
+              let rowHits = 0;
+              cardRows.forEach(tr => {
+                const text = (tr.textContent + ' ' + cardHeader).toLowerCase();
+                const hit = headerHit || terms.every(t => text.includes(t));
+                tr.classList.toggle('hidden', !hit);
+                if (hit) rowHits++;
+              });
+              card.classList.toggle('hidden', rowHits === 0);
+              secMatches += rowHits;
+            });
+          } else if (details.length > 0) {
+            details.forEach(d => {
+              const text = d.textContent.toLowerCase();
+              const hit = terms.every(t => text.includes(t));
+              d.classList.toggle('hidden', !hit);
+              if (hit) {
+                d.open = true;
+                secMatches++;
+              }
+            });
+          } else {
+            cards.forEach(card => {
+              const text = card.textContent.toLowerCase();
+              const hit = terms.every(t => text.includes(t));
+              card.classList.toggle('hidden', !hit);
+              if (hit) secMatches++;
+            });
+          }
+
+          sec.classList.toggle('hidden', secMatches === 0);
+          totalMatches += secMatches;
+        });
+
+        status.textContent = totalMatches + ' 件ヒット';
+        emptyState.classList.toggle('visible', totalMatches === 0);
+      }
+
+      input.addEventListener('input', applyFilter);
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        applyFilter();
+        input.focus();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if ((e.key === '/' && document.activeElement !== input) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f')) {
+          e.preventDefault();
+          input.focus();
+          input.select();
+        } else if (e.key === 'Escape' && document.activeElement === input) {
+          input.value = '';
+          applyFilter();
+          input.blur();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>
