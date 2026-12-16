@@ -2019,6 +2019,69 @@ final class ViewStereoViewModel: ObservableObject {
     )
 
     let metalRenderer: MetalWarpRenderer?
+    let slideshowController = SlideshowController()
+    @Published private(set) var isSlideshowActive: Bool = false
+    @Published private(set) var isExternalSlideshowActive: Bool = false
+    private var slideshowCancellables = Set<AnyCancellable>()
+
+    var canStartSlideshow: Bool {
+        guard !isBatchRunning && !isProcessing && !isExportingVideo else { return false }
+        if !browserStore.allVisibleItems().filter({ !$0.isVideo }).isEmpty {
+            return true
+        }
+        return leftURL != nil && !isVideoLoaded
+    }
+
+    func startSlideshow(
+        scope: SlideshowScope = .allInWorkspace,
+        target: SlideshowTargetDisplay? = nil,
+        displayModeOverride: StereoDisplayMode? = nil
+    ) {
+        guard canStartSlideshow else { return }
+        slideshowController.start(
+            from: self,
+            scope: scope,
+            target: target,
+            displayModeOverride: displayModeOverride
+        )
+    }
+
+    func toggleSlideshow() {
+        if slideshowController.isActive {
+            slideshowController.stop(syncMainSelection: true)
+        } else {
+            let scope: SlideshowScope = browserStore.selectedNodeIDs.count > 1 ? .selectedOnly : .allInWorkspace
+            startSlideshow(scope: scope)
+        }
+    }
+
+    private func setupSlideshowBindings() {
+        slideshowController.$isActive
+            .removeDuplicates()
+            .sink { [weak self] active in
+                self?.isSlideshowActive = active
+            }
+            .store(in: &slideshowCancellables)
+
+        slideshowController.$isActive
+            .combineLatest(slideshowController.$isExternalDisplayMode)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .sink { [weak self] extActive in
+                self?.isExternalSlideshowActive = extActive
+            }
+            .store(in: &slideshowCancellables)
+
+        slideshowController.onDidStop = { [weak self] lastSlide in
+            guard let self, let slide = lastSlide else { return }
+            let targetID = slide.batchItemID ?? slide.id
+            let items = self.browserStore.allVisibleItems()
+            if let matched = items.first(where: { $0.id == targetID }),
+               self.workspaceActiveItemID != matched.id {
+                self.openBrowserItem(matched)
+            }
+        }
+    }
 
     init() {
         self.metalRenderer = try? MetalWarpRenderer()
@@ -2132,6 +2195,7 @@ final class ViewStereoViewModel: ObservableObject {
             outputFolder: batchOutputFolder
         )
         setupBrowserSelectionPreviewBinding()
+        setupSlideshowBindings()
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -8806,6 +8870,9 @@ final class ViewStereoViewModel: ObservableObject {
 
     func openBrowserItem(_ item: StereoBatchItem) {
         guard !isBatchRunning && !isExportingVideo else { return }
+        if slideshowController.isActive && slideshowController.isExternalDisplayMode {
+            slideshowController.jumpToSlide(matchingItemID: item.id)
+        }
         if interactionMode == .library {
             loadOriginalSourceForLibrary(left: item.leftURL, right: item.rightURL, isVideo: item.isVideo)
             return
@@ -9543,6 +9610,9 @@ final class ViewStereoViewModel: ObservableObject {
         useCoreML: Bool
     ) -> StereoCardCropper.CropResult? {
         StereoCardSegmenter.shared.clearCurrentContext()
+        if let realistRes = StereoCardSegmenter.shared.extractRealistSlidePair(from: rgb, width: fw, height: fh, mode: mode) {
+            return realistRes
+        }
         if useCoreML,
            let res = StereoCardSegmenter.shared.extractPhotoPair(from: rgb, width: fw, height: fh, mode: mode) {
             return res
@@ -9981,7 +10051,7 @@ final class ViewStereoViewModel: ObservableObject {
     // MARK: - Static Image Processing Helpers
 
     /// MPO（マルチピクチャJPEG）および Apple 空間写真 HEIC（StereoPair グループ）から左右画像ペアを抽出
-    nonisolated private static func loadStereoPairFromContainer(url: URL) -> ([UInt8], [UInt8], Int, Int)? {
+    nonisolated static func loadStereoPairFromContainer(url: URL) -> ([UInt8], [UInt8], Int, Int)? {
         let ext = url.pathExtension.lowercased()
         guard ext == "mpo" || ext == "heic" || ext == "heics" else {
             return nil
@@ -10234,7 +10304,7 @@ final class ViewStereoViewModel: ObservableObject {
         return (outL, outR, newW, newH)
     }
 
-    nonisolated private static func applyFrameStyleIfNeeded(
+    nonisolated static func applyFrameStyleIfNeeded(
         left: inout [UInt8],
         right: inout [UInt8],
         width: Int,
@@ -10553,7 +10623,7 @@ final class ViewStereoViewModel: ObservableObject {
         return out
     }
 
-    nonisolated private static func renderPreviewNSImage(
+    nonisolated static func renderPreviewNSImage(
         left: [UInt8],
         right: [UInt8],
         width: Int,
@@ -10702,7 +10772,7 @@ final class ViewStereoViewModel: ObservableObject {
         )
     }
 
-    nonisolated private static func makeNSImage(from rgb: [UInt8], width: Int, height: Int) -> NSImage? {
+    nonisolated static func makeNSImage(from rgb: [UInt8], width: Int, height: Int) -> NSImage? {
         guard let cg = makeCGImage(from: rgb, width: width, height: height) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
     }
@@ -10925,7 +10995,7 @@ final class ViewStereoViewModel: ObservableObject {
         return saveRGBABuffer(rgba, width: width, height: height, to: url, hasAlpha: transparentCorners)
     }
 
-    nonisolated private static func trimToTightBoundingBox(
+    nonisolated static func trimToTightBoundingBox(
         left: [UInt8],
         right: [UInt8],
         mask: [UInt8]? = nil,

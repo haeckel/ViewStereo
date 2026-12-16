@@ -663,3 +663,27 @@
 
 "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "フォルダ・画像・動画・.vstereo・.vslib をウィンドウにドロップして開始できます";
 "Select or drop a working folder to browse stereoviews and batch process." = "作業フォルダを選択またはドロップして、ステレオビューの閲覧や一括処理を開始します。";
+
+/* Slideshow */
+"Slideshow" = "スライドショー";
+"Stop" = "停止";
+"Start Slideshow" = "スライドショーを開始";
+"Stop Slideshow" = "スライドショーを終了";
+"Start / Stop Slideshow" = "スライドショーを開始 / 終了";
+"Play / Pause Slideshow" = "再生 / 一時停止";
+"Previous Slide" = "前のスライド";
+"Next Slide" = "次のスライド";
+"Slideshow Settings" = "スライドショー設定";
+"Target Display" = "出力先ディスプレイ";
+"Current Display" = "現在のディスプレイ";
+"Scope" = "再生対象";
+"Interval" = "切替間隔";
+"Display Mode" = "立体視方式";
+"Transition" = "トランジション";
+"SBS Fit Mode" = "SBS フィット方式";
+"Dip to Black" = "黒挟みフェード";
+"Cut (Instant)" = "カット（即時）";
+"Short Crossfade" = "短クロスフェード";
+"Standard SBS" = "標準 SBS";
+"Full-SBS (Split Fit)" = "Full-SBS（左右独立）";
+"Half-SBS (3D TV 50%)" = "Half-SBS（3D TV 50%）";

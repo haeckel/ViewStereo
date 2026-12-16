@@ -52,6 +52,11 @@
 		SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200550000000000000001 /* StereoCardMountRenderer.swift */; };
 		SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200990000000000000001 /* ViewStereoLibraryManager.swift */; };
 		SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW1100000000000000000001 /* StereoRedStampRemover.swift */; };
+		SW0100610000000000000001 /* SlideshowModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200610000000000000001 /* SlideshowModels.swift */; };
+		SW0100620000000000000001 /* SlideshowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200620000000000000001 /* SlideshowController.swift */; };
+		SW0100630000000000000001 /* SlideshowWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200630000000000000001 /* SlideshowWindowController.swift */; };
+		SW0100640000000000000001 /* SlideshowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200640000000000000001 /* SlideshowView.swift */; };
+		SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200650000000000000001 /* StereoRealistSlideDetector.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -65,6 +70,7 @@
 		SW0200070000000000000001 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200080000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200090000000000000001 /* StereoCardSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSegmenter.swift; sourceTree = "<group>"; };
+		SW0200650000000000000001 /* StereoRealistSlideDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRealistSlideDetector.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -100,6 +106,10 @@
 		SW0200550000000000000001 /* StereoCardMountRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountRenderer.swift; sourceTree = "<group>"; };
 		SW0200990000000000000001 /* ViewStereoLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLibraryManager.swift; sourceTree = "<group>"; };
 		SW1100000000000000000001 /* StereoRedStampRemover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRedStampRemover.swift; sourceTree = "<group>"; };
+		SW0200610000000000000001 /* SlideshowModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowModels.swift; sourceTree = "<group>"; };
+		SW0200620000000000000001 /* SlideshowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowController.swift; sourceTree = "<group>"; };
+		SW0200630000000000000001 /* SlideshowWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowWindowController.swift; sourceTree = "<group>"; };
+		SW0200640000000000000001 /* SlideshowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -179,6 +189,9 @@
 				SW0200380000000000000001 /* WorkspaceFolderSettings.swift */,
 				SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */,
 				SW0200400000000000000001 /* StereoPreviewCache.swift */,
+				SW0200610000000000000001 /* SlideshowModels.swift */,
+				SW0200620000000000000001 /* SlideshowController.swift */,
+				SW0200650000000000000001 /* StereoRealistSlideDetector.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -191,6 +204,8 @@
 				SW0200230000000000000001 /* WorkspaceOutlineView.swift */,
 				SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */,
 				SW0200420000000000000001 /* StereoCardWorkbenchView.swift */,
+				SW0200630000000000000001 /* SlideshowWindowController.swift */,
+				SW0200640000000000000001 /* SlideshowView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -329,6 +344,11 @@
 				SW0100400000000000000001 /* StereoPreviewCache.swift in Sources */,
 				SW0100410000000000000001 /* StereoCardMaskEditorSheet.swift in Sources */,
 				SW0100420000000000000001 /* StereoCardWorkbenchView.swift in Sources */,
+				SW0100610000000000000001 /* SlideshowModels.swift in Sources */,
+				SW0100620000000000000001 /* SlideshowController.swift in Sources */,
+				SW0100630000000000000001 /* SlideshowWindowController.swift in Sources */,
+				SW0100640000000000000001 /* SlideshowView.swift in Sources */,
+				SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -403,7 +423,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.4;
+				MARKETING_VERSION = 0.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -428,7 +448,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.4;
+				MARKETING_VERSION = 0.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

@@ -643,3 +643,27 @@
 
 "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin";
 "Select or drop a working folder to browse stereoviews and batch process." = "Select or drop a working folder to browse stereoviews and batch process.";
+
+/* Slideshow */
+"Slideshow" = "Slideshow";
+"Stop" = "Stop";
+"Start Slideshow" = "Start Slideshow";
+"Stop Slideshow" = "Stop Slideshow";
+"Start / Stop Slideshow" = "Start / Stop Slideshow";
+"Play / Pause Slideshow" = "Play / Pause Slideshow";
+"Previous Slide" = "Previous Slide";
+"Next Slide" = "Next Slide";
+"Slideshow Settings" = "Slideshow Settings";
+"Target Display" = "Target Display";
+"Current Display" = "Current Display";
+"Scope" = "Scope";
+"Interval" = "Interval";
+"Display Mode" = "Display Mode";
+"Transition" = "Transition";
+"SBS Fit Mode" = "SBS Fit Mode";
+"Dip to Black" = "Dip to Black";
+"Cut (Instant)" = "Cut (Instant)";
+"Short Crossfade" = "Short Crossfade";
+"Standard SBS" = "Standard SBS";
+"Full-SBS (Split Fit)" = "Full-SBS (Split Fit)";
+"Half-SBS (3D TV 50%)" = "Half-SBS (3D TV 50%)";

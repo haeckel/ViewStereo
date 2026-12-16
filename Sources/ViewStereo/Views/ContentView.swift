@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var isShowingUpdateSheet = false
     @State private var isHoveringWelcomeIcon = false
     @State private var isShowingBatchSettingsPopover = false
+    @State private var isShowingSlideshowPopover = false
     @State private var lastActiveStereoCardMode: StereoCardMode = .cropInner
     @State private var isAdvancedRecipeExpanded: Bool = false
     @State private var keyMonitorToken: Any? = nil
@@ -38,6 +39,10 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             topWorkspaceModeBar
+            if vm.isExternalSlideshowActive {
+                ExternalSlideshowStatusBar(controller: vm.slideshowController)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             Divider().opacity(0.35)
 
             HStack(spacing: 0) {
@@ -280,7 +285,7 @@ struct ContentView: View {
 
                     toolbarDivider
 
-                    // Zone 4: 出力
+                    // Zone 4: 出力 & スライドショー
                     Button {
                         vm.exportImage()
                     } label: {
@@ -289,6 +294,61 @@ struct ContentView: View {
                     .foregroundStyle(Color.brightTeal)
                     .customTooltip(String(localized: "Export Image...") + " (⌘E)")
                     .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+
+                    toolbarDivider
+
+                    HStack(spacing: 0) {
+                        Button {
+                            vm.toggleSlideshow()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: vm.isSlideshowActive ? "stop.fill" : "play.rectangle.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(vm.isSlideshowActive
+                                    ? String(localized: "Stop")
+                                    : String(localized: "Slideshow"))
+                                    .appSystemFont(size: 11.5, weight: .bold)
+                            }
+                            .foregroundColor(vm.isSlideshowActive ? .palestineRed : .brightBlue)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!vm.isSlideshowActive && !vm.canStartSlideshow)
+                        .customTooltip(String(localized: "Start / Stop Slideshow") + " (⌥⌘P)")
+
+                        Divider()
+                            .frame(height: 14)
+                            .overlay(Color.brightBlue.opacity(0.35))
+
+                        Button {
+                            vm.slideshowController.refreshAvailableTargets()
+                            isShowingSlideshowPopover.toggle()
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(.brightBlue)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(vm.isBatchRunning || vm.isProcessing)
+                        .customTooltip(String(localized: "Slideshow Settings"))
+                        .popover(isPresented: $isShowingSlideshowPopover, arrowEdge: .bottom) {
+                            SlideshowLauncherPopover(vm: vm, controller: vm.slideshowController) { scope, target, modeOverride in
+                                isShowingSlideshowPopover = false
+                                vm.startSlideshow(scope: scope, target: target, displayModeOverride: modeOverride)
+                            }
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill((vm.isSlideshowActive ? Color.palestineRed : Color.brightBlue).opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke((vm.isSlideshowActive ? Color.palestineRed : Color.brightBlue).opacity(0.45), lineWidth: 1)
+                    )
                 }
             }
 
@@ -328,6 +388,7 @@ struct ContentView: View {
                           !vm.isProcessing,
                           !vm.isWorkbenchMode,
                           !vm.isShowingMaskEditor,
+                          !vm.isSlideshowActive,
                           !isShowingUpdateSheet else {
                         return event
                     }

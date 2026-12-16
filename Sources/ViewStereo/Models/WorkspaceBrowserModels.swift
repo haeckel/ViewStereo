@@ -961,6 +961,11 @@ final class WorkspaceBrowserStore: ObservableObject {
 
     /// ツリー全体からバッチ／編集対象の全アイテムをフラットに抽出する
     func allFlattenedItems() -> [StereoBatchItem] {
+        allVisibleItems()
+    }
+
+    /// 現在のフィルタ・展開状態を反映した表示アイテム一覧をフラットに返す
+    func allVisibleItems() -> [StereoBatchItem] {
         var items: [StereoBatchItem] = []
         var seenIDs = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
@@ -970,7 +975,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                     items.append(it)
                 }
                 if n.isDirectory {
-                    walk(childrenCache[n.id] ?? [])
+                    walk(childNodes(of: n))
                 }
             }
         }

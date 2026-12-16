@@ -152,6 +152,13 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
             var leftCandidates: [Candidate] = []
             var rightCandidates: [Candidate] = []
 
+            // Stereo Realist (41x101mm, aspect ≒ 2.46) 等の横長スライドマウントでは
+            // 片窓幅が 0.17〜0.22、面積比が 0.06〜0.13 になるため、横長画像時のみ下限を緩和する
+            let imageAspect = Double(cgImage.width) / Double(max(1, cgImage.height))
+            let isWideSlide = imageAspect >= 2.15
+            let minBoxWidth = isWideSlide ? 0.14 : 0.22
+            let minAreaRatio = isWideSlide ? 0.05 : 0.08
+
             // クエリごとにスコアとバウンディングボックスを評価し、左右写真候補を絞る
             for q in 0..<numQueries {
                 let logit = readFloat(logitsArr, flatIndex: q * logitStrideQ)
@@ -166,8 +173,8 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
                 let bw = x1 - x0
                 let bh = y1 - y0
 
-                // 台紙全体 (幅>0.6) や写真内の小さな額縁・装飾 (幅<0.22 or 高さ<0.35) を除外
-                guard bw >= 0.22, bw <= 0.54, bh >= 0.35, bh <= 0.98 else { continue }
+                // 台紙全体 (幅>0.6) や写真内の小さな額縁・装飾を除外
+                guard bw >= minBoxWidth, bw <= 0.54, bh >= 0.35, bh <= 0.98 else { continue }
 
                 var prob = [Float](repeating: 0, count: maskPixels)
                 var mask = [Bool](repeating: false, count: maskPixels)
@@ -189,7 +196,7 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
                 }
 
                 let areaRatio = Double(fgCount) / Double(maskPixels)
-                guard areaRatio >= 0.08, areaRatio <= 0.48 else { continue }
+                guard areaRatio >= minAreaRatio, areaRatio <= 0.48 else { continue }
 
                 let cx = (x0 + x1) * 0.5
                 let cand = Candidate(

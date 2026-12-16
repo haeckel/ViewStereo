@@ -10,7 +10,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.3.4",
+        fallbackVersion: "0.3.5",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -233,6 +233,47 @@ struct ViewStereoApp: App {
                     .keyboardShortcut("7", modifiers: .command)
                 Button("2D") { vm.displayMode = .twoD }
                     .keyboardShortcut("8", modifiers: .command)
+            }
+            CommandMenu("Slideshow") {
+                Button(vm.isSlideshowActive
+                    ? String(localized: "Stop Slideshow")
+                    : String(localized: "Start Slideshow")) {
+                    vm.toggleSlideshow()
+                }
+                .keyboardShortcut("p", modifiers: [.option, .command])
+                .disabled(!vm.isSlideshowActive && !vm.canStartSlideshow)
+
+                Button(String(localized: "Play / Pause Slideshow")) {
+                    vm.slideshowController.togglePlayPause()
+                }
+                .disabled(!vm.isSlideshowActive)
+
+                Divider()
+
+                Button(String(localized: "Previous Slide")) {
+                    vm.slideshowController.previousSlide()
+                }
+                .disabled(!vm.isSlideshowActive)
+
+                Button(String(localized: "Next Slide")) {
+                    vm.slideshowController.nextSlide(manual: true)
+                }
+                .disabled(!vm.isSlideshowActive)
+
+                Divider()
+
+                Menu(String(localized: "Target Display")) {
+                    ForEach(vm.slideshowController.availableTargets) { target in
+                        Button(target.displayName) {
+                            if vm.isSlideshowActive {
+                                vm.slideshowController.switchTargetDisplay(to: target)
+                            } else {
+                                vm.startSlideshow(target: target)
+                            }
+                        }
+                    }
+                }
+                .disabled(!vm.isSlideshowActive && !vm.canStartSlideshow)
             }
             CommandMenu("Panels") {
                 Button(isJapanese ? "ライブラリーモード (L / G)" : "Library Mode (L / G)") {
