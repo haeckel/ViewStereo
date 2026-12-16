@@ -269,6 +269,9 @@ enum WorkspaceScanner {
         for url in contents {
             let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
             if vals?.isDirectory == true {
+                if url.lastPathComponent == "ViewMaster_Extracted" {
+                    continue
+                }
                 let isOut = isOutputFolder(url, customOutputFolder: customOutputFolder)
                 dirNodes.append(
                     WorkspaceBrowserNode(
@@ -283,7 +286,11 @@ enum WorkspaceScanner {
             } else if vals?.isRegularFile == true {
                 let ext = url.pathExtension.lowercased()
                 if supportedImageExtensions.contains(ext) {
-                    imageFiles.append(url)
+                    if let expanded = ViewMasterReelProcessor.expandReelIfNeeded(fileURL: url) {
+                        imageFiles.append(contentsOf: expanded)
+                    } else {
+                        imageFiles.append(url)
+                    }
                 } else if supportedVideoExtensions.contains(ext) {
                     videoFiles.append(url)
                 }

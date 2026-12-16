@@ -17,6 +17,12 @@ struct StereoCardWorkbenchView: View {
         settings.useLargeTextMode ? 450 : 400
     }
 
+    @State private var dragStartTopArch: Double? = nil
+    @State private var dragStartBottomArch: Double? = nil
+    @State private var dragStartLeftArch: Double? = nil
+    @State private var dragStartRightArch: Double? = nil
+    @State private var activeDewarpHandle: Int? = nil // 0..3: 4隅, 4: topMid, 5: botMid
+
     init(vm: ViewStereoViewModel, onClose: @escaping () -> Void = {}) {
         self.vm = vm
         self.onClose = onClose
@@ -241,24 +247,51 @@ struct StereoCardWorkbenchView: View {
     // MARK: - Card & Mask Canvas
 
     private func cardCanvasView(size: CGSize) -> some View {
-        ZStack {
+        let isDewarpMode = (session.toolMode == .dewarp)
+        let baseImg = isDewarpMode ? (session.rawCardPreviewImage ?? session.renderedCardImage) : session.renderedCardImage
+
+        return ZStack {
             Color(white: session.previewStyle == .whiteCutout ? 0.94 : 0.10)
 
-            if let img = session.renderedCardImage {
+            if let img = baseImg {
+                // .dewarp モードは rawCardPreviewImage（無加工）基準のため previewFlattened 時のみ Dewarp 描画。
+                // ガイド調整 (G) 等では renderedCardImage 自体が適用済み Dewarp 座標系を反映しているため二重適用しない。
+                let showFlattened = isDewarpMode && session.vm.cardDewarpParams.previewFlattened
+                let cardPreviewImg: NSImage = {
+                    if showFlattened,
+                       !session.vm.cardDewarpParams.isIdentity,
+                       let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                        let dewarped = StereoCardDewarper.dewarpCGImage(cg, params: session.vm.cardDewarpParams)
+                        return NSImage(cgImage: dewarped, size: NSSize(width: dewarped.width, height: dewarped.height))
+                    }
+                    return img
+                }()
                 let imgRect = fitRect(
-                    contentSize: img.size,
+                    contentSize: cardPreviewImg.size,
                     in: size,
                     padding: 14
                 )
 
                 ZStack(alignment: .topLeading) {
-                    Image(nsImage: img)
+                    Image(nsImage: cardPreviewImg)
                         .resizable()
                         .interpolation(.high)
                         .frame(width: imgRect.width, height: imgRect.height)
                         .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                        .overlay {
+                            if isDewarpMode {
+                                GeometryReader { geo in
+                                    if showFlattened {
+                                        dewarpOrthogonalGridOverlay(size: geo.size)
+                                            .allowsHitTesting(false)
+                                    } else {
+                                        dewarpCageOverlay(size: geo.size)
+                                    }
+                                }
+                            }
+                        }
 
-                    // 6本ガイド線 ＆ リアルタイム アーチ曲線
+                    // 6本ガイド線 ＆ リアルタイム アーチ曲線（湾曲平面化モード時は非表示）
                     if session.toolMode == .adjustGuides {
                         guidesAndArchOverlayCanvas(size: imgRect.size)
                             .allowsHitTesting(false)
@@ -270,37 +303,39 @@ struct StereoCardWorkbenchView: View {
                             .allowsHitTesting(false)
                     }
 
-                    // ガイドドラッグ＆クリック用ジェスチャ
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .frame(width: imgRect.width, height: imgRect.height)
-                        .onContinuousHover { phase in
-                            guard session.toolMode == .adjustGuides else {
-                                if hoveredGuide != nil { hoveredGuide = nil }
-                                return
-                            }
-                            switch phase {
-                            case .active(let pt):
-                                hoveredGuide = hitTestGuide(at: pt, size: imgRect.size)
-                            case .ended:
-                                hoveredGuide = nil
-                            }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                                .onChanged { value in
-                                    if session.toolMode == .adjustGuides {
-                                        handleGuideDragChanged(value: value, in: imgRect.size)
-                                    }
+                    // ガイドドラッグ＆クリック用ジェスチャ（湾曲平面化モード時は無効化）
+                    if session.toolMode != .dewarp {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .frame(width: imgRect.width, height: imgRect.height)
+                            .onContinuousHover { phase in
+                                guard session.toolMode == .adjustGuides else {
+                                    if hoveredGuide != nil { hoveredGuide = nil }
+                                    return
                                 }
-                                .onEnded { value in
-                                    if session.toolMode == .adjustGuides {
-                                        handleGuideDragEnded(in: imgRect.size, endLocation: value.location)
-                                    } else {
-                                        handleCanvasClick(at: value.location, in: imgRect.size)
-                                    }
+                                switch phase {
+                                case .active(let pt):
+                                    hoveredGuide = hitTestGuide(at: pt, size: imgRect.size)
+                                case .ended:
+                                    hoveredGuide = nil
                                 }
-                        )
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                                    .onChanged { value in
+                                        if session.toolMode == .adjustGuides {
+                                            handleGuideDragChanged(value: value, in: imgRect.size)
+                                        }
+                                    }
+                                    .onEnded { value in
+                                        if session.toolMode == .adjustGuides {
+                                            handleGuideDragEnded(in: imgRect.size, endLocation: value.location)
+                                        } else {
+                                            handleCanvasClick(at: value.location, in: imgRect.size)
+                                        }
+                                    }
+                            )
+                    }
                 }
                 .frame(width: imgRect.width, height: imgRect.height)
                 .position(x: imgRect.midX, y: imgRect.midY)
@@ -363,7 +398,7 @@ struct StereoCardWorkbenchView: View {
         ZStack {
             Color(red: 0.05, green: 0.05, blue: 0.06)
 
-            if let img = session.renderedStereoImage {
+            if let img = vm.displayImage ?? session.renderedStereoImage {
                 let imgRect = fitRect(contentSize: img.size, in: size, padding: 12)
 
                 VStack(spacing: 6) {
@@ -423,35 +458,62 @@ struct StereoCardWorkbenchView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if session.layoutMode == .split {
-                Text("1. Stereo Window")
-                    .appSystemFont(size: 10, weight: .semibold)
-                    .foregroundColor(.brightAmber)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.55), in: Capsule())
-                    .padding(8)
-                    .allowsHitTesting(false)
+            HStack(spacing: 6) {
+                if session.layoutMode == .split {
+                    Text("3. Stereo Window")
+                        .appSystemFont(size: 10, weight: .semibold)
+                        .foregroundColor(.brightAmber)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                }
+                pipelineStatusChip
             }
+            .padding(8)
+            .allowsHitTesting(false)
         }
         .clipped()
     }
 
-    // MARK: - Right Inspector Panel (Anti-Jitter)
+    private var pipelineStatusChip: some View {
+        let stage1Text = session.appliedGeometry.stage1StatusLabel
+        let chipColor: Color = session.appliedGeometry.isDewarped ? .brightBlue : .secondary
+        return HStack(spacing: 4) {
+            Image(systemName: session.appliedGeometry.isDewarped ? "cylinder" : "rectangle")
+                .font(.system(size: 9, weight: .semibold))
+            Text("\(stage1Text) → 7-DoF")
+                .appSystemFont(size: 9.5, weight: .semibold, design: .monospaced)
+        }
+        .foregroundColor(chipColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color.black.opacity(0.62), in: Capsule())
+        .overlay(
+            Capsule().stroke(chipColor.opacity(0.35), lineWidth: 0.8)
+        )
+    }
+
+    // MARK: - Right Inspector Panel (Anti-Jitter / 3-Stage Unidirectional Pipeline)
 
     private var workbenchInspectorPanel: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
-                // Section 1: STEREO WINDOW
-                stereoWindowSection
+                // Stage 1: CARD GEOMETRY & DEWARP (前処理 / 既定は折りたたみ)
+                stage1GeometrySection
                     .padding(12)
-                    .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                    .background(
+                        session.isEditingStage1 ? Color.brightBlue.opacity(0.08) : Color.white.opacity(0.035),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                            .stroke(
+                                session.isEditingStage1 ? Color.brightBlue.opacity(0.55) : Color.white.opacity(0.08),
+                                lineWidth: session.isEditingStage1 ? 1.2 : 1
+                            )
                     )
 
-                // Section 2: CROP & MASK
+                // Stage 2: PRINT CROP & ARCH MASK (Stage 1 確定後の平面化済み座標系)
                 maskAndGuidesSection
                     .padding(12)
                     .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
@@ -459,6 +521,19 @@ struct StereoCardWorkbenchView: View {
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(Color.white.opacity(0.08), lineWidth: 1)
                     )
+                    .opacity(session.isEditingStage1 ? 0.42 : 1.0)
+                    .allowsHitTesting(!session.isEditingStage1)
+
+                // Stage 3: STEREO WINDOW (最終仕上げ / 既定で展開)
+                stereoWindowSection
+                    .padding(12)
+                    .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .opacity(session.isEditingStage1 ? 0.42 : 1.0)
+                    .allowsHitTesting(!session.isEditingStage1)
 
                 // Shortcuts quick reference
                 shortcutsHintCard
@@ -467,6 +542,424 @@ struct StereoCardWorkbenchView: View {
             .padding(12)
         }
         .frame(width: inspectorWidth, alignment: .topLeading)
+    }
+
+    // MARK: - Stage 1: Card Geometry & Dewarp Section
+
+    private var stage1SummaryText: String {
+        session.appliedGeometry.stage1StatusLabel
+    }
+
+    private var stage1GeometrySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: session.appliedGeometry.isDewarped ? "cylinder" : "rectangle.on.rectangle.angled")
+                    .foregroundColor(.brightBlue)
+                Text("1. 幾何・湾曲")
+                    .appSystemFont(size: 11.5, weight: .bold)
+                if !session.isEditingStage1 {
+                    Text(stage1SummaryText)
+                        .appSystemFont(size: 10.5, weight: .medium, design: .monospaced)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if session.isEditingStage1 {
+                    Text("編集中")
+                        .appSystemFont(size: 9.5, weight: .bold)
+                        .foregroundColor(.brightBlue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.brightBlue.opacity(0.16), in: Capsule())
+                } else {
+                    if session.appliedGeometry.isDewarped {
+                        Button("OFF") {
+                            Task { @MainActor in
+                                await session.resetStage1Geometry(actionName: "湾曲 OFF")
+                                session.toolMode = .adjustGuides
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.orange)
+                        .disabled(session.isApplyingDewarp)
+                        .help("湾曲（平面化）を解除して平面へ戻します（⌘Z で復帰可能）")
+                    }
+                    Button("編集") {
+                        session.beginStage1Edit()
+                        if session.appliedGeometry.isDewarped {
+                            session.toolMode = .dewarp
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            if session.isEditingStage1, let draft = session.draftGeometry {
+                let isDewarpMode: Bool = {
+                    if case .dewarped = draft { return true }
+                    return false
+                }()
+
+                // モード切替（平面・傾き vs 湾曲・平面化）— 型レベル排他
+                Picker("Stage 1 Mode", selection: Binding<Bool>(
+                    get: { isDewarpMode },
+                    set: { wantDewarp in
+                        if wantDewarp {
+                            var p = session.vm.cardDewarpParams
+                            p.isEnabled = true
+                            session.vm.cardDewarpParams = p
+                            session.updateDraftGeometry(.dewarped(p))
+                            session.toolMode = .dewarp
+                        } else {
+                            let skew = session.appliedGeometry.isDewarped ? session.autoDeskewAngleDeg : session.appliedGeometry.skewAngleDeg
+                            session.updateDraftGeometry(.flat(skewAngleDeg: skew))
+                            session.toolMode = .adjustGuides
+                        }
+                    }
+                )) {
+                    Text("平面（傾き補正）").tag(false)
+                    Text("湾曲（平面化）").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+
+                if case .flat(let draftSkewDeg) = draft {
+                    stage1FlatTiltControls(draftSkewDeg: draftSkewDeg)
+                } else {
+                    stage1DewarpControls
+                }
+
+                // 編集セッション確定・キャンセル・リセット
+                HStack(spacing: 6) {
+                    Button("キャンセル") {
+                        session.cancelStage1Edit()
+                        session.toolMode = .adjustGuides
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("リセット") {
+                        Task { @MainActor in
+                            await session.resetStage1Geometry()
+                            session.toolMode = .adjustGuides
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                    Spacer()
+
+                    Button {
+                        Task { @MainActor in
+                            if case .dewarped = session.draftGeometry {
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                            await session.commitStage1Edit()
+                            session.toolMode = .adjustGuides
+                        }
+                    } label: {
+                        if session.isApplyingDewarp {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("適用して次へ")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(session.isApplyingDewarp)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    private func stage1FlatTiltControls(draftSkewDeg: Double) -> some View {
+        let tiltBinding = Binding<Double>(
+            get: { draftSkewDeg },
+            set: { next in
+                session.updateDraftGeometry(.flat(skewAngleDeg: next))
+                session.guideSkewAngleDeg = next
+                session.applyPreviewRotation()
+            }
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(LocalizedStringKey("Card Tilt"))
+                    .appSystemFont(size: 11, weight: .medium)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button {
+                    tiltBinding.wrappedValue = session.autoDeskewAngleDeg
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(abs(draftSkewDeg - session.autoDeskewAngleDeg) < 0.01)
+
+                Button {
+                    let next = max(-15.0, ((draftSkewDeg - 0.1) * 10.0).rounded() / 10.0)
+                    tiltBinding.wrappedValue = next
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(draftSkewDeg <= -15.0)
+
+                Text(String(format: "%+.1f°", draftSkewDeg))
+                    .appSystemFont(size: 11, weight: .semibold, design: .monospaced)
+                    .frame(minWidth: 46, alignment: .center)
+
+                Button {
+                    let next = min(15.0, ((draftSkewDeg + 0.1) * 10.0).rounded() / 10.0)
+                    tiltBinding.wrappedValue = next
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(draftSkewDeg >= 15.0)
+            }
+            Slider(value: tiltBinding, in: -15.0...15.0, step: 0.1)
+                .tint(.brightBlue)
+        }
+    }
+
+    private var stage1DewarpControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Toggle("平面化プレビュー", isOn: Binding(
+                    get: { session.vm.cardDewarpParams.previewFlattened },
+                    set: {
+                        session.vm.cardDewarpParams.previewFlattened = $0
+                        session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                    }
+                ))
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                Spacer()
+            }
+
+            HStack(spacing: 6) {
+                Text("湾曲軸:")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Picker("Curvature Axis", selection: Binding(
+                    get: { session.vm.cardDewarpParams.curvatureAxis },
+                    set: {
+                        session.vm.cardDewarpParams.curvatureAxis = $0
+                        session.vm.cardDewarpParams.isEnabled = true
+                        session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                    }
+                )) {
+                    Text("左右").tag(DewarpCurvatureAxis.horizontal)
+                    Text("上下").tag(DewarpCurvatureAxis.vertical)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.mini)
+            }
+
+            if session.vm.cardDewarpParams.curvatureAxis == .horizontal {
+                // 水平軸プリセット（0° / 16° 標準 / 22° 強）
+                HStack(spacing: 4) {
+                    Text("プリセット:")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    ForEach([(0.0, "0°"), (16.0, "16° 標準"), (22.0, "22° 強")], id: \.0) { deg, title in
+                        Button(title) {
+                            session.vm.cardDewarpParams.isEnabled = true
+                            session.vm.cardDewarpParams.autoThetaMax = false
+                            session.vm.cardDewarpParams.thetaMaxDeg = deg
+                            session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("左右湾曲角")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%.1f°", session.vm.cardDewarpParams.effectiveThetaMaxDeg))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.effectiveThetaMaxDeg },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.autoThetaMax = false
+                                session.vm.cardDewarpParams.thetaMaxDeg = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: 0.0...45.0,
+                        step: 0.5
+                    )
+                    .tint(.brightBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("上辺湾曲")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%+.1f%%", session.vm.cardDewarpParams.topArch * 100.0))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.topArch },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.topArch = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: -0.15...0.15,
+                        step: 0.002
+                    )
+                    .tint(.brightBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("下辺湾曲")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%+.1f%%", session.vm.cardDewarpParams.bottomArch * 100.0))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.bottomArch },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.bottomArch = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: -0.15...0.15,
+                        step: 0.002
+                    )
+                    .tint(.brightBlue)
+                }
+            } else {
+                // 垂直軸プリセット（0° / 10° 標準 / 15° 強）
+                HStack(spacing: 4) {
+                    Text("プリセット:")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    ForEach([(0.0, "0°"), (10.0, "10° 標準"), (15.0, "15° 強")], id: \.0) { deg, title in
+                        Button(title) {
+                            session.vm.cardDewarpParams.isEnabled = true
+                            session.vm.cardDewarpParams.autoThetaYMax = false
+                            session.vm.cardDewarpParams.thetaYMaxDeg = deg
+                            session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("垂直湾曲角")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%.1f°", session.vm.cardDewarpParams.effectiveThetaYMaxDeg))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.effectiveThetaYMaxDeg },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.autoThetaYMax = false
+                                session.vm.cardDewarpParams.thetaYMaxDeg = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: 0.0...30.0,
+                        step: 0.5
+                    )
+                    .tint(.brightBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("左辺湾曲")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%+.1f%%", session.vm.cardDewarpParams.leftArch * 100.0))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.leftArch },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.leftArch = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: -0.15...0.15,
+                        step: 0.002
+                    )
+                    .tint(.brightBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("右辺湾曲")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "%+.1f%%", session.vm.cardDewarpParams.rightArch * 100.0))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { session.vm.cardDewarpParams.rightArch },
+                            set: {
+                                session.vm.cardDewarpParams.isEnabled = true
+                                session.vm.cardDewarpParams.rightArch = $0
+                                session.updateDraftGeometry(.dewarped(session.vm.cardDewarpParams))
+                            }
+                        ),
+                        in: -0.15...0.15,
+                        step: 0.002
+                    )
+                    .tint(.brightBlue)
+                }
+            }
+
+            Text("下段キャンバスの4隅・上下辺ハンドルをドラッグしてケージを調整できます。")
+                .appSystemFont(size: 10)
+                .foregroundColor(.secondary)
+        }
     }
 
     private var shortcutsHintCard: some View {
@@ -520,14 +1013,14 @@ struct StereoCardWorkbenchView: View {
             HStack {
                 Image(systemName: "rectangle.split.2x2")
                     .foregroundColor(.brightBlue)
-                Text("2. CROP & MASK (G)")
-                    .appSystemFont(size: 12, weight: .bold)
+                Text("2. 印画紙クロップ・アーチ枠 (G)")
+                    .appSystemFont(size: 11.5, weight: .bold)
                 Spacer()
             }
 
-            // ツールモードピッカー
+            // ツールモードピッカー（Stage 2 専用：枠調整 / SAM 点補正）
             Picker("Tool Mode", selection: $session.toolMode) {
-                Label(String(localized: "Guides (G)"), systemImage: "rectangle.split.2x2")
+                Label("枠調整 (G)", systemImage: "rectangle.split.2x2")
                     .tag(MaskEditorToolMode.adjustGuides)
                 Label(String(localized: "+ Photo"), systemImage: "plus.circle.fill")
                     .tag(MaskEditorToolMode.positivePoint)
@@ -541,6 +1034,7 @@ struct StereoCardWorkbenchView: View {
                     session.isDirectGuideMaskActive = false
                 }
             }
+
 
             // ガイド枠から直接マスク生成
             Button {
@@ -762,80 +1256,6 @@ struct StereoCardWorkbenchView: View {
                 }
             }
 
-            // カード傾き補正 (-15.0° 〜 +15.0°、初期値は Stage 0 の自動補正値)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Text(LocalizedStringKey("Card Tilt"))
-                        .appSystemFont(size: 11, weight: .medium)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button {
-                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
-                        session.guideSkewAngleDeg = session.autoDeskewAngleDeg
-                        session.applyPreviewRotation()
-                        session.commitGuideMaskChange()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 16, height: 16)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(abs(session.guideSkewAngleDeg - session.autoDeskewAngleDeg) < 0.01)
-
-                    Button {
-                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
-                        let next = max(-15.0, ((session.guideSkewAngleDeg - 0.1) * 10.0).rounded() / 10.0)
-                        session.guideSkewAngleDeg = next
-                        session.applyPreviewRotation()
-                        session.commitGuideMaskChange()
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(session.guideSkewAngleDeg <= -15.0)
-
-                    Text(String(format: "%+.1f°", session.guideSkewAngleDeg))
-                        .appSystemFont(size: 11, weight: .semibold, design: .monospaced)
-                        .foregroundColor(.primary)
-                        .frame(minWidth: 46, alignment: .center)
-
-                    Button {
-                        session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
-                        let next = min(15.0, ((session.guideSkewAngleDeg + 0.1) * 10.0).rounded() / 10.0)
-                        session.guideSkewAngleDeg = next
-                        session.applyPreviewRotation()
-                        session.commitGuideMaskChange()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(session.guideSkewAngleDeg >= 15.0)
-                }
-                Slider(
-                    value: $session.guideSkewAngleDeg,
-                    in: -15.0...15.0,
-                    step: 0.1,
-                    onEditingChanged: { editing in
-                        if editing {
-                            session.pushCurrentSnapshot(actionName: String(localized: "Card Tilt"))
-                        } else {
-                            session.commitGuideMaskChange()
-                        }
-                    }
-                )
-                .tint(.brightBlue)
-                .onChange(of: session.guideSkewAngleDeg) { _, _ in
-                    session.applyPreviewRotation()
-                }
-            }
-
             // プレビュースタイル切替
             HStack {
                 Text("Preview:")
@@ -860,7 +1280,7 @@ struct StereoCardWorkbenchView: View {
             HStack {
                 Image(systemName: "eyeglasses")
                     .foregroundColor(.brightAmber)
-                Text("1. STEREO WINDOW (←/→)")
+                Text("仕上げ：ステレオウィンドウ (←/→)")
                     .appSystemFont(size: 12, weight: .bold)
                 Spacer()
             }
@@ -1081,22 +1501,29 @@ struct StereoCardWorkbenchView: View {
 
     private var hiddenShortcutButtons: some View {
         Group {
-            // Esc: 変更を破棄してメイン画面に戻る
+            // Esc: Stage 1 編集中はドラフトをキャンセル、通常時は変更を破棄してメイン画面に戻る
             Button("Cancel Workbench") {
-                session.cancelAndDiscardChanges()
-                onClose()
+                if session.isEditingStage1 {
+                    session.cancelStage1Edit()
+                    session.toolMode = .adjustGuides
+                } else {
+                    session.cancelAndDiscardChanges()
+                    onClose()
+                }
             }
             .keyboardShortcut(.escape, modifiers: [])
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             // ⌘← / ⌘→: 前後の画像へ移動
             Button("Previous Image") {
+                guard !session.isEditingStage1 else { return }
                 session.navigatePrevious()
             }
             .keyboardShortcut(.leftArrow, modifiers: .command)
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             Button("Next Image") {
+                guard !session.isEditingStage1 else { return }
                 session.navigateNext()
             }
             .keyboardShortcut(.rightArrow, modifiers: .command)
@@ -1104,6 +1531,7 @@ struct StereoCardWorkbenchView: View {
 
             // Space: 常にカード側の Overlay ↔ White Cutout 切替
             Button("Toggle Mask Preview Style") {
+                guard !session.isEditingStage1 else { return }
                 withAnimation(.easeInOut(duration: 0.12)) {
                     session.previewStyle = (session.previewStyle == .overlay) ? .whiteCutout : .overlay
                 }
@@ -1114,6 +1542,7 @@ struct StereoCardWorkbenchView: View {
 
             // V: 常にウィンドウ側の Anaglyph ↔ SBS 切替
             Button("Toggle Stereo Mode") {
+                guard !session.isEditingStage1 else { return }
                 session.stereoPreviewMode = (session.stereoPreviewMode == .anaglyph) ? .sbs : .anaglyph
                 session.vm.displayMode = (session.stereoPreviewMode == .anaglyph ? .colorAnaglyph : .sbs)
                 session.updateStereoPreview()
@@ -1123,6 +1552,7 @@ struct StereoCardWorkbenchView: View {
 
             // G: ガイド調整 ↔ SAM 点補正切替
             Button("Toggle Guides") {
+                guard !session.isEditingStage1 else { return }
                 session.toolMode = (session.toolMode == .adjustGuides) ? .positivePoint : .adjustGuides
             }
             .keyboardShortcut("g", modifiers: [])
@@ -1130,6 +1560,7 @@ struct StereoCardWorkbenchView: View {
 
             // D: ガイドから直接マスク生成 (トグル)
             Button("Toggle Direct Guide Mask") {
+                guard !session.isEditingStage1 else { return }
                 session.toggleDirectGuideMask()
             }
             .keyboardShortcut("d", modifiers: [])
@@ -1137,6 +1568,7 @@ struct StereoCardWorkbenchView: View {
 
             // X: 左右画像入れ替え
             Button("Toggle Swap Left / Right") {
+                guard !session.isEditingStage1 else { return }
                 session.toggleSwapLeftRight()
             }
             .keyboardShortcut("x", modifiers: [])
@@ -1144,6 +1576,7 @@ struct StereoCardWorkbenchView: View {
 
             // I: ネガポジ反転
             Button("Toggle Invert Negative") {
+                guard !session.isEditingStage1 else { return }
                 session.toggleNegativeInvert()
             }
             .keyboardShortcut("i", modifiers: [])
@@ -1151,24 +1584,28 @@ struct StereoCardWorkbenchView: View {
 
             // Left / Right Arrow: windowShiftX 微調整
             Button("Shift Left") {
+                guard !session.isEditingStage1 else { return }
                 session.adjustWindowShift(delta: -1.0)
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             Button("Shift Right") {
+                guard !session.isEditingStage1 else { return }
                 session.adjustWindowShift(delta: 1.0)
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             Button("Shift Left Fast") {
+                guard !session.isEditingStage1 else { return }
                 session.adjustWindowShift(delta: -5.0)
             }
             .keyboardShortcut(.leftArrow, modifiers: .shift)
             .frame(width: 0, height: 0).opacity(0).allowsHitTesting(false)
 
             Button("Shift Right Fast") {
+                guard !session.isEditingStage1 else { return }
                 session.adjustWindowShift(delta: 5.0)
             }
             .keyboardShortcut(.rightArrow, modifiers: .shift)
@@ -1539,6 +1976,223 @@ struct StereoCardWorkbenchView: View {
             }
         }
         return best.0
+    }
+
+    @ViewBuilder
+    private func dewarpOrthogonalGridOverlay(size: CGSize) -> some View {
+        Path { path in
+            for i in 1..<4 {
+                let x = size.width * CGFloat(i) / 4.0
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                let y = size.height * CGFloat(i) / 4.0
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+            }
+        }
+        .stroke(Color.cyan.opacity(0.55), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func dewarpCageOverlay(size: CGSize) -> some View {
+        let params = session.vm.cardDewarpParams
+        let corners = params.corners.count == 4 ? params.corners : [
+            CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)
+        ]
+        let H = StereoCardDewarper.computeHomographyFromNormalizedSquare(to: corners)
+        let toView: (Double, Double) -> CGPoint = { u, v in
+            let p = StereoCardDewarper.mapOutputToSource(u: u, v: v, params: params, homography: H) ?? CGPoint(x: (u + 1) * 0.5, y: (v + 1) * 0.5)
+            return CGPoint(x: p.x * size.width, y: p.y * size.height)
+        }
+        let pts = [toView(-1, -1), toView(1, -1), toView(1, 1), toView(-1, 1)]
+        let topMid = toView(0, -1)
+        let botMid = toView(0, 1)
+        let leftMid = toView(-1, 0)
+        let rightMid = toView(1, 0)
+
+        ZStack(alignment: .topLeading) {
+            // 内部 8x8 曲面メッシュ（StereoCardDewarper と完全同一の数式でサンプリング）
+            Path { path in
+                let steps = 20
+                for row in 1..<8 {
+                    let v = -1.0 + 2.0 * Double(row) / 8.0
+                    for s in 0...steps {
+                        let u = -1.0 + 2.0 * Double(s) / Double(steps)
+                        let pt = toView(u, v)
+                        if s == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                }
+                for col in 1..<8 {
+                    let u = -1.0 + 2.0 * Double(col) / 8.0
+                    for s in 0...steps {
+                        let v = -1.0 + 2.0 * Double(s) / Double(steps)
+                        let pt = toView(u, v)
+                        if s == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                }
+            }
+            .stroke(Color.brightAmber.opacity(0.45), lineWidth: 1.0)
+            .allowsHitTesting(false)
+
+            // 外周ケージ枠（4辺すべてを mapOutputToSource でサンプリング）
+            Path { path in
+                let steps = 24
+                for s in 0...steps {
+                    let u = -1.0 + 2.0 * Double(s) / Double(steps)
+                    let pt = toView(u, -1.0)
+                    if s == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                }
+                for s in 1...steps {
+                    let v = -1.0 + 2.0 * Double(s) / Double(steps)
+                    path.addLine(to: toView(1.0, v))
+                }
+                for s in 1...steps {
+                    let u = 1.0 - 2.0 * Double(s) / Double(steps)
+                    path.addLine(to: toView(u, 1.0))
+                }
+                for s in 1...steps {
+                    let v = 1.0 - 2.0 * Double(s) / Double(steps)
+                    path.addLine(to: toView(-1.0, v))
+                }
+                path.closeSubpath()
+            }
+            .stroke(Color.brightAmber, style: StrokeStyle(lineWidth: 1.8, dash: [4, 3]))
+            .allowsHitTesting(false)
+
+            // 4隅ハンドル（視覚表示のみ: アンバー）
+            ForEach(0..<4, id: \.self) { idx in
+                Circle()
+                    .fill(Color.brightAmber)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 2.0))
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+                    .position(pts[idx])
+                    .allowsHitTesting(false)
+            }
+
+            // 上辺中央ハンドル（視覚表示のみ: シアン）
+            Circle()
+                .fill(Color.cyan)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2.0))
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .position(topMid)
+                .allowsHitTesting(false)
+
+            // 下辺中央ハンドル（視覚表示のみ: シアン）
+            Circle()
+                .fill(Color.cyan)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2.0))
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .position(botMid)
+                .allowsHitTesting(false)
+
+            // 左辺中央ハンドル（視覚表示のみ: ミント）
+            Circle()
+                .fill(Color.mint)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2.0))
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .position(leftMid)
+                .allowsHitTesting(false)
+
+            // 右辺中央ハンドル（視覚表示のみ: ミント）
+            Circle()
+                .fill(Color.mint)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2.0))
+                .shadow(color: .black.opacity(0.6), radius: 2)
+                .position(rightMid)
+                .allowsHitTesting(false)
+
+            // 8点すべてを単一ジェスチャーで確実に捕捉する最前面レイヤー（geo.size と完全一致）
+            Color.clear
+                .frame(width: size.width, height: size.height)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("dewarpCanvas"))
+                        .onChanged { value in
+                            if activeDewarpHandle == nil {
+                                let allPts = pts + [topMid, botMid, leftMid, rightMid]
+                                var bestIdx: Int? = nil
+                                var bestDist: CGFloat = 36.0
+                                for (i, p) in allPts.enumerated() {
+                                    let d = hypot(value.startLocation.x - p.x, value.startLocation.y - p.y)
+                                    if d < bestDist {
+                                        bestDist = d
+                                        bestIdx = i
+                                    }
+                                }
+                                activeDewarpHandle = bestIdx
+                                if bestIdx != nil {
+                                    session.pushCurrentSnapshot(actionName: "湾曲ケージ調整")
+                                    session.isDirty = true
+                                }
+                                if bestIdx == 4 {
+                                    dragStartTopArch = session.vm.cardDewarpParams.topArch
+                                } else if bestIdx == 5 {
+                                    dragStartBottomArch = session.vm.cardDewarpParams.bottomArch
+                                } else if bestIdx == 6 {
+                                    dragStartLeftArch = session.vm.cardDewarpParams.leftArch
+                                } else if bestIdx == 7 {
+                                    dragStartRightArch = session.vm.cardDewarpParams.rightArch
+                                }
+                            }
+                            guard let handle = activeDewarpHandle else { return }
+                            if handle < 4 {
+                                let nx = min(max(value.location.x / max(1, size.width), -0.15), 1.15)
+                                let ny = min(max(value.location.y / max(1, size.height), -0.15), 1.15)
+                                var updated = session.vm.cardDewarpParams
+                                updated.isEnabled = true
+                                if updated.corners.count == 4 {
+                                    updated.corners[handle] = CGPoint(x: nx, y: ny)
+                                    session.vm.cardDewarpParams = updated
+                                }
+                            } else if handle == 4 {
+                                let base = dragStartTopArch ?? session.vm.cardDewarpParams.topArch
+                                let dy = Double(value.translation.height / max(1, size.height))
+                                var updated = session.vm.cardDewarpParams
+                                updated.isEnabled = true
+                                updated.topArch = min(max(base + dy, -0.25), 0.25)
+                                session.vm.cardDewarpParams = updated
+                            } else if handle == 5 {
+                                let base = dragStartBottomArch ?? session.vm.cardDewarpParams.bottomArch
+                                let dy = Double(value.translation.height / max(1, size.height))
+                                var updated = session.vm.cardDewarpParams
+                                updated.isEnabled = true
+                                updated.bottomArch = min(max(base + dy, -0.25), 0.25)
+                                session.vm.cardDewarpParams = updated
+                            } else if handle == 6 {
+                                let base = dragStartLeftArch ?? session.vm.cardDewarpParams.leftArch
+                                let dx = Double(value.translation.width / max(1, size.width))
+                                var updated = session.vm.cardDewarpParams
+                                updated.isEnabled = true
+                                updated.leftArch = min(max(base + dx, -0.25), 0.25)
+                                session.vm.cardDewarpParams = updated
+                            } else if handle == 7 {
+                                let base = dragStartRightArch ?? session.vm.cardDewarpParams.rightArch
+                                let dx = Double(value.translation.width / max(1, size.width))
+                                var updated = session.vm.cardDewarpParams
+                                updated.isEnabled = true
+                                updated.rightArch = min(max(base + dx, -0.25), 0.25)
+                                session.vm.cardDewarpParams = updated
+                            }
+                        }
+                        .onEnded { _ in
+                            activeDewarpHandle = nil
+                            dragStartTopArch = nil
+                            dragStartBottomArch = nil
+                            dragStartLeftArch = nil
+                            dragStartRightArch = nil
+                            session.vm.renderDisplayPreview()
+                        }
+                )
+                .zIndex(20)
+        }
+        .frame(width: size.width, height: size.height)
+        .coordinateSpace(name: "dewarpCanvas")
     }
 
     private func fitRect(contentSize: CGSize, in bounds: CGSize, padding: CGFloat) -> CGRect {

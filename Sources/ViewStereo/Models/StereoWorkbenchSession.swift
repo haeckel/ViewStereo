@@ -51,24 +51,31 @@ enum WorkbenchGuideHandle: Equatable {
 }
 
 struct WorkbenchSnapshot {
-    let points: [InteractivePromptPoint]
-    let baseAnchorBoxL: InteractivePromptBox
-    let baseAnchorBoxR: InteractivePromptBox
-    let effectiveBoxL: InteractivePromptBox?
-    let effectiveBoxR: InteractivePromptBox?
-    let hasCustomBoxL: Bool
-    let hasCustomBoxR: Bool
+    let geometry: CardGeometryRecipe
+    let crop: PrintCropRecipe
+    let window: StereoWindowRecipe
     let maskL: [Bool]
     let probL: [Float]
     let maskR: [Bool]
     let probR: [Float]
-    let guideTopArchRatio: Double
-    let guideBotRoundRatio: Double
-    let guideSkewAngleDeg: Double
-    let isDirectGuideMaskActive: Bool
-    let windowShiftX: Double
-    let isSwapped: Bool
-    let isNegativeInverted: Bool
+
+    // 既存呼び出し元との互換アクセサ
+    var points: [InteractivePromptPoint] { crop.points }
+    var baseAnchorBoxL: InteractivePromptBox { crop.baseAnchorBoxL }
+    var baseAnchorBoxR: InteractivePromptBox { crop.baseAnchorBoxR }
+    var effectiveBoxL: InteractivePromptBox? { crop.effectiveBoxL }
+    var effectiveBoxR: InteractivePromptBox? { crop.effectiveBoxR }
+    var hasCustomBoxL: Bool { crop.hasCustomBoxL }
+    var hasCustomBoxR: Bool { crop.hasCustomBoxR }
+    var guideTopArchRatio: Double { crop.topArchRatio }
+    var guideBotRoundRatio: Double { crop.botRoundRatio }
+    var guideInsetRatio: Double { crop.insetRatio }
+    var guideSkewAngleDeg: Double { geometry.skewAngleDeg }
+    var isDirectGuideMaskActive: Bool { crop.isDirectGuideMaskActive }
+    var windowShiftX: Double { window.windowShiftX }
+    var isSwapped: Bool { window.isSwapped }
+    var isNegativeInverted: Bool { window.isNegativeInverted }
+    var cardDewarpParams: CardDewarpParams { geometry.dewarpParams }
 }
 
 // MARK: - StereoWorkbenchSession
@@ -129,6 +136,12 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published var guideSkewAngleDeg: Double = 0.0 {
         didSet {
             if oldValue != guideSkewAngleDeg && !isPreparingEmbedding && !isResettingState {
+                if !appliedGeometry.isDewarped {
+                    appliedGeometry = CardGeometryRecipe(
+                        mode: .flat(skewAngleDeg: guideSkewAngleDeg),
+                        autoDeskewAngleDeg: autoDeskewAngleDeg
+                    )
+                }
                 isDirectGuideMaskActive = true
                 isDirty = true
             }
@@ -137,6 +150,37 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published private(set) var autoDeskewAngleDeg: Double = 0.0
     @Published var isDirectGuideMaskActive: Bool = true
 
+    // MARK: - Stage 1 Geometry State (3-Stage Pipeline)
+    /// Stage 1 確定済みのカード幾何レシピ（傾き or 湾曲 Dewarp の型レベル排他）
+    @Published private(set) var appliedGeometry: CardGeometryRecipe = .autoFlat(autoDeskewAngleDeg: 0.0)
+    /// Stage 1 編集セッション中のみ非 nil となるドラフト幾何（キャンセル時は nil 破棄で下流無傷）
+    @Published var draftGeometry: CardGeometryMode? = nil
+    var isEditingStage1: Bool { draftGeometry != nil }
+
+    var currentPipelineRecipe: WorkbenchPipelineRecipe {
+        WorkbenchPipelineRecipe(
+            geometry: appliedGeometry,
+            crop: PrintCropRecipe(
+                baseAnchorBoxL: baseAnchorBoxL,
+                baseAnchorBoxR: baseAnchorBoxR,
+                effectiveBoxL: effectiveBoxL,
+                effectiveBoxR: effectiveBoxR,
+                hasCustomBoxL: hasCustomBoxL,
+                hasCustomBoxR: hasCustomBoxR,
+                topArchRatio: guideTopArchRatio,
+                botRoundRatio: guideBotRoundRatio,
+                insetRatio: guideInsetRatio,
+                isDirectGuideMaskActive: isDirectGuideMaskActive,
+                points: points
+            ),
+            window: StereoWindowRecipe(
+                windowShiftX: windowShiftX,
+                isSwapped: isSwapped,
+                isNegativeInverted: isNegativeInverted
+            )
+        )
+    }
+
     @Published var points: [InteractivePromptPoint] = []
     @Published var isPreparingEmbedding: Bool = false
     @Published var isInferring: Bool = false
@@ -144,6 +188,18 @@ final class StereoWorkbenchSession: ObservableObject {
     @Published var lastElapsedMs: Double? = nil
 
     @Published var renderedCardImage: NSImage? = nil
+    /// 暗幕オーバーレイ・手動回転なしの生カードプレビュー画像（.dewarp モード表示・座標基準用）
+    @Published var rawCardPreviewImage: NSImage? = nil
+    /// 上段立体視・ガイド座標系に最後に適用済みの Dewarp パラメータ（未適用バッジ判定用）
+    @Published var appliedDewarpParams: CardDewarpParams = CardDewarpParams()
+    @Published var isApplyingDewarp: Bool = false
+
+    var hasUnappliedDewarpChanges: Bool {
+        if let draft = draftGeometry {
+            return draft.normalized(fallbackSkewDeg: autoDeskewAngleDeg) != appliedGeometry.mode.normalized(fallbackSkewDeg: autoDeskewAngleDeg)
+        }
+        return !vm.cardDewarpParams.isEffectivelyEqual(to: appliedDewarpParams)
+    }
 
     // Guide Dragging State
     var hoveredGuide: WorkbenchGuideHandle? = nil
@@ -182,6 +238,10 @@ final class StereoWorkbenchSession: ObservableObject {
     private var currentProbR: [Float] = []
 
     private var rawMountContext: StereoCardSegmenter.OriginalCardMountContext? = nil
+    /// Stage 1（Dewarp）適用済み座標系の MountContext（Stage 2 ガイド調整および切り抜き参照用）
+    private var dewarpedMountContext: StereoCardSegmenter.OriginalCardMountContext? = nil
+    /// Stage 1 適用・Undo 復元・ナビゲーションリセット中の Combine 再入を遮断するガード
+    private var isPipelineSyncSuppressed: Bool { isResettingState || isApplyingDewarp }
     private var rawPreviewBaseRGB: [UInt8] = []
     private var previewBaseRGB: [UInt8] = []
     private var previewBaseW: Int = 0
@@ -208,11 +268,13 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     private func bindViewModel() {
-        // 1. currentMountContext の変化を購読（外部からの画像切替時のみ自動反映。ナビゲーション中は itemLoadWaitTask が単一トリガー）
+        // 1. currentMountContext の変化を購読（外部からの画像切替時のみ自動反映。ナビゲーション中や同一画像の内部更新時は再発火しない）
         vm.$currentMountContext
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newCtx in
                 guard let self, self.navigationTargetURL == nil else { return }
+                let isSameLoadedImage = (self.loadedImageURL != nil && self.loadedImageURL == self.vm.leftURL && self.rawMountContext != nil)
+                guard !self.isPipelineSyncSuppressed && !isSameLoadedImage else { return }
                 if newCtx != nil {
                     // runAutoAlignment() 等の処理完了後に loadCurrentVMState() を走らせるため、処理中は完了を待つ
                     guard !self.vm.isProcessing else { return }
@@ -232,7 +294,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$isProcessing
             .receive(on: DispatchQueue.main)
             .sink { [weak self] processing in
-                guard let self, self.navigationTargetURL == nil else { return }
+                guard let self, self.navigationTargetURL == nil, !self.isPipelineSyncSuppressed else { return }
                 if processing {
                     if self.vm.currentMountContext == nil {
                         self.isLoadingCard = true
@@ -275,7 +337,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$displayImage
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newImg in
-                guard let self, !self.isLoadingCard, !self.isResettingState else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed else { return }
                 if let img = newImg {
                     self.renderedStereoImage = img
                 }
@@ -285,7 +347,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$nearParallaxPercent
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isLoadingCard, !self.isResettingState else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed else { return }
                 self.nearParallaxPercent = val
             }
             .store(in: &cancellables)
@@ -293,7 +355,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$farParallaxPercent
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isLoadingCard, !self.isResettingState else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed else { return }
                 self.farParallaxPercent = val
             }
             .store(in: &cancellables)
@@ -301,7 +363,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$hasWindowViolationRisk
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isLoadingCard, !self.isResettingState else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed else { return }
                 self.hasWindowViolationRisk = val
             }
             .store(in: &cancellables)
@@ -309,7 +371,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$isSwapped
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isLoadingCard, !self.isResettingState, self.isSwapped != val else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed, self.isSwapped != val else { return }
                 self.isSwapped = val
             }
             .store(in: &cancellables)
@@ -317,7 +379,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$windowShiftX
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isLoadingCard, !self.isResettingState, abs(self.windowShiftX - val) > 1e-4 else { return }
+                guard let self, !self.isLoadingCard, !self.isPipelineSyncSuppressed, abs(self.windowShiftX - val) > 1e-4 else { return }
                 self.windowShiftX = val
             }
             .store(in: &cancellables)
@@ -325,7 +387,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.$autoOptimalShiftX
             .receive(on: DispatchQueue.main)
             .sink { [weak self] val in
-                guard let self, !self.isResettingState, abs(self.autoOptimalShiftX - val) > 1e-4 else { return }
+                guard let self, !self.isPipelineSyncSuppressed, abs(self.autoOptimalShiftX - val) > 1e-4 else { return }
                 self.autoOptimalShiftX = val
             }
             .store(in: &cancellables)
@@ -430,17 +492,64 @@ final class StereoWorkbenchSession: ObservableObject {
         isDirty = false
         if !isSameImage {
             history.clear()
+            appliedGeometry = WorkbenchLegacyPersistenceAdapter.makeGeometryRecipe(
+                maskGuideOverride: vm.currentMaskGuideOverride,
+                cardDewarpParams: vm.cardDewarpParams,
+                autoDeskewAngleDeg: autoDeskewAngleDeg
+            )
+            appliedDewarpParams = appliedGeometry.dewarpParams
+            draftGeometry = nil
             updateUndoRedoFlags()
             initialSnapshot = captureSnapshot()
         }
 
         updateNavigationMetadata()
 
-        // プレビュー用カードRGB
-        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(baseCtx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
-        rawPreviewBaseRGB = prevRGB
-        previewBaseW = pw
-        previewBaseH = ph
+        // プレビュー用カードRGB（.dewarp タブ用 rawCardPreviewImage は常に無加工 Stage 0 カード）
+        let (rawPrevRGB, rpw, rph) = ViewStereoViewModel.downsampleForPreview(baseCtx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
+        if let rawCG = StereoCardSegmenter.shared.makeCGImage(from: rawPrevRGB, width: rpw, height: rph) {
+            rawCardPreviewImage = NSImage(cgImage: rawCG, size: NSSize(width: rpw, height: rph))
+        } else {
+            rawCardPreviewImage = nil
+        }
+
+        if appliedDewarpParams.isActive {
+            let (dewRGB, dewW, dewH) = StereoCardDewarper.dewarpRGB(baseCtx.cardRGB, width: cardW, height: cardH, params: appliedDewarpParams)
+            let (dPrevRGB, dpw, dph) = ViewStereoViewModel.downsampleForPreview(dewRGB, width: dewW, height: dewH, maxDim: 1400)
+            rawPreviewBaseRGB = dPrevRGB
+            previewBaseW = dpw
+            previewBaseH = dph
+            dewarpedMountContext = StereoCardSegmenter.OriginalCardMountContext(
+                cardRGB: dewRGB,
+                cardWidth: dewW,
+                cardHeight: dewH,
+                leftBox: baseCtx.leftBox,
+                rightBox: baseCtx.rightBox,
+                maskL: baseCtx.maskL,
+                maskR: baseCtx.maskR,
+                maskWidth: baseCtx.maskWidth,
+                maskHeight: baseCtx.maskHeight,
+                rawSegMaskL: baseCtx.rawSegMaskL,
+                rawSegMaskR: baseCtx.rawSegMaskR,
+                rawSegMaskWidth: baseCtx.rawSegMaskWidth,
+                rawSegMaskHeight: baseCtx.rawSegMaskHeight,
+                skewAngleRad: 0.0,
+                autoDeskewAngleRad: baseCtx.autoDeskewAngleRad,
+                sampledCardRGB: baseCtx.sampledCardRGB,
+                archParams: baseCtx.archParams,
+                unmaskedLeftRGB: baseCtx.unmaskedLeftRGB,
+                unmaskedRightRGB: baseCtx.unmaskedRightRGB,
+                unmaskedAlphaL: baseCtx.unmaskedAlphaL,
+                unmaskedAlphaR: baseCtx.unmaskedAlphaR,
+                unmaskedWidth: baseCtx.unmaskedWidth,
+                unmaskedHeight: baseCtx.unmaskedHeight
+            )
+        } else {
+            dewarpedMountContext = nil
+            rawPreviewBaseRGB = rawPrevRGB
+            previewBaseW = rpw
+            previewBaseH = rph
+        }
         applyPreviewRotation(rebuild: false)
 
         // SAM 2.1 キャッシュ取得
@@ -517,6 +626,7 @@ final class StereoWorkbenchSession: ObservableObject {
         vm.windowShiftX = initialWindowShiftX
         vm.isSwapped = initialIsSwapped
         vm.isNegativeInverted = initialIsNegativeInverted
+        vm.cardDewarpParams = initialSnapshot?.cardDewarpParams ?? CardDewarpParams()
         vm.applyManualWindowShift()
     }
 
@@ -569,16 +679,19 @@ final class StereoWorkbenchSession: ObservableObject {
         // 2. メモリ上の folderSettingsMap とディスク上の ViewStereo_Settings.json を即時更新
         let rootFolder = vm.currentFolderRootURL()
         let relKey = rootFolder.flatMap { WorkspaceFolderSettingsStore.relativeKey(for: url, in: $0) }
+        var persistedDewarp = normalizedDewarpParamsForPersistence()
         var effectiveMaskOverride = vm.currentMaskGuideOverride
         if let ovBoxes = overrides.boxes {
-            effectiveMaskOverride = FolderMaskGuideOverride(
+            let legacy = WorkbenchLegacyPersistenceAdapter.toLegacyPersistence(
+                geometry: appliedGeometry,
                 boxL: ovBoxes.left,
                 boxR: ovBoxes.right,
                 topArchRatio: overrides.arch?.topRyRatio ?? 0.0,
                 botRoundRatio: overrides.arch?.botRyRatio ?? 0.0,
-                insetRatio: guideInsetRatio,
-                skewAngleDeg: abs(guideSkewAngleDeg - autoDeskewAngleDeg) >= 0.01 ? guideSkewAngleDeg : nil
+                insetRatio: guideInsetRatio
             )
+            effectiveMaskOverride = legacy.maskGuideOverride
+            persistedDewarp = legacy.cardDewarpParams
         }
         if let root = rootFolder, let relKey = relKey {
             var itemSettings = vm.folderSettingsMap[relKey] ?? baseSet
@@ -589,10 +702,19 @@ final class StereoWorkbenchSession: ObservableObject {
             if let ov = effectiveMaskOverride {
                 itemSettings.maskGuideOverride = ov
             }
+            itemSettings.cardDewarpParams = persistedDewarp
             vm.folderSettingsMap[relKey] = itemSettings
             vm.browserStore.adjustedItemKeys.insert(relKey)
             vm.saveWorkspaceFolderItem(relKey: relKey, in: root, silent: true)
             StereoPreviewCache.invalidate(folderURL: root, relKey: relKey)
+            print(String(
+                format: "[DewarpPersist] save(relKey=%@, isDirty=%@, thetaMax=%.1f, topArch=%.4f, botArch=%.4f)",
+                relKey,
+                isDirty ? "true" : "false",
+                persistedDewarp?.effectiveThetaMaxDeg ?? 0.0,
+                persistedDewarp?.topArch ?? 0.0,
+                persistedDewarp?.bottomArch ?? 0.0
+            ))
         }
 
         let recipeSig = StereoPreviewCache.makeRecipeSignature(
@@ -604,7 +726,8 @@ final class StereoWorkbenchSession: ObservableObject {
             useSaliency: vm.useAttentionSaliency,
             removeNoise: vm.effectiveRemoveUnilateralNoise,
             reconstructionKey: vm.stereoReconstructionMode.storageKey,
-            maskGuideOverride: effectiveMaskOverride
+            maskGuideOverride: effectiveMaskOverride,
+            cardDewarpParams: persistedDewarp
         )
 
         // 3. 現在アクティブな画像であれば、フル解像度マスクとアライメント・アナグリフをメインウィンドウに即時適用
@@ -710,8 +833,14 @@ final class StereoWorkbenchSession: ObservableObject {
         cacheStatusText = ""
 
         renderedCardImage = nil
+        rawCardPreviewImage = nil
         renderedStereoImage = nil
         rawMountContext = nil
+        dewarpedMountContext = nil
+        appliedGeometry = .autoFlat(autoDeskewAngleDeg: 0.0)
+        draftGeometry = nil
+        appliedDewarpParams = CardDewarpParams()
+        isApplyingDewarp = false
         rawPreviewBaseRGB = []
         previewBaseRGB = []
         previewBaseW = 0
@@ -741,6 +870,8 @@ final class StereoWorkbenchSession: ObservableObject {
         autoOptimalShiftX = 0.0
         isSwapped = false
         isNegativeInverted = false
+        // NOTE: vm.cardDewarpParams のリセット・復元は loadSingleSBSImage / loadSeparateImages 側で
+        // 前アイテムの captureActiveItemSettingsToFolderMap 完了後に単一責任で行う（二重上書き防止）
         initialWindowShiftX = 0.0
         initialIsSwapped = false
         nearParallaxPercent = 0.0
@@ -821,6 +952,7 @@ final class StereoWorkbenchSession: ObservableObject {
                     skewAngleDeg: abs(guideSkewAngleDeg - autoDeskewAngleDeg) >= 0.01 ? guideSkewAngleDeg : nil
                 )
             }
+            itemSettings.cardDewarpParams = normalizedDewarpParamsForPersistence()
             vm.folderSettingsMap[relKey] = itemSettings
             vm.browserStore.adjustedItemKeys.insert(relKey)
         }
@@ -916,11 +1048,12 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     /// rawPreviewBaseRGB に対して自動補正角との差分回転を適用してプレビュー画像を更新
+    /// - Note: Dewarp 有効時は二重回転を遮断するため deltaDeg = 0 固定
     func applyPreviewRotation(rebuild: Bool = true) {
         let w = previewBaseW
         let h = previewBaseH
         guard w > 0, h > 0, rawPreviewBaseRGB.count >= w * h * 3 else { return }
-        let deltaDeg = guideSkewAngleDeg - autoDeskewAngleDeg
+        let deltaDeg = appliedDewarpParams.isActive ? 0.0 : (guideSkewAngleDeg - autoDeskewAngleDeg)
         if abs(deltaDeg) < 0.01 {
             previewBaseRGB = rawPreviewBaseRGB
         } else {
@@ -941,10 +1074,310 @@ final class StereoWorkbenchSession: ObservableObject {
         }
     }
 
-    /// ユーザーの傾き補正角度を反映した実効 MountContext を返す（自動補正値から未変更時は元の rawMountContext）
+    // MARK: - Stage 1 Edit Session & Unidirectional Pipeline
+
+    /// Stage 1（カード幾何・湾曲補正）の編集セッションを開始する。
+    func beginStage1Edit() {
+        draftGeometry = appliedGeometry.mode
+    }
+
+    /// Stage 1 編集中のドラフト幾何を更新する（下流の Stage 2/3 は一切変更しない）。
+    func updateDraftGeometry(_ mode: CardGeometryMode) {
+        draftGeometry = mode
+    }
+
+    /// Stage 1 の編集をキャンセルし、ドラフトを破棄して下流を無傷のまま復帰する。
+    func cancelStage1Edit() {
+        draftGeometry = nil
+        vm.cardDewarpParams = appliedGeometry.dewarpParams
+    }
+
+    /// Stage 1 のドラフトを確定し、1手前をアトミックな Undo 履歴に積んだ上で下流へ単方向伝播する。
+    func commitStage1Edit(actionName: String = "幾何・湾曲適用") async {
+        guard let draft = draftGeometry else { return }
+        pushCurrentSnapshot(actionName: actionName)
+        let normalized = draft.normalized(fallbackSkewDeg: autoDeskewAngleDeg)
+        draftGeometry = nil
+        await applyStage1Geometry(normalized)
+    }
+
+    /// Stage 1 を明示的に `.flat(skewAngleDeg: autoDeskewAngleDeg)` へリセットし、1手前を Undo 履歴に積んだ上で下流を再構築する。
+    func resetStage1Geometry(actionName: String = "幾何リセット") async {
+        pushCurrentSnapshot(actionName: actionName)
+        draftGeometry = nil
+        await applyStage1Geometry(.flat(skewAngleDeg: autoDeskewAngleDeg))
+    }
+
+    /// 既存 UI 互換エントリポイント：現在の `vm.cardDewarpParams` を Stage 1 幾何として単方向適用する。
+    func applyDewarpAndRealign() async {
+        let targetMode: CardGeometryMode = vm.cardDewarpParams.isActive
+            ? .dewarped(vm.cardDewarpParams)
+            : .flat(skewAngleDeg: autoDeskewAngleDeg)
+        draftGeometry = nil
+        await applyStage1Geometry(targetMode)
+    }
+
+    /// Stage 1 幾何を確定し、Stage 1 → Stage 2 → Stage 3 の単方向パイプラインを実行する。
+    /// - Parameters:
+    ///   - targetMode: 適用する Stage 1 幾何モード（`.flat` or `.dewarped`）
+    ///   - restoreCrop: Undo/Redo 復元時に下流 Stage 2 レシピをそのまま復元する場合に指定
+    ///   - restoreWindow: Undo/Redo 復元時に下流 Stage 3 レシピをそのまま復元する場合に指定
+    private func applyStage1Geometry(
+        _ targetMode: CardGeometryMode,
+        restoreCrop: PrintCropRecipe? = nil,
+        restoreWindow: StereoWindowRecipe? = nil
+    ) async {
+        let normalizedMode = targetMode.normalized(fallbackSkewDeg: autoDeskewAngleDeg)
+        let targetRecipe = CardGeometryRecipe(
+            mode: normalizedMode,
+            autoDeskewAngleDeg: autoDeskewAngleDeg
+        )
+        let wasDewarped = appliedGeometry.isDewarped
+
+        // MountContext が未ロード（テスト環境等）でも状態遷移の整合性を保つ
+        guard let baseCtx = rawMountContext ?? vm.currentMountContext else {
+            isResettingState = true
+            draftGeometry = nil
+            appliedGeometry = targetRecipe
+            appliedDewarpParams = targetRecipe.dewarpParams
+            vm.cardDewarpParams = targetRecipe.dewarpParams
+            guideSkewAngleDeg = targetRecipe.skewAngleDeg
+            if let crop = restoreCrop {
+                applyCropRecipe(crop)
+            } else if wasDewarped, case .flat = targetRecipe.mode {
+                baseAnchorBoxL = initialAnchorBoxL
+                baseAnchorBoxR = initialAnchorBoxR
+                effectiveBoxL = initialAnchorBoxL
+                effectiveBoxR = initialAnchorBoxR
+                guideBotRoundRatio = 0.0
+            }
+            if let win = restoreWindow {
+                applyWindowRecipe(win)
+            }
+            isResettingState = false
+            isDirty = true
+            return
+        }
+
+        guard !isApplyingDewarp else { return }
+        isApplyingDewarp = true
+        defer {
+            isApplyingDewarp = false
+            draftGeometry = nil
+        }
+
+        let targetDewarp = targetRecipe.dewarpParams
+        var restoredGuideOverride: FolderMaskGuideOverride? = nil
+        var execBaseCtx = baseCtx
+
+        if case .flat(let targetSkewDeg) = targetRecipe.mode {
+            // .dewarped → .flat リセット時（restoreCrop == nil）は、Dewarp 後座標系の枠を流用せず
+            // Stage 0 の基準枠（initialAnchorBoxL/R）へ必ず復帰させる
+            let boxL = restoreCrop?.baseAnchorBoxL ?? (wasDewarped ? initialAnchorBoxL : baseAnchorBoxL)
+            let boxR = restoreCrop?.baseAnchorBoxR ?? (wasDewarped ? initialAnchorBoxR : baseAnchorBoxR)
+            let topArch = restoreCrop?.topArchRatio ?? guideTopArchRatio
+            let botRound = restoreCrop?.botRoundRatio ?? 0.0
+            let inset = restoreCrop?.insetRatio ?? guideInsetRatio
+
+            isResettingState = true
+            if let crop = restoreCrop {
+                applyCropRecipe(crop)
+            } else if wasDewarped {
+                baseAnchorBoxL = boxL
+                baseAnchorBoxR = boxR
+                effectiveBoxL = boxL
+                effectiveBoxR = boxR
+                guideBotRoundRatio = 0.0
+            }
+            guideSkewAngleDeg = targetSkewDeg
+            isResettingState = false
+
+            restoredGuideOverride = WorkbenchLegacyPersistenceAdapter.toLegacyPersistence(
+                geometry: targetRecipe,
+                boxL: boxL,
+                boxR: boxR,
+                topArchRatio: topArch,
+                botRoundRatio: botRound,
+                insetRatio: inset
+            ).maskGuideOverride
+
+            let deltaDeg = targetSkewDeg - autoDeskewAngleDeg
+            if abs(deltaDeg) >= 0.01 {
+                let rad = deltaDeg * .pi / 180.0
+                let rotatedRGB = StereoCardSegmenter.shared.cropRotatedRGB(
+                    baseCtx.cardRGB,
+                    srcW: baseCtx.cardWidth,
+                    srcH: baseCtx.cardHeight,
+                    centerX: Double(baseCtx.cardWidth) * 0.5,
+                    centerY: Double(baseCtx.cardHeight) * 0.5,
+                    width: baseCtx.cardWidth,
+                    height: baseCtx.cardHeight,
+                    angleRad: rad
+                )
+                execBaseCtx = StereoCardSegmenter.OriginalCardMountContext(
+                    cardRGB: rotatedRGB,
+                    cardWidth: baseCtx.cardWidth,
+                    cardHeight: baseCtx.cardHeight,
+                    leftBox: baseCtx.leftBox,
+                    rightBox: baseCtx.rightBox,
+                    maskL: baseCtx.maskL,
+                    maskR: baseCtx.maskR,
+                    maskWidth: baseCtx.maskWidth,
+                    maskHeight: baseCtx.maskHeight,
+                    rawSegMaskL: baseCtx.rawSegMaskL,
+                    rawSegMaskR: baseCtx.rawSegMaskR,
+                    rawSegMaskWidth: baseCtx.rawSegMaskWidth,
+                    rawSegMaskHeight: baseCtx.rawSegMaskHeight,
+                    skewAngleRad: 0.0,
+                    autoDeskewAngleRad: baseCtx.autoDeskewAngleRad,
+                    sampledCardRGB: baseCtx.sampledCardRGB,
+                    archParams: baseCtx.archParams,
+                    unmaskedLeftRGB: baseCtx.unmaskedLeftRGB,
+                    unmaskedRightRGB: baseCtx.unmaskedRightRGB,
+                    unmaskedAlphaL: baseCtx.unmaskedAlphaL,
+                    unmaskedAlphaR: baseCtx.unmaskedAlphaR,
+                    unmaskedWidth: baseCtx.unmaskedWidth,
+                    unmaskedHeight: baseCtx.unmaskedHeight
+                )
+            }
+        }
+
+        let preferredArch: StereoCardSegmenter.ArchShapeParams? = targetDewarp.isActive
+            ? StereoCardSegmenter.makeGuideArchParams(topRyRatio: restoreCrop?.topArchRatio ?? guideTopArchRatio, botRyRatio: 0.0)
+            : nil
+        guard let outcome = await vm.applyDewarpAndRealign(
+            baseContext: execBaseCtx,
+            dewarpParams: targetDewarp,
+            maskGuideOverride: restoredGuideOverride,
+            preferredArchParams: preferredArch,
+            preferredInsetRatio: restoreCrop?.insetRatio ?? guideInsetRatio,
+            preserveExistingWindowShift: restoreWindow != nil
+        ) else {
+            statusBanner = ("平面化の適用・再整準に失敗しました", true)
+            return
+        }
+
+        let activeNorm = targetDewarp.normalizedForPersistence ?? CardDewarpParams()
+        appliedGeometry = targetRecipe
+        appliedDewarpParams = activeNorm
+        dewarpedMountContext = activeNorm.isActive ? outcome.dewarpedContext : nil
+
+        // ガイド調整 (G) 座標系を Stage 1 確定後のカードへ完全同期
+        let guideCtx = activeNorm.isActive ? outcome.dewarpedContext : baseCtx
+        let gw = max(1, guideCtx.cardWidth)
+        let gh = max(1, guideCtx.cardHeight)
+        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(guideCtx.cardRGB, width: gw, height: gh, maxDim: 1400)
+        rawPreviewBaseRGB = prevRGB
+        previewBaseW = pw
+        previewBaseH = ph
+
+        if activeNorm.isActive {
+            let boxSrc = outcome.dewarpedContext
+            let bw = Double(max(1, boxSrc.cardWidth))
+            let bh = Double(max(1, boxSrc.cardHeight))
+            isResettingState = true
+            if let crop = restoreCrop {
+                applyCropRecipe(crop)
+            } else {
+                baseAnchorBoxL = InteractivePromptBox(
+                    normMinX: Double(boxSrc.leftBox.x0) / bw,
+                    normMinY: Double(boxSrc.leftBox.y0) / bh,
+                    normMaxX: Double(boxSrc.leftBox.x1) / bw,
+                    normMaxY: Double(boxSrc.leftBox.y1) / bh
+                )
+                baseAnchorBoxR = InteractivePromptBox(
+                    normMinX: Double(boxSrc.rightBox.x0) / bw,
+                    normMinY: Double(boxSrc.rightBox.y0) / bh,
+                    normMaxX: Double(boxSrc.rightBox.x1) / bw,
+                    normMaxY: Double(boxSrc.rightBox.y1) / bh
+                )
+                effectiveBoxL = baseAnchorBoxL
+                effectiveBoxR = baseAnchorBoxR
+                guideTopArchRatio = boxSrc.archParams.topRyRatio
+                guideBotRoundRatio = 0.0
+            }
+            guideSkewAngleDeg = 0.0
+            isResettingState = false
+            var previewParams = activeNorm
+            previewParams.previewFlattened = true
+            vm.cardDewarpParams = previewParams
+        } else {
+            vm.cardDewarpParams = CardDewarpParams()
+        }
+
+        maskW = outcome.dewarpedMaskW
+        maskH = outcome.dewarpedMaskH
+        currentMaskL = outcome.dewarpedMaskL
+        currentProbL = outcome.dewarpedProbL
+        currentMaskR = outcome.dewarpedMaskR
+        currentProbR = outcome.dewarpedProbR
+        applyPreviewRotation(rebuild: true)
+
+        // Stage 3: ステレオウィンドウ・視差コンフォートを単一ソース（vm の最新値）で即時同期
+        if let win = restoreWindow {
+            applyWindowRecipe(win)
+            vm.windowShiftX = win.windowShiftX
+            vm.isSwapped = win.isSwapped
+            vm.isNegativeInverted = win.isNegativeInverted
+        } else {
+            windowShiftX = vm.windowShiftX
+        }
+        autoOptimalShiftX = vm.autoOptimalShiftX
+        updateStereoPreview()
+        if let img = vm.displayImage {
+            renderedStereoImage = img
+        }
+        nearParallaxPercent = vm.nearParallaxPercent
+        farParallaxPercent = vm.farParallaxPercent
+        hasWindowViolationRisk = vm.hasWindowViolationRisk
+        isDirty = true
+
+        if activeNorm.isActive {
+            statusBanner = (
+                String(format: "平面化適用完了: %dx%d / RMSE %.2fpx / 視差 %+.1f%%〜%+.1f%%", outcome.outWidth, outcome.outHeight, outcome.verticalRMSE, nearParallaxPercent, farParallaxPercent),
+                false
+            )
+        } else {
+            statusBanner = (
+                String(format: "平面化リセット完了: %dx%d / RMSE %.2fpx / 視差 %+.1f%%〜%+.1f%%", outcome.outWidth, outcome.outHeight, outcome.verticalRMSE, nearParallaxPercent, farParallaxPercent),
+                false
+            )
+        }
+    }
+
+    private func applyCropRecipe(_ crop: PrintCropRecipe) {
+        points = crop.points
+        baseAnchorBoxL = crop.baseAnchorBoxL
+        baseAnchorBoxR = crop.baseAnchorBoxR
+        effectiveBoxL = crop.effectiveBoxL
+        effectiveBoxR = crop.effectiveBoxR
+        hasCustomBoxL = crop.hasCustomBoxL
+        hasCustomBoxR = crop.hasCustomBoxR
+        guideTopArchRatio = crop.topArchRatio
+        guideBotRoundRatio = crop.botRoundRatio
+        guideInsetRatio = crop.insetRatio
+        isDirectGuideMaskActive = crop.isDirectGuideMaskActive
+    }
+
+    private func applyWindowRecipe(_ win: StereoWindowRecipe) {
+        windowShiftX = win.windowShiftX
+        isSwapped = win.isSwapped
+        isNegativeInverted = win.isNegativeInverted
+    }
+
+    /// 保存用に正規化した cardDewarpParams（isIdentity 時は nil、非 identity 時は previewFlattened = false）
+    private func normalizedDewarpParamsForPersistence() -> CardDewarpParams? {
+        appliedGeometry.dewarpParams.normalizedForPersistence
+    }
+
+    /// ユーザーの傾き補正角度（または Dewarp 後座標系）を反映した実効 MountContext を返す
+    /// - Note: Dewarp 有効時は二重回転を遮断するため deltaDeg = 0 固定で dewarpedMountContext を返す
     func effectiveMountContext() -> StereoCardSegmenter.OriginalCardMountContext? {
+        if appliedDewarpParams.isActive, let dewCtx = dewarpedMountContext {
+            return dewCtx
+        }
         guard let base = rawMountContext ?? vm.currentMountContext else { return nil }
-        let deltaDeg = guideSkewAngleDeg - autoDeskewAngleDeg
+        let deltaDeg = vm.cardDewarpParams.isActive ? 0.0 : (guideSkewAngleDeg - autoDeskewAngleDeg)
         guard abs(deltaDeg) >= 0.01 else { return base }
         let rad = deltaDeg * .pi / 180.0
         let rotatedCardRGB = StereoCardSegmenter.shared.cropRotatedRGB(
@@ -967,6 +1400,10 @@ final class StereoWorkbenchSession: ObservableObject {
             maskR: base.maskR,
             maskWidth: base.maskWidth,
             maskHeight: base.maskHeight,
+            rawSegMaskL: base.rawSegMaskL,
+            rawSegMaskR: base.rawSegMaskR,
+            rawSegMaskWidth: base.rawSegMaskWidth,
+            rawSegMaskHeight: base.rawSegMaskHeight,
             skewAngleRad: 0.0,
             autoDeskewAngleRad: base.autoDeskewAngleRad,
             sampledCardRGB: base.sampledCardRGB,
@@ -1420,6 +1857,8 @@ final class StereoWorkbenchSession: ObservableObject {
         if vm.displayMode != targetDisplayMode {
             vm.displayMode = targetDisplayMode
         }
+        // ゼロレイテンシで上段「1. 立体視」を即時追従させつつ、精密プレビューワープもスケジュール
+        vm.updateRealtimeDragPreview()
         vm.applyManualWindowShift()
 
         if let img = vm.displayImage {
@@ -1461,25 +1900,15 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     func captureSnapshot() -> WorkbenchSnapshot {
-        WorkbenchSnapshot(
-            points: points,
-            baseAnchorBoxL: baseAnchorBoxL,
-            baseAnchorBoxR: baseAnchorBoxR,
-            effectiveBoxL: effectiveBoxL,
-            effectiveBoxR: effectiveBoxR,
-            hasCustomBoxL: hasCustomBoxL,
-            hasCustomBoxR: hasCustomBoxR,
+        let recipe = currentPipelineRecipe
+        return WorkbenchSnapshot(
+            geometry: recipe.geometry,
+            crop: recipe.crop,
+            window: recipe.window,
             maskL: currentMaskL,
             probL: currentProbL,
             maskR: currentMaskR,
-            probR: currentProbR,
-            guideTopArchRatio: guideTopArchRatio,
-            guideBotRoundRatio: guideBotRoundRatio,
-            guideSkewAngleDeg: guideSkewAngleDeg,
-            isDirectGuideMaskActive: isDirectGuideMaskActive,
-            windowShiftX: windowShiftX,
-            isSwapped: isSwapped,
-            isNegativeInverted: isNegativeInverted
+            probR: currentProbR
         )
     }
 
@@ -1496,25 +1925,35 @@ final class StereoWorkbenchSession: ObservableObject {
     }
 
     private func applySnapshot(_ snap: WorkbenchSnapshot) {
-        points = snap.points
-        baseAnchorBoxL = snap.baseAnchorBoxL
-        baseAnchorBoxR = snap.baseAnchorBoxR
-        effectiveBoxL = snap.effectiveBoxL
-        effectiveBoxR = snap.effectiveBoxR
-        hasCustomBoxL = snap.hasCustomBoxL
-        hasCustomBoxR = snap.hasCustomBoxR
+        let geometryChanged = (snap.geometry != appliedGeometry)
+
+        isResettingState = true
+        draftGeometry = nil
+        appliedGeometry = snap.geometry
+        appliedDewarpParams = snap.geometry.dewarpParams
+        vm.cardDewarpParams = snap.geometry.dewarpParams
+        guideSkewAngleDeg = snap.geometry.skewAngleDeg
+        applyCropRecipe(snap.crop)
+        applyWindowRecipe(snap.window)
         currentMaskL = snap.maskL
         currentProbL = snap.probL
         currentMaskR = snap.maskR
         currentProbR = snap.probR
-        guideTopArchRatio = snap.guideTopArchRatio
-        guideBotRoundRatio = snap.guideBotRoundRatio
-        guideSkewAngleDeg = snap.guideSkewAngleDeg
-        isDirectGuideMaskActive = snap.isDirectGuideMaskActive
-        windowShiftX = snap.windowShiftX
-        isSwapped = snap.isSwapped
-        isNegativeInverted = snap.isNegativeInverted
+        isResettingState = false
         isDirty = true
+
+        if geometryChanged, (rawMountContext ?? vm.currentMountContext) != nil {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.applyStage1Geometry(
+                    snap.geometry.mode,
+                    restoreCrop: snap.crop,
+                    restoreWindow: snap.window
+                )
+            }
+            return
+        }
+
         applyPreviewRotation(rebuild: false)
         rebuildCardPreview()
         updateStereoPreview()

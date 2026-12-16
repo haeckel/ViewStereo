@@ -64,3 +64,6 @@ tools/val_preview_v3/
 tools/split_manifest.json
 tools/v3_regression_report.csv
 tools/v3_regression_report.json
+
+# Release DMG sample assets (excluded from Git)
+Sample/

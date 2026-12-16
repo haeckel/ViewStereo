@@ -17,6 +17,9 @@ enum StereoPreviewCache {
         let preservedArch: Bool
         let verticalRMSE: Double
         let disparityRangePercent: Double
+        var nearParallaxPercent: Double? = nil
+        var farParallaxPercent: Double? = nil
+        var hasWindowViolationRisk: Bool? = nil
         let savedAt: Date
         var recipeSignature: String? = nil
         var sampledCardR: UInt8? = nil
@@ -106,7 +109,8 @@ enum StereoPreviewCache {
         useSaliency: Bool,
         removeNoise: Bool,
         reconstructionKey: String,
-        maskGuideOverride: FolderMaskGuideOverride?
+        maskGuideOverride: FolderMaskGuideOverride?,
+        cardDewarpParams: CardDewarpParams? = nil
     ) -> String {
         let maskSig: String
         if let ov = maskGuideOverride {
@@ -119,7 +123,11 @@ enum StereoPreviewCache {
         } else {
             maskSig = "none"
         }
-        return "\(cardModeRaw)|\(useCoreML)|\(colorModeRaw)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
+        let base = "\(cardModeRaw)|\(useCoreML)|\(colorModeRaw)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
+        if let dewarpFrag = cardDewarpParams?.recipeSignatureFragment {
+            return "\(base)|\(dewarpFrag)"
+        }
+        return base
     }
 
     struct CachedEntry: Sendable {

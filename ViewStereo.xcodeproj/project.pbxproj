@@ -3,10 +3,11 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
+		293DA0CB30CBA14F00323EEF /* ViewMasterReelProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */; };
 		SW0100010000000000000001 /* ViewStereoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200010000000000000001 /* ViewStereoApp.swift */; };
 		SW0100020000000000000001 /* ViewStereoModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200020000000000000001 /* ViewStereoModels.swift */; };
 		SW0100030000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200030000000000000001 /* ContentView.swift */; };
@@ -16,12 +17,6 @@
 		SW0100070000000000000001 /* StereoCore in Frameworks */ = {isa = PBXBuildFile; productRef = SW0800020000000000000001 /* StereoCore */; };
 		SW0100080000000000000001 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = SW0200060000000000000001 /* Localizable.strings */; };
 		SW0100090000000000000001 /* StereoCardSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200090000000000000001 /* StereoCardSegmenter.swift */; };
-		SW0100510000000000000001 /* StereoCardSegmenter+Heuristic.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */; };
-		SW0100520000000000000001 /* StereoCardSegmenter+SAM.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */; };
-		SW0100530000000000000001 /* StereoCardSegmenter+MaskOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */; };
-		SW0100540000000000000001 /* StereoCardSegmenter+ArchMask.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */; };
-		SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200550000000000000001 /* StereoCardMountRenderer.swift */; };
-		SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */; };
 		SW0100100000000000000001 /* StereoCardSeg.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200100000000000000001 /* StereoCardSeg.mlmodelc */; };
 		SW0100130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */; };
 		SW0100140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */; };
@@ -30,6 +25,7 @@
 		SW0100170000000000000001 /* WelcomeIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = SW0200170000000000000001 /* WelcomeIcon.png */; };
 		SW0100180000000000000001 /* NAFNetDeblur.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200180000000000000001 /* NAFNetDeblur.mlmodelc */; };
 		SW0100190000000000000001 /* StereoColorizer.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200190000000000000001 /* StereoColorizer.mlmodelc */; };
+		SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */; };
 		SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200210000000000000001 /* WorkspaceBrowserModels.swift */; };
 		SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */; };
 		SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200230000000000000001 /* WorkspaceOutlineView.swift */; };
@@ -43,16 +39,23 @@
 		SW0100350000000000000001 /* StereoCardSegV3Gate.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200350000000000000001 /* StereoCardSegV3Gate.swift */; };
 		SW0100360000000000000001 /* StereoWorkbenchSaveQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */; };
 		SW0100370000000000000001 /* StereoWorkbenchSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200370000000000000001 /* StereoWorkbenchSession.swift */; };
+		SW0100560000000000000001 /* StereoWorkbenchPipelineModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200560000000000000001 /* StereoWorkbenchPipelineModel.swift */; };
 		SW0100380000000000000001 /* WorkspaceFolderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200380000000000000001 /* WorkspaceFolderSettings.swift */; };
-		SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200990000000000000001 /* ViewStereoLibraryManager.swift */; };
 		SW0100390000000000000001 /* StereoCardSAM3Fallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */; };
 		SW0100400000000000000001 /* StereoPreviewCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200400000000000000001 /* StereoPreviewCache.swift */; };
 		SW0100410000000000000001 /* StereoCardMaskEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */; };
 		SW0100420000000000000001 /* StereoCardWorkbenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200420000000000000001 /* StereoCardWorkbenchView.swift */; };
+		SW0100510000000000000001 /* StereoCardSegmenter+Heuristic.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */; };
+		SW0100520000000000000001 /* StereoCardSegmenter+SAM.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */; };
+		SW0100530000000000000001 /* StereoCardSegmenter+MaskOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */; };
+		SW0100540000000000000001 /* StereoCardSegmenter+ArchMask.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */; };
+		SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200550000000000000001 /* StereoCardMountRenderer.swift */; };
+		SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200990000000000000001 /* ViewStereoLibraryManager.swift */; };
 		SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW1100000000000000000001 /* StereoRedStampRemover.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ViewMasterReelProcessor.swift; path = Sources/ViewStereo/Models/ViewMasterReelProcessor.swift; sourceTree = "<group>"; };
 		SW0200000000000000000001 /* ViewStereo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ViewStereo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		SW0200010000000000000001 /* ViewStereoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoApp.swift; sourceTree = "<group>"; };
 		SW0200020000000000000001 /* ViewStereoModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoModels.swift; sourceTree = "<group>"; };
@@ -62,12 +65,6 @@
 		SW0200070000000000000001 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200080000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200090000000000000001 /* StereoCardSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSegmenter.swift; sourceTree = "<group>"; };
-		SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+Heuristic.swift"; sourceTree = "<group>"; };
-		SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+SAM.swift"; sourceTree = "<group>"; };
-		SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+MaskOps.swift"; sourceTree = "<group>"; };
-		SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+ArchMask.swift"; sourceTree = "<group>"; };
-		SW0200550000000000000001 /* StereoCardMountRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountRenderer.swift; sourceTree = "<group>"; };
-		SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDepthSynthesizer.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -76,6 +73,7 @@
 		SW0200170000000000000001 /* WelcomeIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = WelcomeIcon.png; sourceTree = "<group>"; };
 		SW0200180000000000000001 /* NAFNetDeblur.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = NAFNetDeblur.mlmodelc; sourceTree = "<group>"; };
 		SW0200190000000000000001 /* StereoColorizer.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoColorizer.mlmodelc; sourceTree = "<group>"; };
+		SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDepthSynthesizer.swift; sourceTree = "<group>"; };
 		SW0200210000000000000001 /* WorkspaceBrowserModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowserModels.swift; sourceTree = "<group>"; };
 		SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileBrowserView.swift; sourceTree = "<group>"; };
 		SW0200230000000000000001 /* WorkspaceOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOutlineView.swift; sourceTree = "<group>"; };
@@ -89,12 +87,18 @@
 		SW0200350000000000000001 /* StereoCardSegV3Gate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSegV3Gate.swift; sourceTree = "<group>"; };
 		SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWorkbenchSaveQueue.swift; sourceTree = "<group>"; };
 		SW0200370000000000000001 /* StereoWorkbenchSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWorkbenchSession.swift; sourceTree = "<group>"; };
+		SW0200560000000000000001 /* StereoWorkbenchPipelineModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWorkbenchPipelineModel.swift; sourceTree = "<group>"; };
 		SW0200380000000000000001 /* WorkspaceFolderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderSettings.swift; sourceTree = "<group>"; };
-		SW0200990000000000000001 /* ViewStereoLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLibraryManager.swift; sourceTree = "<group>"; };
 		SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSAM3Fallback.swift; sourceTree = "<group>"; };
 		SW0200400000000000000001 /* StereoPreviewCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoPreviewCache.swift; sourceTree = "<group>"; };
 		SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMaskEditorSheet.swift; sourceTree = "<group>"; };
 		SW0200420000000000000001 /* StereoCardWorkbenchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardWorkbenchView.swift; sourceTree = "<group>"; };
+		SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+Heuristic.swift"; sourceTree = "<group>"; };
+		SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+SAM.swift"; sourceTree = "<group>"; };
+		SW0200530000000000000001 /* StereoCardSegmenter+MaskOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+MaskOps.swift"; sourceTree = "<group>"; };
+		SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoCardSegmenter+ArchMask.swift"; sourceTree = "<group>"; };
+		SW0200550000000000000001 /* StereoCardMountRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountRenderer.swift; sourceTree = "<group>"; };
+		SW0200990000000000000001 /* ViewStereoLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLibraryManager.swift; sourceTree = "<group>"; };
 		SW1100000000000000000001 /* StereoRedStampRemover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRedStampRemover.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -114,6 +118,7 @@
 		SW0400000000000000000001 = {
 			isa = PBXGroup;
 			children = (
+				293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */,
 				SW0400010000000000000001 /* Sources */,
 				SW0400020000000000000001 /* Products */,
 			);
@@ -159,6 +164,7 @@
 				SW1100000000000000000001 /* StereoRedStampRemover.swift */,
 				SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */,
 				SW0200210000000000000001 /* WorkspaceBrowserModels.swift */,
+				SW0200990000000000000001 /* ViewStereoLibraryManager.swift */,
 				SW0200240000000000000001 /* ViewStereoVideoProcessor.swift */,
 				SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */,
 				SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */,
@@ -169,8 +175,8 @@
 				SW0200350000000000000001 /* StereoCardSegV3Gate.swift */,
 				SW0200360000000000000001 /* StereoWorkbenchSaveQueue.swift */,
 				SW0200370000000000000001 /* StereoWorkbenchSession.swift */,
+				SW0200560000000000000001 /* StereoWorkbenchPipelineModel.swift */,
 				SW0200380000000000000001 /* WorkspaceFolderSettings.swift */,
-				SW0200990000000000000001 /* ViewStereoLibraryManager.swift */,
 				SW0200390000000000000001 /* StereoCardSAM3Fallback.swift */,
 				SW0200400000000000000001 /* StereoPreviewCache.swift */,
 			);
@@ -285,23 +291,12 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
-/* Begin PBXVariantGroup section */
-		SW0200060000000000000001 /* Localizable.strings */ = {
-			isa = PBXVariantGroup;
-			children = (
-				SW0200070000000000000001 /* ja */,
-				SW0200080000000000000001 /* en */,
-			);
-			name = Localizable.strings;
-			sourceTree = "<group>";
-		};
-/* End PBXVariantGroup section */
-
 /* Begin PBXSourcesBuildPhase section */
 		SW0500020000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				293DA0CB30CBA14F00323EEF /* ViewMasterReelProcessor.swift in Sources */,
 				SW0100010000000000000001 /* ViewStereoApp.swift in Sources */,
 				SW0100020000000000000001 /* ViewStereoModels.swift in Sources */,
 				SW0100030000000000000001 /* ContentView.swift in Sources */,
@@ -314,6 +309,7 @@
 				SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */,
 				SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */,
 				SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */,
+				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */,
 				SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */,
 				SW0100240000000000000001 /* ViewStereoVideoProcessor.swift in Sources */,
@@ -326,6 +322,7 @@
 				SW0100350000000000000001 /* StereoCardSegV3Gate.swift in Sources */,
 				SW0100360000000000000001 /* StereoWorkbenchSaveQueue.swift in Sources */,
 				SW0100370000000000000001 /* StereoWorkbenchSession.swift in Sources */,
+				SW0100560000000000000001 /* StereoWorkbenchPipelineModel.swift in Sources */,
 				SW0100380000000000000001 /* WorkspaceFolderSettings.swift in Sources */,
 				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100390000000000000001 /* StereoCardSAM3Fallback.swift in Sources */,
@@ -336,6 +333,18 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		SW0200060000000000000001 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				SW0200070000000000000001 /* ja */,
+				SW0200080000000000000001 /* en */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		SW0900030000000000000001 /* Debug */ = {
@@ -380,10 +389,10 @@
 		SW0900050000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
@@ -394,8 +403,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
+				MARKETING_VERSION = 0.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -405,10 +414,10 @@
 		SW0900060000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
@@ -419,8 +428,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = jp.p-media.ViewStereo;
+				MARKETING_VERSION = 0.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -453,11 +462,11 @@
 /* Begin XCLocalSwiftPackageReference section */
 		SW0700010000000000000001 /* XCLocalSwiftPackageReference "../StereoStudioCore" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../StereoStudioCore";
+			relativePath = ../StereoStudioCore;
 		};
 		SW0700020000000000000001 /* XCLocalSwiftPackageReference "../stalign_src/Packages/StereoCore" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../stalign_src/Packages/StereoCore";
+			relativePath = ../stalign_src/Packages/StereoCore;
 		};
 /* End XCLocalSwiftPackageReference section */
 

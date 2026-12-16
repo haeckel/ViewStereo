@@ -12,6 +12,7 @@ enum MaskEditorPreviewStyle: String, CaseIterable, Identifiable {
 }
 
 enum MaskEditorToolMode: String, CaseIterable, Identifiable {
+    case dewarp
     case positivePoint
     case negativePoint
     case adjustGuides

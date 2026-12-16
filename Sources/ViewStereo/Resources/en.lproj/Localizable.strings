@@ -638,6 +638,8 @@
 "Anaglyph / SBS" = "Anaglyph / SBS";
 "Cutout Preview" = "Cutout Preview";
 "Auto-saved" = "Auto-saved";
+"Workbench" = "Workbench";
+"Open Stereo Workbench Tooltip" = "Open Stereo Workbench (Geometry, Crop & Stereo Window)";
 
 "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "Drop a folder, image, video, .vstereo, or .vslib anywhere to begin";
 "Select or drop a working folder to browse stereoviews and batch process." = "Select or drop a working folder to browse stereoviews and batch process.";

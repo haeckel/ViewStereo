@@ -1237,7 +1237,8 @@ final class ViewStereoViewModel: ObservableObject {
             useSaliency: useAttentionSaliency,
             removeNoise: effectiveRemoveUnilateralNoise,
             reconstructionKey: stereoReconstructionMode.storageKey,
-            maskGuideOverride: currentMaskGuideOverride
+            maskGuideOverride: currentMaskGuideOverride,
+            cardDewarpParams: cardDewarpParams.normalizedForPersistence
         )
     }
 
@@ -1319,7 +1320,8 @@ final class ViewStereoViewModel: ObservableObject {
                     useSaliency: useSaliency,
                     removeNoise: removeNoise,
                     reconstructionKey: reconKey,
-                    maskGuideOverride: itemSetting?.maskGuideOverride
+                    maskGuideOverride: itemSetting?.maskGuideOverride,
+                    cardDewarpParams: itemSetting?.cardDewarpParams
                 )
                 if !forceRebuild,
                    let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
@@ -1333,13 +1335,15 @@ final class ViewStereoViewModel: ObservableObject {
                 }
 
                 let maskOverride = itemSetting?.maskGuideOverride
+                let itemDewarp = itemSetting?.cardDewarpParams
                 let saved = await Task.detached(priority: .utility) { () -> Bool in
                     guard let loaded = Self.loadBatchPair(
                         item: item,
                         cardMode: cardMode,
                         useCoreML: useCoreML,
                         interpretation: interp,
-                        maskGuideOverride: maskOverride
+                        maskGuideOverride: maskOverride,
+                        dewarpParams: itemDewarp
                     ), !loaded.is2DPhoto else {
                         return false
                     }
@@ -1370,6 +1374,9 @@ final class ViewStereoViewModel: ObservableObject {
                         preservedArch: loaded.preservedArch,
                         verticalRMSE: out.rectRes.verticalRMSEPixels,
                         disparityRangePercent: out.dispRangePct,
+                        nearParallaxPercent: out.nearPct,
+                        farParallaxPercent: out.farPct,
+                        hasWindowViolationRisk: out.windowDecision.hasWindowViolationRisk,
                         savedAt: Date(),
                         recipeSignature: expectedSig
                     )
@@ -1763,6 +1770,8 @@ final class ViewStereoViewModel: ObservableObject {
         cachedMountHint = nil
         currentItemBaselineSettings = nil
         currentMaskGuideOverride = nil
+        cardDewarpParams = CardDewarpParams()
+        print("[DewarpPersist] reset(reason=resetToInitialState)")
         pendingRestoredWindowShiftX = nil
         pendingRestoredIsSwapped = nil
         pendingRestoredMaskGuideOverride = nil
@@ -1837,6 +1846,9 @@ final class ViewStereoViewModel: ObservableObject {
 
     // ステレオウィンドウ設定（px単位）
     @Published var windowShiftX: Double = 0.0
+    @Published var mountCurvature: Double = 0.0  // 湾曲台紙（Curved Mount）補正: -1.0 ... 1.0
+    @Published var mountKeystone: Double = 0.0   // 台形（パースペクティブ）補正: -1.0 ... 1.0
+    @Published var cardDewarpParams: CardDewarpParams = CardDewarpParams() // 3D円筒面＋4隅ホモグラフィ Dewarp
     @Published var autoOptimalShiftX: Double = 0.0
     @Published var hasWindowViolationRisk: Bool = false
     @Published var requiresFloatingWindow: Bool = false
@@ -2433,6 +2445,8 @@ final class ViewStereoViewModel: ObservableObject {
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
+        cardDewarpParams = CardDewarpParams()
+        print("[DewarpPersist] reset(reason=loadSingleSBSImage:\(url.lastPathComponent))")
         clearRecipeUndoHistory()
         let restoredFolderSettings = applyFolderItemSettingsBeforeLoad(for: url)
         if restoredFolderSettings == nil {
@@ -2440,6 +2454,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
         currentMaskGuideOverride = restoredFolderSettings?.maskGuideOverride
         let pendingMaskOverride = pendingRestoredMaskGuideOverride
+        let activeDewarpForLoad = cardDewarpParams.normalizedForPersistence
         isSingleSBSInput = true
         isCurrentItemVideo = false
         hasPreparedEditPipelineForCurrentItem = true
@@ -2548,34 +2563,15 @@ final class ViewStereoViewModel: ObservableObject {
                     }
                     if Task.isCancelled { return nil }
                     var mountCtx = StereoCardSegmenter.shared.currentMountContext
-                    if let ov = pendingMaskOverride, let baseCtx = mountCtx {
-                        let arch = StereoCardSegmenter.makeGuideArchParams(
-                            topRyRatio: ov.topArchRatio,
-                            botRyRatio: ov.botRoundRatio
-                        )
-                        let direct = StereoCardSegmenter.buildGuideDirectMasks(
-                            boxL: ov.boxL,
-                            boxR: ov.boxR,
-                            archParams: arch,
-                            maskW: baseCtx.maskWidth,
-                            maskH: baseCtx.maskHeight,
-                            insetRatio: ov.insetRatio ?? 0.006
-                        )
-                        if let finalized = StereoCardSegmenter.shared.finalizeInteractiveMasks(
-                            mountContext: baseCtx,
-                            maskL: direct.maskL,
-                            softProbL: direct.probL,
-                            maskR: direct.maskR,
-                            softProbR: direct.probR,
-                            maskW: baseCtx.maskWidth,
-                            maskH: baseCtx.maskHeight,
-                            mode: extMode,
-                            overrideArchParams: arch,
-                            overrideBoxes: (left: ov.boxL, right: ov.boxR),
-                            overrideInsetRatio: ov.insetRatio ?? 0.006
+                    if let baseCtx = mountCtx, (activeDewarpForLoad != nil || pendingMaskOverride != nil) {
+                        if let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
+                            baseContext: baseCtx,
+                            dewarpParams: activeDewarpForLoad,
+                            maskGuideOverride: pendingMaskOverride,
+                            mode: extMode
                         ) {
-                            card = finalized.cropResult
-                            mountCtx = finalized.mountContext
+                            card = resDew.cropResult
+                            mountCtx = resDew.preservedBaseContext
                         }
                     }
                     let (pL, pw, ph) = Self.downsampleForPreview(card.leftRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
@@ -2720,6 +2716,13 @@ final class ViewStereoViewModel: ObservableObject {
                 pendingRestoredIsSwapped = nil
                 verticalRMSE = cMeta.verticalRMSE
                 maxDisparityPercent = cMeta.disparityRangePercent
+                if let nearPct = cMeta.nearParallaxPercent, let farPct = cMeta.farParallaxPercent {
+                    nearParallaxPercent = nearPct
+                    farParallaxPercent = farPct
+                }
+                if let wvRisk = cMeta.hasWindowViolationRisk {
+                    hasWindowViolationRisk = wvRisk
+                }
                 if let root = currentFolderRootURL(),
                    let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root),
                    let ver = initialVerificationsMap[relKey] {
@@ -2794,6 +2797,8 @@ final class ViewStereoViewModel: ObservableObject {
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
+        cardDewarpParams = CardDewarpParams()
+        print("[DewarpPersist] reset(reason=loadSeparateImages:\(left.lastPathComponent))")
         clearRecipeUndoHistory()
         let restoredFolderSettings = applyFolderItemSettingsBeforeLoad(for: left)
         if restoredFolderSettings == nil {
@@ -3169,6 +3174,162 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
+    struct DewarpRealignOutcome {
+        let dewarpedContext: StereoCardSegmenter.OriginalCardMountContext
+        let preservedBaseContext: StereoCardSegmenter.OriginalCardMountContext
+        let dewarpedMaskL: [Bool]
+        let dewarpedProbL: [Float]
+        let dewarpedMaskR: [Bool]
+        let dewarpedProbR: [Float]
+        let dewarpedMaskW: Int
+        let dewarpedMaskH: Int
+        let outWidth: Int
+        let outHeight: Int
+        let verticalRMSE: Double
+        let nearPct: Double
+        let farPct: Double
+    }
+
+    /// ワークベンチから Stage 0.5（Dewarp）を非破壊適用して左右印画紙を再切り出し＋7-DoF 再整準まで完了待機する
+    func applyDewarpAndRealign(
+        baseContext: StereoCardSegmenter.OriginalCardMountContext,
+        dewarpParams: CardDewarpParams,
+        maskGuideOverride: FolderMaskGuideOverride? = nil,
+        preferredArchParams: StereoCardSegmenter.ArchShapeParams? = nil,
+        preferredInsetRatio: Double = 0.006,
+        preserveExistingWindowShift: Bool = false
+    ) async -> DewarpRealignOutcome? {
+        let extMode: StereoCardCropper.ExtractionMode = (stereoCardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
+        let activeDewarp = dewarpParams.normalizedForPersistence
+        let sourceURL = leftURL
+        let useMask = usePersonMotionMask
+        let useSaliency = useAttentionSaliency
+        let keepAR = keepOriginalAspectRatio
+        let colorMode = autoColorMode
+        let removeNoise = effectiveRemoveUnilateralNoise
+        let renderer = metalRenderer
+        let preservedSingleEyeSide = stereoReconstructionMode.activeSide
+
+        isProcessing = true
+        statusMessage = activeDewarp != nil ? "Applying Dewarp & re-aligning..." : "Restoring original card & re-aligning..."
+
+        let processed = await Task.detached(priority: .userInitiated) { () -> (
+            crop: StereoCardCropper.CropResult,
+            dewarpedCtx: StereoCardSegmenter.OriginalCardMountContext,
+            preservedCtx: StereoCardSegmenter.OriginalCardMountContext,
+            maskL: [Bool], probL: [Float], maskR: [Bool], probR: [Float], mw: Int, mh: Int,
+            prevL: ([UInt8], Int, Int), prevR: ([UInt8], Int, Int),
+            alignRes: Result<AlignmentPipelineOutput, AlignmentPipelineError>
+        )? in
+            guard let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
+                baseContext: baseContext,
+                dewarpParams: activeDewarp,
+                maskGuideOverride: maskGuideOverride,
+                preferredArchParams: preferredArchParams,
+                preferredInsetRatio: preferredInsetRatio,
+                mode: extMode
+            ) else {
+                return nil
+            }
+            let crop = resDew.cropResult
+            let prevL = Self.downsampleForPreview(crop.leftRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
+            let prevR = Self.downsampleForPreview(crop.rightRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
+            let alignRes = Self.executeAlignmentPipeline(
+                lRGB: crop.leftRGB,
+                rRGB: crop.rightRGB,
+                width: crop.width,
+                height: crop.height,
+                useMask: useMask,
+                useSaliency: useSaliency,
+                keepAR: keepAR,
+                colorMode: colorMode,
+                removeNoise: removeNoise,
+                preserveArch: crop.preservedArch,
+                isCardSource: true,
+                mountContext: resDew.preservedBaseContext,
+                renderer: renderer
+            )
+            return (
+                crop,
+                resDew.dewarpedContext,
+                resDew.preservedBaseContext,
+                resDew.dewarpedMaskL, resDew.dewarpedProbL,
+                resDew.dewarpedMaskR, resDew.dewarpedProbR,
+                resDew.dewarpedMaskW, resDew.dewarpedMaskH,
+                prevL, prevR, alignRes
+            )
+        }.value
+
+        guard self.leftURL == sourceURL, let processed else {
+            isProcessing = false
+            return nil
+        }
+
+        let crop = processed.crop
+        currentMountContext = processed.preservedCtx
+        hasPreservedArch = crop.preservedArch
+        rawLeftRGB = crop.leftRGB
+        rawRightRGB = crop.rightRGB
+        imageWidth = crop.width
+        imageHeight = crop.height
+        previewRawLeftRGB = processed.prevL.0
+        previewRawRightRGB = processed.prevR.0
+        previewWidth = processed.prevL.1
+        previewHeight = processed.prevL.2
+        alignedLeftRGB = nil
+        alignedRightRGB = nil
+        alignedCardMask = nil
+        previewAlignedLeftRGB = nil
+        previewAlignedRightRGB = nil
+        previewAlignedCardMask = nil
+        rectifiedPreviewLeftRGB = nil
+        rectifiedPreviewRightRGB = nil
+        rectifiedPreviewAlphaL = nil
+        rectifiedPreviewAlphaR = nil
+        originalTrueStereoAlignedL = nil
+        originalTrueStereoAlignedR = nil
+        clearDepthSynthesisCache()
+
+        switch processed.alignRes {
+        case .failure:
+            isProcessing = false
+            return nil
+        case .success(let out):
+            applyAlignmentOutput(
+                out,
+                preserveExistingWindowShift: preserveExistingWindowShift,
+                preservedSingleEyeSide: preservedSingleEyeSide
+            )
+            invalidatePreviewCacheForCurrentItem()
+            let alignedAR = Double(out.cw) / Double(max(1, out.ch))
+            let rp = out.rectRes.params
+            print(String(
+                format: "[DewarpApply] 7dof aligned=(%dx%d ar=%.3f) params=(rollL=%.4f, rollR=%.4f, logScale=%.4f, kxL=%.4f, kxR=%.4f, ky=%.4f) vRMSE=%.3fpx optShiftX=%.1fpx appliedShiftX=%.1fpx parallax=(%+.2f%% ~ %+.2f%%, total=%.2f%%)",
+                out.cw, out.ch, alignedAR,
+                rp.rollL, rp.rollR, rp.logScale, rp.keystoneXL, rp.keystoneXR, rp.keystoneY,
+                out.rectRes.verticalRMSEPixels,
+                out.windowDecision.optimalShiftX,
+                windowShiftX,
+                out.nearPct, out.farPct, out.dispRangePct
+            ))
+            return DewarpRealignOutcome(
+                dewarpedContext: processed.dewarpedCtx,
+                preservedBaseContext: processed.preservedCtx,
+                dewarpedMaskL: processed.maskL,
+                dewarpedProbL: processed.probL,
+                dewarpedMaskR: processed.maskR,
+                dewarpedProbR: processed.probR,
+                dewarpedMaskW: processed.mw,
+                dewarpedMaskH: processed.mh,
+                outWidth: out.cw,
+                outHeight: out.ch,
+                verticalRMSE: out.rectRes.verticalRMSEPixels,
+                nearPct: out.nearPct,
+                farPct: out.farPct
+            )
+        }
+    }
+
     private func applyAlignmentOutput(
         _ out: AlignmentPipelineOutput,
         preserveExistingWindowShift: Bool = false,
@@ -3281,6 +3442,9 @@ final class ViewStereoViewModel: ObservableObject {
                 preservedArch: hasPreservedArch,
                 verticalRMSE: out.rectRes.verticalRMSEPixels,
                 disparityRangePercent: out.dispRangePct,
+                nearParallaxPercent: out.nearPct,
+                farParallaxPercent: out.farPct,
+                hasWindowViolationRisk: out.windowDecision.hasWindowViolationRisk,
                 savedAt: Date(),
                 recipeSignature: currentPreviewCacheRecipeSignature()
             )
@@ -5805,18 +5969,20 @@ final class ViewStereoViewModel: ObservableObject {
             croppedWidth = fullCW
             croppedHeight = cachedBaseH
 
-            let erg = Self.evaluateWindowErgonomics(
-                samples: lastDisparitySamples,
-                shiftX: tx,
-                imageWidth: Double(cachedBaseW),
-                imageHeight: Double(cachedBaseH),
-                cropWidth: fullCW
-            )
-            hasWindowViolationRisk = erg.hasWindowViolationRisk
-            requiresFloatingWindow = erg.requiresFloatingWindow
-            maxDisparityPercent = erg.dispRangePct
-            nearParallaxPercent = erg.nearPct
-            farParallaxPercent = erg.farPct
+            if !lastDisparitySamples.isEmpty {
+                let erg = Self.evaluateWindowErgonomics(
+                    samples: lastDisparitySamples,
+                    shiftX: tx,
+                    imageWidth: Double(cachedBaseW),
+                    imageHeight: Double(cachedBaseH),
+                    cropWidth: fullCW
+                )
+                hasWindowViolationRisk = erg.hasWindowViolationRisk
+                requiresFloatingWindow = erg.requiresFloatingWindow
+                maxDisparityPercent = erg.dispRangePct
+                nearParallaxPercent = erg.nearPct
+                farParallaxPercent = erg.farPct
+            }
             renderDisplayPreview()
             return
         }
@@ -6075,11 +6241,13 @@ final class ViewStereoViewModel: ObservableObject {
                 previewCroppedHeight = prevCH
                 croppedWidth = fullCW
                 croppedHeight = fullCH
-                hasWindowViolationRisk = wvRisk
-                requiresFloatingWindow = fwReq
-                maxDisparityPercent = dispPct
-                nearParallaxPercent = nearPct
-                farParallaxPercent = farPct
+                if !samples.isEmpty {
+                    hasWindowViolationRisk = wvRisk
+                    requiresFloatingWindow = fwReq
+                    maxDisparityPercent = dispPct
+                    nearParallaxPercent = nearPct
+                    farParallaxPercent = farPct
+                }
                 if let previewImg {
                     displayImage = previewImg
                 }
@@ -6095,6 +6263,9 @@ final class ViewStereoViewModel: ObservableObject {
                         preservedArch: preserveArch,
                         verticalRMSE: rectRes.verticalRMSEPixels,
                         disparityRangePercent: dispPct,
+                        nearParallaxPercent: nearPct,
+                        farParallaxPercent: farPct,
+                        hasWindowViolationRisk: wvRisk,
                         savedAt: Date(),
                         recipeSignature: cacheRecipeSigForSave
                     )
@@ -6163,6 +6334,7 @@ final class ViewStereoViewModel: ObservableObject {
             let removeNoise = effectiveRemoveUnilateralNoise
             let desiredShiftX = windowShiftX
             let maskOverride = currentMaskGuideOverride
+            let activeDewarp = cardDewarpParams.normalizedForPersistence
             let item = StereoBatchItem(
                 baseName: url.deletingPathExtension().lastPathComponent,
                 displayLabel: url.lastPathComponent,
@@ -6170,7 +6342,7 @@ final class ViewStereoViewModel: ObservableObject {
                 rightURL: nil
             )
             let hydrated = await Task.detached(priority: .userInitiated) { () -> (loaded: (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?), out: AlignmentPipelineOutput)? in
-                guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp, maskGuideOverride: maskOverride),
+                guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp, maskGuideOverride: maskOverride, dewarpParams: activeDewarp),
                       !loaded.is2DPhoto else {
                     return nil
                 }
@@ -6182,21 +6354,36 @@ final class ViewStereoViewModel: ObservableObject {
                     preserveArch: loaded.preservedArch,
                     isCardSource: loaded.preservedArch || (loaded.mountContext != nil),
                     mountContext: loaded.mountContext,
-                    renderer: renderer
+                    renderer: renderer,
+                    explicitShiftX: desiredShiftX
                 )
                 guard case .success(let out) = res else { return nil }
                 return ((loaded.left, loaded.right, loaded.width, loaded.height, loaded.preservedArch, loaded.mountContext), out)
             }.value
 
             if let hydrated {
+                let (hPrevL, hPrevW, hPrevH) = Self.downsampleForPreview(hydrated.loaded.left, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
+                let (hPrevR, _, _) = Self.downsampleForPreview(hydrated.loaded.right, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
                 rawLeftRGB = hydrated.loaded.left
                 rawRightRGB = hydrated.loaded.right
                 imageWidth = hydrated.loaded.width
                 imageHeight = hydrated.loaded.height
+                previewRawLeftRGB = hPrevL
+                previewRawRightRGB = hPrevR
+                previewWidth = hPrevW
+                previewHeight = hPrevH
                 hasPreservedArch = hydrated.loaded.preservedArch
                 currentMountContext = hydrated.loaded.mountContext
                 cachedMountHint = hydrated.loaded.mountContext.map { StereoCardMountRenderer.MountAppearanceHint(from: $0) }
+                lastMatches = hydrated.out.matches
                 lastRectResult = hydrated.out.rectRes
+                lastCommonPolygon = hydrated.out.commonPoly
+                lastDisparitySamples = hydrated.out.samples
+                lastDenseEdgeSamples = hydrated.out.denseEdgeSamples
+                lastRawSaliencyMap = hydrated.out.saliencyMap
+                matchCount = hydrated.out.matches.count
+                inlierCount = hydrated.out.rectRes.inlierCount
+                verticalRMSE = hydrated.out.rectRes.verticalRMSEPixels
                 alignedLeftRGB = hydrated.out.warpedL
                 alignedRightRGB = hydrated.out.warpedR
                 alignedCardMask = hydrated.out.warpedCardMask
@@ -6207,15 +6394,25 @@ final class ViewStereoViewModel: ObservableObject {
                 previewAlignedCardMask = hydrated.out.prevWarpedCardMask
                 previewCroppedWidth = hydrated.out.prevCW
                 previewCroppedHeight = hydrated.out.prevCH
-                lastFullResShiftX = hydrated.out.windowDecision.optimalShiftX
+                rectifiedPreviewLeftRGB = hydrated.out.rectPrevL
+                rectifiedPreviewRightRGB = hydrated.out.rectPrevR
+                rectifiedPreviewAlphaL = hydrated.out.rectPrevAlphaL
+                rectifiedPreviewAlphaR = hydrated.out.rectPrevAlphaR
+                rectifiedPreviewWidth = hydrated.out.rectPrevW
+                rectifiedPreviewHeight = hydrated.out.rectPrevH
+                lastFullResShiftX = desiredShiftX
                 if abs(autoOptimalShiftX) < 1e-4 {
                     autoOptimalShiftX = hydrated.out.windowDecision.optimalShiftX
                 }
+                hasWindowViolationRisk = hydrated.out.windowDecision.hasWindowViolationRisk
+                requiresFloatingWindow = hydrated.out.windowDecision.requiresFloatingWindow
+                maxDisparityPercent = hydrated.out.dispRangePct
+                nearParallaxPercent = hydrated.out.nearPct
+                farParallaxPercent = hydrated.out.farPct
                 lastFullResRemoveNoise = removeNoise
                 windowShiftX = desiredShiftX
                 isLoadedFromPreviewCache = false
                 if let mountCtx = hydrated.loaded.mountContext,
-                   !isWorkbenchMode,
                    !stereoReconstructionMode.isSingleEyeDepth,
                    let root = workspaceRootFolder,
                    let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
@@ -6227,6 +6424,9 @@ final class ViewStereoViewModel: ObservableObject {
                         preservedArch: hydrated.loaded.preservedArch,
                         verticalRMSE: hydrated.out.rectRes.verticalRMSEPixels,
                         disparityRangePercent: hydrated.out.dispRangePct,
+                        nearParallaxPercent: hydrated.out.nearPct,
+                        farParallaxPercent: hydrated.out.farPct,
+                        hasWindowViolationRisk: hydrated.out.windowDecision.hasWindowViolationRisk,
                         savedAt: Date(),
                         recipeSignature: currentPreviewCacheRecipeSignature()
                     )
@@ -6510,12 +6710,120 @@ final class ViewStereoViewModel: ObservableObject {
 
     // MARK: - Preview & Export
 
+    /// 湾曲台紙（Curved Mount）の円筒展開 + 台形（Keystone）補正
+    nonisolated static func applyCylindricalDewarpRGB(_ rgb: [UInt8], width: Int, height: Int, curvature: Double, keystone: Double = 0.0) -> [UInt8] {
+        guard width > 1, height > 1, (abs(curvature) > 0.001 || abs(keystone) > 0.001), rgb.count >= width * height * 3 else { return rgb }
+        var out = [UInt8](repeating: 0, count: width * height * 3)
+        let hasCurvature = abs(curvature) > 0.001
+        let thetaMax = min(abs(curvature), 1.0) * (Double.pi / 4.0) // 最大45度
+        let sinMax = sin(thetaMax)
+        let halfW = Double(width - 1) * 0.5
+        let halfH = Double(height - 1) * 0.5
+        let bowPx = curvature * Double(height) * 0.04 // 符号付き弓なり反り補正（最大で高さの4%分）
+        let keystoneFactor = keystone * 0.25          // 台形補正（最大±25%）
+
+        out.withUnsafeMutableBufferPointer { dstPtr in
+            rgb.withUnsafeBufferPointer { srcPtr in
+                guard let dst = dstPtr.baseAddress, let src = srcPtr.baseAddress else { return }
+                DispatchQueue.concurrentPerform(iterations: height) { y in
+                    let ny = (Double(y) - halfH) / halfH
+                    let scaleX = 1.0 + keystoneFactor * ny
+                    let rowOffset = y * width * 3
+                    for x in 0..<width {
+                        let nx = (Double(x) - halfW) / halfW
+                        let baseNx = (hasCurvature && sinMax > 1e-6) ? (sin(nx * thetaMax) / sinMax) : nx
+                        let srcNx = baseNx * scaleX
+                        let sx = srcNx * halfW + halfW
+                        let sy = Double(y) - bowPx * (1.0 - nx * nx)
+
+                        let x0 = Int(floor(sx))
+                        let y0 = Int(floor(sy))
+                        let x1 = min(max(x0 + 1, 0), width - 1)
+                        let y1 = min(max(y0 + 1, 0), height - 1)
+                        let cx0 = min(max(x0, 0), width - 1)
+                        let cy0 = min(max(y0, 0), height - 1)
+                        let fx = sx - Double(x0)
+                        let fy = sy - Double(y0)
+
+                        let i00 = (cy0 * width + cx0) * 3
+                        let i10 = (cy0 * width + x1) * 3
+                        let i01 = (y1 * width + cx0) * 3
+                        let i11 = (y1 * width + x1) * 3
+
+                        let w00 = (1.0 - fx) * (1.0 - fy)
+                        let w10 = fx * (1.0 - fy)
+                        let w01 = (1.0 - fx) * fy
+                        let w11 = fx * fy
+
+                        let outIdx = rowOffset + x * 3
+                        dst[outIdx]     = UInt8(min(max(Double(src[i00])     * w00 + Double(src[i10])     * w10 + Double(src[i01])     * w01 + Double(src[i11])     * w11, 0), 255))
+                        dst[outIdx + 1] = UInt8(min(max(Double(src[i00 + 1]) * w00 + Double(src[i10 + 1]) * w10 + Double(src[i01 + 1]) * w01 + Double(src[i11 + 1]) * w11, 0), 255))
+                        dst[outIdx + 2] = UInt8(min(max(Double(src[i00 + 2]) * w00 + Double(src[i10 + 2]) * w10 + Double(src[i01 + 2]) * w01 + Double(src[i11 + 2]) * w11, 0), 255))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// NSImage に対する湾曲台紙（Curved Mount）円筒展開（ワークベンチのカード枠プレビュー用）
+    nonisolated static func applyCylindricalDewarpNSImage(_ image: NSImage, curvature: Double, keystone: Double = 0.0) -> NSImage {
+        guard (abs(curvature) > 0.001 || abs(keystone) > 0.001),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return image
+        }
+        let w = cg.width
+        let h = cg.height
+        guard w > 1, h > 1 else { return image }
+        var rgb = [UInt8](repeating: 0, count: w * h * 3)
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        for i in 0..<(w * h) {
+            rgb[i * 3]     = rgba[i * 4]
+            rgb[i * 3 + 1] = rgba[i * 4 + 1]
+            rgb[i * 3 + 2] = rgba[i * 4 + 2]
+        }
+        let dewarped = applyCylindricalDewarpRGB(rgb, width: w, height: h, curvature: curvature, keystone: keystone)
+        for i in 0..<(w * h) {
+            rgba[i * 4]     = dewarped[i * 3]
+            rgba[i * 4 + 1] = dewarped[i * 3 + 1]
+            rgba[i * 4 + 2] = dewarped[i * 3 + 2]
+            rgba[i * 4 + 3] = 255
+        }
+        guard let outCtx = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let outCG = outCtx.makeImage() else { return image }
+        return NSImage(cgImage: outCG, size: image.size)
+    }
+
     func renderDisplayPreview() {
-        guard let l = activePreviewLeftRGB, let r = activePreviewRightRGB else {
+        guard var l = activePreviewLeftRGB, var r = activePreviewRightRGB else {
             displayImage = nil
             return
         }
         let w = activePreviewWidth, h = activePreviewHeight
+        let curvature = mountCurvature
+        let keystone = mountKeystone
+        if abs(curvature) > 0.001 || abs(keystone) > 0.001 {
+            l = Self.applyCylindricalDewarpRGB(l, width: w, height: h, curvature: curvature, keystone: keystone)
+            r = Self.applyCylindricalDewarpRGB(r, width: w, height: h, curvature: curvature, keystone: keystone)
+        }
         let mode = displayMode
         let style = frameStyle
         let swapped = isSwapped
@@ -6900,6 +7208,12 @@ final class ViewStereoViewModel: ObservableObject {
             isNegativeInverted: isNegativeInverted,
             windowShiftX: windowShiftX,
             maskGuideOverride: currentMaskGuideOverride,
+            cardDewarpParams: {
+                guard !cardDewarpParams.isIdentity else { return nil }
+                var p = cardDewarpParams
+                p.previewFlattened = false
+                return p
+            }(),
             autoOptimalShiftX: (isAligned || abs(autoOptimalShiftX) > 1e-6) ? autoOptimalShiftX : nil,
             autoMaskGuide: autoMaskGuideSnapshot(),
             cardMountPresetRaw: cardMountPreset.rawValue,
@@ -7020,6 +7334,7 @@ final class ViewStereoViewModel: ObservableObject {
         isNegativeInverted = snap.isNegativeInverted ?? false
         windowShiftX = snap.windowShiftX
         currentMaskGuideOverride = snap.maskGuideOverride
+        cardDewarpParams = (snap.cardDewarpParams?.isIdentity == false) ? snap.cardDewarpParams! : CardDewarpParams()
 
         if let p = StereoCardMountPreset(rawValue: snap.cardMountPresetRaw) { cardMountPreset = p }
         if let s = StereoCardSizeSpec(rawValue: snap.cardSizeSpecRaw) { cardSizeSpec = s }
@@ -7164,6 +7479,18 @@ final class ViewStereoViewModel: ObservableObject {
         pendingRestoredWindowShiftX = s.windowShiftX
         pendingRestoredIsSwapped = s.isSwapped
         pendingRestoredMaskGuideOverride = s.maskGuideOverride
+        if let savedDewarp = s.cardDewarpParams, !savedDewarp.isIdentity {
+            var restored = savedDewarp
+            restored.previewFlattened = false
+            cardDewarpParams = restored
+            print(String(
+                format: "[DewarpPersist] restore(relKey=%@, found=true, thetaMax=%.1f, topArch=%.4f, botArch=%.4f)",
+                key, restored.effectiveThetaMaxDeg, restored.topArch, restored.bottomArch
+            ))
+        } else {
+            cardDewarpParams = CardDewarpParams()
+            print("[DewarpPersist] restore(relKey=\(key), found=false, thetaMax=0.0)")
+        }
         return s
     }
 
@@ -7832,6 +8159,8 @@ final class ViewStereoViewModel: ObservableObject {
         hasUnsavedFolderSettings = false
         currentItemBaselineSettings = nil
         currentMaskGuideOverride = nil
+        cardDewarpParams = CardDewarpParams()
+        print("[DewarpPersist] reset(reason=resetToInitialState)")
         pendingRestoredWindowShiftX = nil
         pendingRestoredIsSwapped = nil
         pendingRestoredMaskGuideOverride = nil
@@ -8782,8 +9111,22 @@ final class ViewStereoViewModel: ObservableObject {
                     ? "Verifying [\(idx + 1)/\(items.count)]: \(item.displayLabel)"
                     : "Batch [\(idx + 1)/\(items.count)]: \(item.displayLabel)"
 
+                let batchItemSetting: FolderItemSettings? = {
+                    guard let root = rootForOCR,
+                          let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) else {
+                        return nil
+                    }
+                    return itemsOCRMap[relKey]
+                }()
                 let stepOutcome = await Task.detached(priority: .userInitiated) { () -> BatchStepOutcome in
-                    guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp) else {
+                    guard let loaded = Self.loadBatchPair(
+                        item: item,
+                        cardMode: cardMode,
+                        useCoreML: useCoreML,
+                        interpretation: interp,
+                        maskGuideOverride: batchItemSetting?.maskGuideOverride,
+                        dewarpParams: batchItemSetting?.cardDewarpParams
+                    ) else {
                         return .failed("Failed to load image")
                     }
                     let lRGB = loaded.left
@@ -9216,7 +9559,8 @@ final class ViewStereoViewModel: ObservableObject {
         cardMode: StereoCardMode,
         useCoreML: Bool,
         interpretation: StereoInputInterpretation = .auto,
-        maskGuideOverride: FolderMaskGuideOverride? = nil
+        maskGuideOverride: FolderMaskGuideOverride? = nil,
+        dewarpParams: CardDewarpParams? = nil
     ) -> (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?, is2DPhoto: Bool)? {
         if let rURL = item.rightURL {
             guard let (lRGB, lw, lh) = loadNormalizedRGB(url: item.leftURL),
@@ -9239,34 +9583,16 @@ final class ViewStereoViewModel: ObservableObject {
             if cardMode != .off,
                var card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
                 var mountCtx = StereoCardSegmenter.shared.currentMountContext
-                if let ov = maskGuideOverride, let baseCtx = mountCtx {
-                    let arch = StereoCardSegmenter.makeGuideArchParams(
-                        topRyRatio: ov.topArchRatio,
-                        botRyRatio: ov.botRoundRatio
-                    )
-                    let direct = StereoCardSegmenter.buildGuideDirectMasks(
-                        boxL: ov.boxL,
-                        boxR: ov.boxR,
-                        archParams: arch,
-                        maskW: baseCtx.maskWidth,
-                        maskH: baseCtx.maskHeight,
-                        insetRatio: ov.insetRatio ?? 0.006
-                    )
-                    if let finalized = StereoCardSegmenter.shared.finalizeInteractiveMasks(
-                        mountContext: baseCtx,
-                        maskL: direct.maskL,
-                        softProbL: direct.probL,
-                        maskR: direct.maskR,
-                        softProbR: direct.probR,
-                        maskW: baseCtx.maskWidth,
-                        maskH: baseCtx.maskHeight,
-                        mode: extMode,
-                        overrideArchParams: arch,
-                        overrideBoxes: (left: ov.boxL, right: ov.boxR),
-                        overrideInsetRatio: ov.insetRatio ?? 0.006
+                let activeDewarp = dewarpParams?.normalizedForPersistence
+                if let baseCtx = mountCtx, (activeDewarp != nil || maskGuideOverride != nil) {
+                    if let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
+                        baseContext: baseCtx,
+                        dewarpParams: activeDewarp,
+                        maskGuideOverride: maskGuideOverride,
+                        mode: extMode
                     ) {
-                        card = finalized.cropResult
-                        mountCtx = finalized.mountContext
+                        card = resDew.cropResult
+                        mountCtx = resDew.preservedBaseContext
                     }
                 }
                 return (card.leftRGB, card.rightRGB, card.width, card.height, card.preservedArch, mountCtx, false)

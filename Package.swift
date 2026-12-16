@@ -47,6 +47,11 @@ let package = Package(
                 .define("ACCELERATE_NEW_LAPACK"),
                 .define("ACCELERATE_LAPACK_ILP64")
             ]
+        ),
+        .testTarget(
+            name: "ViewStereoTests",
+            dependencies: ["ViewStereo"],
+            path: "Tests/ViewStereoTests"
         )
     ]
 )

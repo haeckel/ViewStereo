@@ -1038,3 +1038,635 @@ public enum StereoCardMountAnalyzer {
         return ctx.makeImage()
     }
 }
+
+
+// MARK: - 3D Cylindrical Dewarp (Stage 0.5)
+
+import simd
+
+/// 湾曲台紙（Curved Mount）の3D円筒面＋透視ホモグラフィ補正パラメータ（元画像正規化座標基準）
+/// 湾曲平面化の主軸（正規の水平湾曲 / 経年劣化による短辺凹キャンセル垂直湾曲）
+public enum DewarpCurvatureAxis: String, Codable, Equatable, Sendable {
+    case horizontal
+    case vertical
+}
+
+/// 湾曲台紙（Curved Mount）3D円筒面＋4隅ホモグラフィ補正パラメータ
+public struct CardDewarpParams: Codable, Equatable, Sendable {
+    public var isEnabled: Bool = false
+    /// 元画像の正規化座標 [0, 1]^2 における仮想4隅 (0: TL, 1: TR, 2: BR, 3: BL)
+    public var corners: [CGPoint] = [
+        CGPoint(x: 0.0, y: 0.0),
+        CGPoint(x: 1.0, y: 0.0),
+        CGPoint(x: 1.0, y: 1.0),
+        CGPoint(x: 0.0, y: 1.0)
+    ]
+    /// 上辺の弓なり量（正規化高さ比）
+    public var topArch: Double = 0.0
+    /// 下辺の弓なり量（正規化高さ比）
+    public var bottomArch: Double = 0.0
+    /// 水平円筒面の開き半角 θ_max（度: 0.0 ... 30.0）
+    public var thetaMaxDeg: Double = 0.0
+    /// topArch / bottomArch から θ_max を自動連動するか
+    public var autoThetaMax: Bool = true
+    /// ワークベンチで平面化プレビューを表示するか
+    public var previewFlattened: Bool = false
+    /// 左辺中央の +X 変位（+ が内側くびれ）
+    public var leftArch: Double = 0.0
+    /// 右辺中央の +X 変位（- が内側くびれ）
+    public var rightArch: Double = 0.0
+    /// 垂直円筒面の開き半角 θ_y_max（度: 0.0 ... 30.0）
+    public var thetaYMaxDeg: Double = 0.0
+    /// leftArch / rightArch から θ_y_max を自動連動するか
+    public var autoThetaYMax: Bool = false
+    /// 主湾曲軸（UI 表示・自動検出の軸切替用）
+    public var curvatureAxis: DewarpCurvatureAxis = .horizontal
+
+    public var effectiveThetaMaxDeg: Double {
+        if autoThetaMax {
+            let peakArch = max(abs(topArch), abs(bottomArch))
+            return min(max(peakArch * 180.0, 0.0), 30.0)
+        }
+        return min(max(thetaMaxDeg, 0.0), 30.0)
+    }
+
+    public var effectiveThetaYMaxDeg: Double {
+        if autoThetaYMax {
+            let peakArch = max(abs(leftArch), abs(rightArch))
+            return min(max(peakArch * 180.0, 0.0), 30.0)
+        }
+        return min(max(thetaYMaxDeg, 0.0), 30.0)
+    }
+
+    public init(
+        isEnabled: Bool = false,
+        corners: [CGPoint] = [
+            CGPoint(x: 0.0, y: 0.0),
+            CGPoint(x: 1.0, y: 0.0),
+            CGPoint(x: 1.0, y: 1.0),
+            CGPoint(x: 0.0, y: 1.0)
+        ],
+        topArch: Double = 0.0,
+        bottomArch: Double = 0.0,
+        thetaMaxDeg: Double = 0.0,
+        autoThetaMax: Bool = true,
+        previewFlattened: Bool = false,
+        leftArch: Double = 0.0,
+        rightArch: Double = 0.0,
+        thetaYMaxDeg: Double = 0.0,
+        autoThetaYMax: Bool = false,
+        curvatureAxis: DewarpCurvatureAxis = .horizontal
+    ) {
+        self.isEnabled = isEnabled
+        self.corners = corners
+        self.topArch = topArch
+        self.bottomArch = bottomArch
+        self.thetaMaxDeg = thetaMaxDeg
+        self.autoThetaMax = autoThetaMax
+        self.previewFlattened = previewFlattened
+        self.leftArch = leftArch
+        self.rightArch = rightArch
+        self.thetaYMaxDeg = thetaYMaxDeg
+        self.autoThetaYMax = autoThetaYMax
+        self.curvatureAxis = curvatureAxis
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, corners, topArch, bottomArch, thetaMaxDeg, autoThetaMax, previewFlattened
+        case leftArch, rightArch, thetaYMaxDeg, autoThetaYMax, curvatureAxis
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        corners = try c.decodeIfPresent([CGPoint].self, forKey: .corners) ?? [
+            CGPoint(x: 0.0, y: 0.0),
+            CGPoint(x: 1.0, y: 0.0),
+            CGPoint(x: 1.0, y: 1.0),
+            CGPoint(x: 0.0, y: 1.0)
+        ]
+        topArch = try c.decodeIfPresent(Double.self, forKey: .topArch) ?? 0.0
+        bottomArch = try c.decodeIfPresent(Double.self, forKey: .bottomArch) ?? 0.0
+        thetaMaxDeg = try c.decodeIfPresent(Double.self, forKey: .thetaMaxDeg) ?? 0.0
+        autoThetaMax = try c.decodeIfPresent(Bool.self, forKey: .autoThetaMax) ?? true
+        previewFlattened = try c.decodeIfPresent(Bool.self, forKey: .previewFlattened) ?? false
+        leftArch = try c.decodeIfPresent(Double.self, forKey: .leftArch) ?? 0.0
+        rightArch = try c.decodeIfPresent(Double.self, forKey: .rightArch) ?? 0.0
+        thetaYMaxDeg = try c.decodeIfPresent(Double.self, forKey: .thetaYMaxDeg) ?? 0.0
+        autoThetaYMax = try c.decodeIfPresent(Bool.self, forKey: .autoThetaYMax) ?? false
+        curvatureAxis = try c.decodeIfPresent(DewarpCurvatureAxis.self, forKey: .curvatureAxis) ?? .horizontal
+    }
+
+    public var isIdentity: Bool {
+        let defaultCorners = [
+            CGPoint(x: 0.0, y: 0.0),
+            CGPoint(x: 1.0, y: 0.0),
+            CGPoint(x: 1.0, y: 1.0),
+            CGPoint(x: 0.0, y: 1.0)
+        ]
+        let cornersClose = corners.count == 4 && zip(corners, defaultCorners).allSatisfy {
+            hypot($0.x - $1.x, $0.y - $1.y) < 1e-4
+        }
+        return cornersClose
+            && abs(topArch) < 1e-4
+            && abs(bottomArch) < 1e-4
+            && effectiveThetaMaxDeg < 0.05
+            && abs(leftArch) < 1e-4
+            && abs(rightArch) < 1e-4
+            && effectiveThetaYMaxDeg < 0.1
+    }
+
+    /// Stage 0.5（Dewarp）が実質的に有効かどうか
+    public var isActive: Bool {
+        isEnabled && !isIdentity
+    }
+
+    /// 永続化・比較用に正規化（isActive でない場合は nil、previewFlattened は常に false）
+    public var normalizedForPersistence: CardDewarpParams? {
+        guard isActive else { return nil }
+        var p = self
+        p.previewFlattened = false
+        return p
+    }
+
+    /// previewFlattened の表示切替を除き、実質的な補正内容が一致するかを比較（未適用バッジ判定用）
+    public func isEffectivelyEqual(to other: CardDewarpParams) -> Bool {
+        let a = self.normalizedForPersistence
+        let b = other.normalizedForPersistence
+        guard let pa = a, let pb = b else {
+            return a == nil && b == nil
+        }
+        guard pa.corners.count == 4, pb.corners.count == 4 else { return pa == pb }
+        let cornersMatch = zip(pa.corners, pb.corners).allSatisfy {
+            hypot($0.x - $1.x, $0.y - $1.y) < 1e-4
+        }
+        return cornersMatch
+            && abs(pa.topArch - pb.topArch) < 1e-4
+            && abs(pa.bottomArch - pb.bottomArch) < 1e-4
+            && abs(pa.effectiveThetaMaxDeg - pb.effectiveThetaMaxDeg) < 0.05
+            && abs(pa.leftArch - pb.leftArch) < 1e-4
+            && abs(pa.rightArch - pb.rightArch) < 1e-4
+            && abs(pa.effectiveThetaYMaxDeg - pb.effectiveThetaYMaxDeg) < 0.1
+    }
+
+    /// プレビューキャッシュ署名用の固定精度文字列（非アクティブ時は nil）
+    /// 新パラメータがすべて 0 の既存カードでは従来の署名と完全一致させる。
+    public var recipeSignatureFragment: String? {
+        guard isActive, corners.count == 4 else { return nil }
+        let base = String(
+            format: "dewarp:%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f|%.4f,%.4f,%.2f",
+            corners[0].x, corners[0].y, corners[1].x, corners[1].y,
+            corners[2].x, corners[2].y, corners[3].x, corners[3].y,
+            topArch, bottomArch, effectiveThetaMaxDeg
+        )
+        let hasVertical = abs(leftArch) >= 1e-4 || abs(rightArch) >= 1e-4 || effectiveThetaYMaxDeg >= 0.1
+        if hasVertical {
+            return base + String(format: "|v:%.4f,%.4f,%.2f", leftArch, rightArch, effectiveThetaYMaxDeg)
+        }
+        return base
+    }
+}
+
+/// 3D円筒面モデルによる等弧長アンワープ（Stage 0.5）
+public enum StereoCardDewarper {
+
+    /// 出力画像の推奨横幅/縦幅倍率（弧長比 θ_max / sin(θ_max)）
+    public static func arcLengthWidthScale(thetaMaxDeg: Double) -> Double {
+        let theta = abs(thetaMaxDeg) * .pi / 180.0
+        if theta < 1e-4 {
+            return 1.0 + (theta * theta) / 6.0
+        }
+        return theta / sin(theta)
+    }
+
+    /// 2軸等弧長伸長を考慮した Dewarp 出力サイズを算出（dewarpRGB / dewarpMask / dewarpCGImage 共通）
+    public static func outputSize(srcWidth: Int, srcHeight: Int, params: CardDewarpParams) -> (width: Int, height: Int) {
+        let widthScale = arcLengthWidthScale(thetaMaxDeg: params.effectiveThetaMaxDeg)
+        let heightScale = arcLengthWidthScale(thetaMaxDeg: params.effectiveThetaYMaxDeg)
+        let dstW = max(2, Int((Double(srcWidth) * widthScale).rounded()))
+        let dstH = max(2, Int((Double(srcHeight) * heightScale).rounded()))
+        return (dstW, dstH)
+    }
+
+    /// 4点対応から 3x3 射影変換行列 ([-1, 1]^2 -> 元画像正規化座標 [0, 1]^2) を算出
+    public static func computeHomographyFromNormalizedSquare(to dstCorners: [CGPoint]) -> simd_double3x3 {
+        guard dstCorners.count == 4 else { return matrix_identity_double3x3 }
+        let src: [CGPoint] = [
+            CGPoint(x: -1.0, y: -1.0),
+            CGPoint(x:  1.0, y: -1.0),
+            CGPoint(x:  1.0, y:  1.0),
+            CGPoint(x: -1.0, y:  1.0)
+        ]
+        var a = [[Double]](repeating: [Double](repeating: 0.0, count: 9), count: 8)
+        for i in 0..<4 {
+            let x = Double(src[i].x)
+            let y = Double(src[i].y)
+            let u = Double(dstCorners[i].x)
+            let v = Double(dstCorners[i].y)
+            a[2 * i]     = [x, y, 1, 0, 0, 0, -u * x, -u * y, -u]
+            a[2 * i + 1] = [0, 0, 0, x, y, 1, -v * x, -v * y, -v]
+        }
+        var m = [[Double]](repeating: [Double](repeating: 0.0, count: 9), count: 8)
+        for r in 0..<8 {
+            for c in 0..<8 { m[r][c] = a[r][c] }
+            m[r][8] = -a[r][8]
+        }
+        for col in 0..<8 {
+            var pivot = col
+            var maxVal = abs(m[col][col])
+            for r in (col + 1)..<8 {
+                if abs(m[r][col]) > maxVal {
+                    maxVal = abs(m[r][col])
+                    pivot = r
+                }
+            }
+            if maxVal < 1e-12 { return matrix_identity_double3x3 }
+            if pivot != col { m.swapAt(col, pivot) }
+            let inv = 1.0 / m[col][col]
+            for c in col..<9 { m[col][c] *= inv }
+            for r in 0..<8 where r != col {
+                let f = m[r][col]
+                if abs(f) > 1e-15 {
+                    for c in col..<9 { m[r][c] -= f * m[col][c] }
+                }
+            }
+        }
+        let h = (0..<8).map { m[$0][8] } + [1.0]
+        return simd_double3x3(rows: [
+            SIMD3<Double>(h[0], h[1], h[2]),
+            SIMD3<Double>(h[3], h[4], h[5]),
+            SIMD3<Double>(h[6], h[7], h[8])
+        ])
+    }
+
+    /// 正規化出力座標 (u, v) ∈ [-1, 1]^2 を元画像正規化座標 [0, 1]^2 へ変換（2軸等弧長＋4辺アーチ＋4隅ホモグラフィ、描画・ワープ共通）
+    public static func mapOutputToSource(
+        u: Double,
+        v: Double,
+        params: CardDewarpParams,
+        homography H: simd_double3x3
+    ) -> CGPoint? {
+        let thetaX = min(max(abs(params.effectiveThetaMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaX = thetaX >= 1e-4
+        let xCyl: Double
+        let zX: Double
+        if useThetaX {
+            let sinX = sin(thetaX)
+            let cosX = cos(thetaX)
+            let oneMinusCosX = max(1.0 - cosX, 1e-9)
+            xCyl = sin(u * thetaX) / sinX
+            zX = (cos(u * thetaX) - cosX) / oneMinusCosX
+        } else {
+            xCyl = u
+            zX = 1.0 - u * u
+        }
+
+        let thetaY = min(max(abs(params.effectiveThetaYMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaY = thetaY >= 1e-4
+        let yCyl: Double
+        let zY: Double
+        if useThetaY {
+            let sinY = sin(thetaY)
+            let cosY = cos(thetaY)
+            let oneMinusCosY = max(1.0 - cosY, 1e-9)
+            yCyl = sin(v * thetaY) / sinY
+            zY = (cos(v * thetaY) - cosY) / oneMinusCosY
+        } else {
+            yCyl = v
+            zY = 1.0 - v * v
+        }
+
+        let uWeightLeft = (1.0 - u) * 0.5
+        let uWeightRight = (1.0 + u) * 0.5
+        let vWeightTop = (1.0 - v) * 0.5
+        let vWeightBot = (1.0 + v) * 0.5
+
+        let uPrime = xCyl + 2.0 * zY * (uWeightLeft * params.leftArch + uWeightRight * params.rightArch)
+        let vPrime = yCyl + 2.0 * zX * (vWeightTop * params.topArch + vWeightBot * params.bottomArch)
+
+        let p = H * SIMD3<Double>(uPrime, vPrime, 1.0)
+        guard abs(p.z) > 1e-8 else { return nil }
+        return CGPoint(x: p.x / p.z, y: p.y / p.z)
+    }
+
+    /// 等弧長 cosθ 復元（2軸）＋ 4辺アーチ ＋ 4隅ホモグラフィによる逆写像アンワープ
+    public static func dewarpCGImage(_ cgImage: CGImage, params: CardDewarpParams) -> CGImage {
+        guard !params.isIdentity else { return cgImage }
+        let srcW = cgImage.width
+        let srcH = cgImage.height
+        guard srcW > 1, srcH > 1 else { return cgImage }
+
+        let (dstW, dstH) = outputSize(srcWidth: srcW, srcHeight: srcH, params: params)
+
+        var srcRGBA = [UInt8](repeating: 0, count: srcW * srcH * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let srcCtx = CGContext(
+            data: &srcRGBA,
+            width: srcW,
+            height: srcH,
+            bitsPerComponent: 8,
+            bytesPerRow: srcW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return cgImage }
+        srcCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: srcW, height: srcH))
+
+        var dstRGBA = [UInt8](repeating: 0, count: dstW * dstH * 4)
+        let H = computeHomographyFromNormalizedSquare(to: params.corners)
+        let thetaX = min(max(abs(params.effectiveThetaMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaX = thetaX >= 1e-4
+        let sinX = useThetaX ? sin(thetaX) : 1.0
+        let cosX = useThetaX ? cos(thetaX) : 1.0
+        let oneMinusCosX = useThetaX ? max(1.0 - cosX, 1e-9) : 1.0
+
+        let thetaY = min(max(abs(params.effectiveThetaYMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaY = thetaY >= 1e-4
+        let sinY = useThetaY ? sin(thetaY) : 1.0
+        let cosY = useThetaY ? cos(thetaY) : 1.0
+        let oneMinusCosY = useThetaY ? max(1.0 - cosY, 1e-9) : 1.0
+
+        dstRGBA.withUnsafeMutableBufferPointer { dstPtr in
+            srcRGBA.withUnsafeBufferPointer { srcPtr in
+                guard let dst = dstPtr.baseAddress, let src = srcPtr.baseAddress else { return }
+                DispatchQueue.concurrentPerform(iterations: dstH) { y in
+                    let v = (Double(y) / Double(dstH - 1)) * 2.0 - 1.0
+                    let yCyl: Double
+                    let zY: Double
+                    if useThetaY {
+                        yCyl = sin(v * thetaY) / sinY
+                        zY = (cos(v * thetaY) - cosY) / oneMinusCosY
+                    } else {
+                        yCyl = v
+                        zY = 1.0 - v * v
+                    }
+                    let vWeightTop = (1.0 - v) * 0.5
+                    let vWeightBot = (1.0 + v) * 0.5
+                    let vArchCoeff = (params.topArch * vWeightTop + params.bottomArch * vWeightBot) * 2.0
+                    let rowOffset = y * dstW * 4
+
+                    for x in 0..<dstW {
+                        let u = (Double(x) / Double(dstW - 1)) * 2.0 - 1.0
+                        let xCyl: Double
+                        let zX: Double
+                        if useThetaX {
+                            xCyl = sin(u * thetaX) / sinX
+                            zX = (cos(u * thetaX) - cosX) / oneMinusCosX
+                        } else {
+                            xCyl = u
+                            zX = 1.0 - u * u
+                        }
+
+                        let uWeightLeft = (1.0 - u) * 0.5
+                        let uWeightRight = (1.0 + u) * 0.5
+                        let uPrime = xCyl + 2.0 * zY * (uWeightLeft * params.leftArch + uWeightRight * params.rightArch)
+                        let vPrime = yCyl + vArchCoeff * zX
+
+                        let p = H * SIMD3<Double>(uPrime, vPrime, 1.0)
+                        guard abs(p.z) > 1e-8 else { continue }
+                        let sx = (p.x / p.z) * Double(srcW - 1)
+                        let sy = (p.y / p.z) * Double(srcH - 1)
+
+                        let x0 = Int(floor(sx))
+                        let y0 = Int(floor(sy))
+                        let outIdx = rowOffset + x * 4
+                        if x0 < 0 || y0 < 0 || x0 >= srcW - 1 || y0 >= srcH - 1 {
+                            if sx >= 0 && sx <= Double(srcW - 1) && sy >= 0 && sy <= Double(srcH - 1) {
+                                let cx = min(max(x0, 0), srcW - 1)
+                                let cy = min(max(y0, 0), srcH - 1)
+                                let i = (cy * srcW + cx) * 4
+                                dst[outIdx] = src[i]; dst[outIdx + 1] = src[i + 1]; dst[outIdx + 2] = src[i + 2]; dst[outIdx + 3] = 255
+                            }
+                            continue
+                        }
+
+                        let fx = sx - Double(x0)
+                        let fy = sy - Double(y0)
+                        let i00 = (y0 * srcW + x0) * 4
+                        let i10 = i00 + 4
+                        let i01 = i00 + srcW * 4
+                        let i11 = i01 + 4
+
+                        let w00 = (1.0 - fx) * (1.0 - fy)
+                        let w10 = fx * (1.0 - fy)
+                        let w01 = (1.0 - fx) * fy
+                        let w11 = fx * fy
+
+                        dst[outIdx]     = UInt8(min(max(Double(src[i00])     * w00 + Double(src[i10])     * w10 + Double(src[i01])     * w01 + Double(src[i11])     * w11, 0), 255))
+                        dst[outIdx + 1] = UInt8(min(max(Double(src[i00 + 1]) * w00 + Double(src[i10 + 1]) * w10 + Double(src[i01 + 1]) * w01 + Double(src[i11 + 1]) * w11, 0), 255))
+                        dst[outIdx + 2] = UInt8(min(max(Double(src[i00 + 2]) * w00 + Double(src[i10 + 2]) * w10 + Double(src[i01 + 2]) * w01 + Double(src[i11 + 2]) * w11, 0), 255))
+                        dst[outIdx + 3] = 255
+                    }
+                }
+            }
+        }
+
+        guard let outCtx = CGContext(
+            data: &dstRGBA,
+            width: dstW,
+            height: dstH,
+            bitsPerComponent: 8,
+            bytesPerRow: dstW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let outCG = outCtx.makeImage() else { return cgImage }
+        return outCG
+    }
+
+    /// RGB 3ch 配列に対する等弧長 cosθ 復元（2軸）＋4辺アーチ＋4隅ホモグラフィ逆写像アンワープ（Stage 0.5 本番パイプライン用）
+    public static func dewarpRGB(
+        _ rgb: [UInt8],
+        width srcW: Int,
+        height srcH: Int,
+        params: CardDewarpParams
+    ) -> (rgb: [UInt8], width: Int, height: Int) {
+        guard params.isActive, srcW > 1, srcH > 1, rgb.count >= srcW * srcH * 3 else {
+            return (rgb, srcW, srcH)
+        }
+        let (dstW, dstH) = outputSize(srcWidth: srcW, srcHeight: srcH, params: params)
+        var dstRGB = [UInt8](repeating: 0, count: dstW * dstH * 3)
+
+        let H = computeHomographyFromNormalizedSquare(to: params.corners)
+        let thetaX = min(max(abs(params.effectiveThetaMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaX = thetaX >= 1e-4
+        let sinX = useThetaX ? sin(thetaX) : 1.0
+        let cosX = useThetaX ? cos(thetaX) : 1.0
+        let oneMinusCosX = useThetaX ? max(1.0 - cosX, 1e-9) : 1.0
+
+        let thetaY = min(max(abs(params.effectiveThetaYMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaY = thetaY >= 1e-4
+        let sinY = useThetaY ? sin(thetaY) : 1.0
+        let cosY = useThetaY ? cos(thetaY) : 1.0
+        let oneMinusCosY = useThetaY ? max(1.0 - cosY, 1e-9) : 1.0
+
+        dstRGB.withUnsafeMutableBufferPointer { dstBuf in
+            rgb.withUnsafeBufferPointer { srcBuf in
+                guard let dstBase = dstBuf.baseAddress, let srcBase = srcBuf.baseAddress else { return }
+                let dstAddr = UInt(bitPattern: dstBase)
+                let srcAddr = UInt(bitPattern: srcBase)
+                DispatchQueue.concurrentPerform(iterations: dstH) { y in
+                    let dst = UnsafeMutablePointer<UInt8>(bitPattern: dstAddr)!
+                    let src = UnsafePointer<UInt8>(bitPattern: srcAddr)!
+                    let v = (Double(y) / Double(dstH - 1)) * 2.0 - 1.0
+                    let yCyl: Double
+                    let zY: Double
+                    if useThetaY {
+                        yCyl = sin(v * thetaY) / sinY
+                        zY = (cos(v * thetaY) - cosY) / oneMinusCosY
+                    } else {
+                        yCyl = v
+                        zY = 1.0 - v * v
+                    }
+                    let vWeightTop = (1.0 - v) * 0.5
+                    let vWeightBot = (1.0 + v) * 0.5
+                    let vArchCoeff = (params.topArch * vWeightTop + params.bottomArch * vWeightBot) * 2.0
+                    let rowOffset = y * dstW * 3
+
+                    for x in 0..<dstW {
+                        let u = (Double(x) / Double(dstW - 1)) * 2.0 - 1.0
+                        let xCyl: Double
+                        let zX: Double
+                        if useThetaX {
+                            xCyl = sin(u * thetaX) / sinX
+                            zX = (cos(u * thetaX) - cosX) / oneMinusCosX
+                        } else {
+                            xCyl = u
+                            zX = 1.0 - u * u
+                        }
+
+                        let uWeightLeft = (1.0 - u) * 0.5
+                        let uWeightRight = (1.0 + u) * 0.5
+                        let uPrime = xCyl + 2.0 * zY * (uWeightLeft * params.leftArch + uWeightRight * params.rightArch)
+                        let vPrime = yCyl + vArchCoeff * zX
+
+                        let p = H * SIMD3<Double>(uPrime, vPrime, 1.0)
+                        guard abs(p.z) > 1e-8 else { continue }
+                        let sx = (p.x / p.z) * Double(srcW - 1)
+                        let sy = (p.y / p.z) * Double(srcH - 1)
+
+                        let x0 = Int(floor(sx))
+                        let y0 = Int(floor(sy))
+                        let outIdx = rowOffset + x * 3
+                        if x0 < 0 || y0 < 0 || x0 >= srcW - 1 || y0 >= srcH - 1 {
+                            if sx >= 0 && sx <= Double(srcW - 1) && sy >= 0 && sy <= Double(srcH - 1) {
+                                let cx = min(max(x0, 0), srcW - 1)
+                                let cy = min(max(y0, 0), srcH - 1)
+                                let i = (cy * srcW + cx) * 3
+                                dst[outIdx] = src[i]; dst[outIdx + 1] = src[i + 1]; dst[outIdx + 2] = src[i + 2]
+                            }
+                            continue
+                        }
+
+                        let fx = sx - Double(x0)
+                        let fy = sy - Double(y0)
+                        let i00 = (y0 * srcW + x0) * 3
+                        let i10 = i00 + 3
+                        let i01 = i00 + srcW * 3
+                        let i11 = i01 + 3
+
+                        let w00 = (1.0 - fx) * (1.0 - fy)
+                        let w10 = fx * (1.0 - fy)
+                        let w01 = (1.0 - fx) * fy
+                        let w11 = fx * fy
+
+                        dst[outIdx]     = UInt8(min(max(Double(src[i00])     * w00 + Double(src[i10])     * w10 + Double(src[i01])     * w01 + Double(src[i11])     * w11, 0), 255))
+                        dst[outIdx + 1] = UInt8(min(max(Double(src[i00 + 1]) * w00 + Double(src[i10 + 1]) * w10 + Double(src[i01 + 1]) * w01 + Double(src[i11 + 1]) * w11, 0), 255))
+                        dst[outIdx + 2] = UInt8(min(max(Double(src[i00 + 2]) * w00 + Double(src[i10 + 2]) * w10 + Double(src[i01 + 2]) * w01 + Double(src[i11 + 2]) * w11, 0), 255))
+                    }
+                }
+            }
+        }
+        return (dstRGB, dstW, dstH)
+    }
+
+    /// 2値マスク配列を dewarpRGB と完全同一の逆写像で Dewarp 後座標系へ変換
+    public static func dewarpMask(
+        _ mask: [Bool],
+        width srcW: Int,
+        height srcH: Int,
+        params: CardDewarpParams
+    ) -> (mask: [Bool], prob: [Float], width: Int, height: Int) {
+        guard params.isActive, srcW > 1, srcH > 1, mask.count >= srcW * srcH else {
+            let prob = mask.map { $0 ? Float(1.0) : Float(0.0) }
+            return (mask, prob, srcW, srcH)
+        }
+        let (dstW, dstH) = outputSize(srcWidth: srcW, srcHeight: srcH, params: params)
+        var dstMask = [Bool](repeating: false, count: dstW * dstH)
+        var dstProb = [Float](repeating: 0.0, count: dstW * dstH)
+
+        let H = computeHomographyFromNormalizedSquare(to: params.corners)
+        let thetaX = min(max(abs(params.effectiveThetaMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaX = thetaX >= 1e-4
+        let sinX = useThetaX ? sin(thetaX) : 1.0
+        let cosX = useThetaX ? cos(thetaX) : 1.0
+        let oneMinusCosX = useThetaX ? max(1.0 - cosX, 1e-9) : 1.0
+
+        let thetaY = min(max(abs(params.effectiveThetaYMaxDeg), 0.0), 30.0) * .pi / 180.0
+        let useThetaY = thetaY >= 1e-4
+        let sinY = useThetaY ? sin(thetaY) : 1.0
+        let cosY = useThetaY ? cos(thetaY) : 1.0
+        let oneMinusCosY = useThetaY ? max(1.0 - cosY, 1e-9) : 1.0
+
+        for y in 0..<dstH {
+            let v = (Double(y) / Double(dstH - 1)) * 2.0 - 1.0
+            let yCyl: Double
+            let zY: Double
+            if useThetaY {
+                yCyl = sin(v * thetaY) / sinY
+                zY = (cos(v * thetaY) - cosY) / oneMinusCosY
+            } else {
+                yCyl = v
+                zY = 1.0 - v * v
+            }
+            let vWeightTop = (1.0 - v) * 0.5
+            let vWeightBot = (1.0 + v) * 0.5
+            let vArchCoeff = (params.topArch * vWeightTop + params.bottomArch * vWeightBot) * 2.0
+            let rowOffset = y * dstW
+
+            for x in 0..<dstW {
+                let u = (Double(x) / Double(dstW - 1)) * 2.0 - 1.0
+                let xCyl: Double
+                let zX: Double
+                if useThetaX {
+                    xCyl = sin(u * thetaX) / sinX
+                    zX = (cos(u * thetaX) - cosX) / oneMinusCosX
+                } else {
+                    xCyl = u
+                    zX = 1.0 - u * u
+                }
+
+                let uWeightLeft = (1.0 - u) * 0.5
+                let uWeightRight = (1.0 + u) * 0.5
+                let uPrime = xCyl + 2.0 * zY * (uWeightLeft * params.leftArch + uWeightRight * params.rightArch)
+                let vPrime = yCyl + vArchCoeff * zX
+
+                let p = H * SIMD3<Double>(uPrime, vPrime, 1.0)
+                guard abs(p.z) > 1e-8 else { continue }
+                let sx = (p.x / p.z) * Double(srcW - 1)
+                let sy = (p.y / p.z) * Double(srcH - 1)
+                guard sx >= 0 && sx <= Double(srcW - 1) && sy >= 0 && sy <= Double(srcH - 1) else { continue }
+
+                let x0 = Int(floor(sx))
+                let y0 = Int(floor(sy))
+                let x1 = min(x0 + 1, srcW - 1)
+                let y1 = min(y0 + 1, srcH - 1)
+                let fx = sx - Double(x0)
+                let fy = sy - Double(y0)
+
+                let v00 = mask[y0 * srcW + x0] ? 1.0 : 0.0
+                let v10 = mask[y0 * srcW + x1] ? 1.0 : 0.0
+                let v01 = mask[y1 * srcW + x0] ? 1.0 : 0.0
+                let v11 = mask[y1 * srcW + x1] ? 1.0 : 0.0
+                let val = v00 * (1.0 - fx) * (1.0 - fy)
+                    + v10 * fx * (1.0 - fy)
+                    + v01 * (1.0 - fx) * fy
+                    + v11 * fx * fy
+
+                let idx = rowOffset + x
+                dstProb[idx] = Float(val)
+                dstMask[idx] = (val >= 0.5)
+            }
+        }
+        return (dstMask, dstProb, dstW, dstH)
+    }
+
+}

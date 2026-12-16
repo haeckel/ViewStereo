@@ -34,6 +34,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
 
     // カスタムガイドマスク（1クリックマスク補正で枠・アーチを確定した場合）
     var maskGuideOverride: FolderMaskGuideOverride?
+    // 湾曲台紙（Curved Mount）3D円筒面＋4隅ホモグラフィ補正（未調整 isIdentity 時は nil）
+    var cardDewarpParams: CardDewarpParams? = nil
 
     // Data Flywheel (自動推定初期値と確定値の学習・改善ログ用)
     var autoOptimalShiftX: Double? = nil
@@ -87,6 +89,7 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && (isNegativeInverted ?? false) == (other.isNegativeInverted ?? false)
             && abs(windowShiftX - other.windowShiftX) < 1e-4
             && maskGuideOverride == other.maskGuideOverride
+            && ((cardDewarpParams?.isIdentity ?? true) ? nil : cardDewarpParams) == ((other.cardDewarpParams?.isIdentity ?? true) ? nil : other.cardDewarpParams)
             && cardMountPresetRaw == other.cardMountPresetRaw
             && cardSizeSpecRaw == other.cardSizeSpecRaw
             && cardPrintCutStyleRaw == other.cardPrintCutStyleRaw

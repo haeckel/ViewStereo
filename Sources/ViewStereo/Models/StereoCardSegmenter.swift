@@ -35,6 +35,11 @@ final class StereoCardSegmenter: @unchecked Sendable {
         let maskR: [Bool]
         let maskWidth: Int
         let maskHeight: Int
+        /// ガイド上書き前の生セグメンテーション実輪郭マスク（Print-Anchored Auto-Dewarp 用）
+        let rawSegMaskL: [Bool]
+        let rawSegMaskR: [Bool]
+        let rawSegMaskWidth: Int
+        let rawSegMaskHeight: Int
         let skewAngleRad: Double
         let autoDeskewAngleRad: Double
         let sampledCardRGB: (r: UInt8, g: UInt8, b: UInt8)

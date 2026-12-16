@@ -155,6 +155,9 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
                     preservedArch: crop.preservedArch,
                     verticalRMSE: out.rectRes.verticalRMSEPixels,
                     disparityRangePercent: out.dispRangePct,
+                    nearParallaxPercent: out.nearPct,
+                    farParallaxPercent: out.farPct,
+                    hasWindowViolationRisk: out.windowDecision.hasWindowViolationRisk,
                     savedAt: Date(),
                     recipeSignature: job.recipeSignature
                 )

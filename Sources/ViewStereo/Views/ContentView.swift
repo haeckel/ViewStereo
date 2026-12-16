@@ -908,7 +908,7 @@ struct ContentView: View {
                 }
 
                 if vm.hasOriginalCardMount {
-                    topMaskEditButton
+                    topWorkbenchButton
                 }
             }
         }
@@ -1019,34 +1019,24 @@ struct ContentView: View {
         }
     }
 
-    private var topMaskEditButton: some View {
+    private var topWorkbenchButton: some View {
         Button {
             openWorkbench()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "wand.and.stars.inverse")
+                Image(systemName: "slider.horizontal.below.rectangle")
                     .font(.system(size: 11, weight: .semibold))
-                Text("Mask Edit")
-                    .appSystemFont(size: 11, weight: .semibold)
+                Text("Workbench")
+                    .appSystemFont(size: 11.5, weight: .semibold)
                     .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .opacity(0.75)
             }
-            .foregroundColor(.white)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.brightBlue.opacity(0.85))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.brightBlue, lineWidth: 1)
-            )
-            .shadow(color: Color.brightBlue.opacity(0.35), radius: 4, x: 0, y: 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
         .disabled(vm.isProcessing)
-        .opacity(vm.isProcessing ? 0.5 : 1.0)
-        .customTooltip(String(localized: "Edit Left/Right Card Crop Mask"))
+        .customTooltip(String(localized: "Open Stereo Workbench Tooltip") + " (⌥⌘M)")
     }
 
     @ViewBuilder

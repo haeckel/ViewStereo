@@ -654,9 +654,7 @@ extension StereoCardSegmenter {
         let rightPair = (cL.tr + cR.tr) * 0.5
         let rTop = max(min(leftPair, rightPair), min(cL.tl, cR.tr))
 
-        let leftBotPair = (cL.bl + cR.bl) * 0.5
-        let rightBotPair = (cL.br + cR.br) * 0.5
-        let rBot = max(min(leftBotPair, rightBotPair), min(cL.bl, cR.br))
+        // 上部アーチのみ計測（下部 2 隅は常に 90° 直角仕様）
 
         let topRx: Double
         let topRy: Double
@@ -677,13 +675,9 @@ extension StereoCardSegmenter {
 
         let botRx: Double
         let botRy: Double
-        if rBot >= 0.055 && min(cL.bl, cR.br) >= 0.045 {
-            botRx = min(0.50, max(0.08, rBot * 1.35))
-            botRy = min(0.50, rBot * 1.05)
-        } else {
-            botRx = 0.0
-            botRy = 0.0
-        }
+        // ステレオカード幾何学仕様: 下部 2 隅は 100% 完全な水平直角（Square Corner、90度）を堅持
+        botRx = 0.0
+        botRy = 0.0
 
         return ArchShapeParams(
             topRxRatio: topRx,
@@ -1115,6 +1109,10 @@ extension StereoCardSegmenter {
             maskR: maskR,
             maskWidth: maskW,
             maskHeight: maskH,
+            rawSegMaskL: mountContext.rawSegMaskL,
+            rawSegMaskR: mountContext.rawSegMaskR,
+            rawSegMaskWidth: mountContext.rawSegMaskWidth,
+            rawSegMaskHeight: mountContext.rawSegMaskHeight,
             skewAngleRad: theta,
             autoDeskewAngleRad: mountContext.autoDeskewAngleRad,
             sampledCardRGB: mountContext.sampledCardRGB,
@@ -1189,5 +1187,252 @@ extension StereoCardSegmenter {
             return nil
         }
         return (smoothed.fullAlphaL, smoothed.fullAlphaR)
+    }
+
+    /// Stage 0 後の無加工 OriginalCardMountContext に対し、Stage 0.5（Dewarp）を非破壊で適用して左右印画紙を切り出す統一パイプライン。
+    /// - Note:
+    ///   - `dewarpedContext` は Dewarp 後座標系の `cardRGB` / `maskL` / `maskR` / `leftBox` / `rightBox` / `archParams` を持ち、
+    ///     `finalizeInteractiveMasks`（MPSImageGuidedFilter 等）およびワークベンチ「ガイド調整 (G)」の座標基準になる。
+    ///   - `preservedBaseContext` は元の無加工 `cardRGB` と `rawSegMaskL/R` を不変保持しつつ、
+    ///     切り出し結果（`unmaskedLeftRGB/RightRGB/AlphaL/AlphaR`, `archParams`）を最新化する。
+    func applyDewarpAndFinalizePair(
+        baseContext: OriginalCardMountContext,
+        dewarpParams: CardDewarpParams?,
+        maskGuideOverride: FolderMaskGuideOverride? = nil,
+        preferredArchParams: ArchShapeParams? = nil,
+        preferredInsetRatio: Double = 0.006,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> (
+        cropResult: StereoCardCropper.CropResult,
+        dewarpedContext: OriginalCardMountContext,
+        preservedBaseContext: OriginalCardMountContext,
+        dewarpedMaskL: [Bool],
+        dewarpedProbL: [Float],
+        dewarpedMaskR: [Bool],
+        dewarpedProbR: [Float],
+        dewarpedMaskW: Int,
+        dewarpedMaskH: Int
+    )? {
+        let useDewarp = (dewarpParams?.isActive == true)
+        let activeDewarp = useDewarp ? dewarpParams! : CardDewarpParams()
+
+        // 1. Stage 0.5: 無加工カード RGB へ Dewarp を 1 パス適用（非アクティブ時は無加工のまま）
+        let (workRGB, workW, workH): ([UInt8], Int, Int) = useDewarp
+            ? StereoCardDewarper.dewarpRGB(baseContext.cardRGB, width: baseContext.cardWidth, height: baseContext.cardHeight, params: activeDewarp)
+            : (baseContext.cardRGB, baseContext.cardWidth, baseContext.cardHeight)
+
+        // 2. マスク生成：
+        //    - maskGuideOverride がある場合は、現在座標系（Dewarp 有効時は Dewarp 後座標系）上で直接ガイドマスクを構築
+        //    - maskGuideOverride がない場合は、不変の生実輪郭マスク (rawSegMaskL/R) へ同一の Dewarp 逆写像を適用
+        let srcSegL = (!baseContext.rawSegMaskL.isEmpty && baseContext.rawSegMaskWidth > 0 && baseContext.rawSegMaskHeight > 0)
+            ? baseContext.rawSegMaskL : baseContext.maskL
+        let srcSegR = (!baseContext.rawSegMaskR.isEmpty && baseContext.rawSegMaskWidth > 0 && baseContext.rawSegMaskHeight > 0)
+            ? baseContext.rawSegMaskR : baseContext.maskR
+        let srcSegW = (!baseContext.rawSegMaskL.isEmpty && baseContext.rawSegMaskWidth > 0) ? baseContext.rawSegMaskWidth : baseContext.maskWidth
+        let srcSegH = (!baseContext.rawSegMaskL.isEmpty && baseContext.rawSegMaskHeight > 0) ? baseContext.rawSegMaskHeight : baseContext.maskHeight
+
+        let workMaskL: [Bool]
+        let workProbL: [Float]
+        let workMaskR: [Bool]
+        let workProbR: [Float]
+        let workMW: Int
+        let workMH: Int
+        var overrideArch: ArchShapeParams? = nil
+        var overrideBoxes: (left: InteractivePromptBox, right: InteractivePromptBox)? = nil
+        var overrideInset: Double? = nil
+
+        if let ov = maskGuideOverride {
+            let (outMW, outMH) = useDewarp
+                ? StereoCardDewarper.outputSize(srcWidth: max(16, srcSegW), srcHeight: max(16, srcSegH), params: activeDewarp)
+                : (max(16, srcSegW), max(16, srcSegH))
+            workMW = max(16, outMW)
+            workMH = max(16, outMH)
+            let arch = Self.makeGuideArchParams(topRyRatio: ov.topArchRatio, botRyRatio: useDewarp ? 0.0 : ov.botRoundRatio)
+            let direct = Self.buildGuideDirectMasks(
+                boxL: ov.boxL,
+                boxR: ov.boxR,
+                archParams: arch,
+                maskW: workMW,
+                maskH: workMH,
+                insetRatio: ov.insetRatio ?? 0.006
+            )
+            workMaskL = direct.maskL
+            workProbL = direct.probL
+            workMaskR = direct.maskR
+            workProbR = direct.probR
+            overrideArch = arch
+            overrideBoxes = (left: ov.boxL, right: ov.boxR)
+            overrideInset = ov.insetRatio ?? 0.006
+        } else if useDewarp {
+            let dewL = StereoCardDewarper.dewarpMask(srcSegL, width: srcSegW, height: srcSegH, params: activeDewarp)
+            let dewR = StereoCardDewarper.dewarpMask(srcSegR, width: srcSegW, height: srcSegH, params: activeDewarp)
+            workMW = dewL.width
+            workMH = dewL.height
+            // 下部 2 隅は 90° 直角（botRx/botRy = 0）を堅持し、上部アーチは Stage 2 値または元コンテキスト値を安全クランプ付きで継承
+            var safeArch = preferredArchParams ?? baseContext.archParams
+            safeArch.topRyRatio = max(0.0, min(0.45, safeArch.topRyRatio))
+            safeArch.botRxRatio = 0.0
+            safeArch.botRyRatio = 0.0
+            let clampedInset = max(0.0, min(0.05, preferredInsetRatio))
+            overrideArch = safeArch
+
+            func normalizedMaskBox(_ mask: [Bool], w: Int, h: Int) -> InteractivePromptBox? {
+                guard w > 0, h > 0, mask.count >= w * h else { return nil }
+                var minX = w, maxX = -1, minY = h, maxY = -1
+                for y in 0..<h {
+                    let row = y * w
+                    for x in 0..<w where mask[row + x] {
+                        if x < minX { minX = x }
+                        if x > maxX { maxX = x }
+                        if y < minY { minY = y }
+                        if y > maxY { maxY = y }
+                    }
+                }
+                guard maxX > minX + 2, maxY > minY + 2 else { return nil }
+                return InteractivePromptBox(
+                    normMinX: Double(minX) / Double(w),
+                    normMinY: Double(minY) / Double(h),
+                    normMaxX: Double(maxX + 1) / Double(w),
+                    normMaxY: Double(maxY + 1) / Double(h)
+                )
+            }
+
+            if let boxL = normalizedMaskBox(dewL.mask, w: workMW, h: workMH),
+               let boxR = normalizedMaskBox(dewR.mask, w: workMW, h: workMH) {
+                // 生セグメンテーションマスクの縁ノイズによる 7-DoF 劣化を防ぐため、
+                // 算出ボックス＋アーチ＋インセットによるクリーンなガイドマスクで切り抜く
+                let direct = Self.buildGuideDirectMasks(
+                    boxL: boxL,
+                    boxR: boxR,
+                    archParams: safeArch,
+                    maskW: workMW,
+                    maskH: workMH,
+                    insetRatio: clampedInset
+                )
+                workMaskL = direct.maskL
+                workProbL = direct.probL
+                workMaskR = direct.maskR
+                workProbR = direct.probR
+                overrideBoxes = (left: boxL, right: boxR)
+                overrideInset = clampedInset
+            } else {
+                workMaskL = dewL.mask
+                workProbL = dewL.prob
+                workMaskR = dewR.mask
+                workProbR = dewR.prob
+            }
+        } else {
+            workMaskL = srcSegL
+            workProbL = srcSegL.map { $0 ? Float(1.0) : Float(0.0) }
+            workMaskR = srcSegR
+            workProbR = srcSegR.map { $0 ? Float(1.0) : Float(0.0) }
+            workMW = srcSegW
+            workMH = srcSegH
+            if var safeArch = preferredArchParams {
+                safeArch.botRxRatio = 0.0
+                safeArch.botRyRatio = 0.0
+                overrideArch = safeArch
+            }
+        }
+
+        // 3. Dewarp 済みカード RGB を cardRGB とする一時 MountContext を作り、
+        //    finalizeInteractiveMasks（MPSImageGuidedFilter + 左右切り出し）が確実に dewarpedCardRGB を参照するようにする
+        let tempDewarpedCtx = OriginalCardMountContext(
+            cardRGB: workRGB,
+            cardWidth: workW,
+            cardHeight: workH,
+            leftBox: baseContext.leftBox,
+            rightBox: baseContext.rightBox,
+            maskL: workMaskL,
+            maskR: workMaskR,
+            maskWidth: workMW,
+            maskHeight: workMH,
+            rawSegMaskL: baseContext.rawSegMaskL,
+            rawSegMaskR: baseContext.rawSegMaskR,
+            rawSegMaskWidth: baseContext.rawSegMaskWidth,
+            rawSegMaskHeight: baseContext.rawSegMaskHeight,
+            skewAngleRad: 0.0,
+            autoDeskewAngleRad: baseContext.autoDeskewAngleRad,
+            sampledCardRGB: baseContext.sampledCardRGB,
+            archParams: baseContext.archParams,
+            unmaskedLeftRGB: baseContext.unmaskedLeftRGB,
+            unmaskedRightRGB: baseContext.unmaskedRightRGB,
+            unmaskedAlphaL: baseContext.unmaskedAlphaL,
+            unmaskedAlphaR: baseContext.unmaskedAlphaR,
+            unmaskedWidth: baseContext.unmaskedWidth,
+            unmaskedHeight: baseContext.unmaskedHeight
+        )
+
+        guard let finalized = finalizeInteractiveMasks(
+            mountContext: tempDewarpedCtx,
+            maskL: workMaskL,
+            softProbL: workProbL,
+            maskR: workMaskR,
+            softProbR: workProbR,
+            maskW: workMW,
+            maskH: workMH,
+            mode: mode,
+            overrideArchParams: overrideArch,
+            overrideBoxes: overrideBoxes,
+            overrideInsetRatio: overrideInset
+        ) else {
+            return nil
+        }
+
+        // 4. 非破壊保持用 Context: 元の無加工 cardRGB と rawSegMaskL/R は絶対に上書きせず維持
+        let finCtx = finalized.mountContext
+        let cropAR = Double(finalized.cropResult.width) / Double(max(1, finalized.cropResult.height))
+        let fW = Double(max(1, workW))
+        let fH = Double(max(1, workH))
+        print(String(
+            format: "[DewarpApply] stage0.5 active=%@ thetaMax=%.1f° card=(%dx%d)->dewarpRGB=(%dx%d)->dewarpMask=(%dx%d) boxL=(%d,%d,%d,%d | %.3f,%.3f,%.3f,%.3f) boxR=(%d,%d,%d,%d | %.3f,%.3f,%.3f,%.3f) crop=(%dx%d ar=%.3f) arch=(topRy=%.3f, botRy=%.3f)",
+            useDewarp ? "true" : "false",
+            useDewarp ? activeDewarp.effectiveThetaMaxDeg : 0.0,
+            baseContext.cardWidth, baseContext.cardHeight,
+            workW, workH, workMW, workMH,
+            finCtx.leftBox.x0, finCtx.leftBox.y0, finCtx.leftBox.x1, finCtx.leftBox.y1,
+            Double(finCtx.leftBox.x0) / fW, Double(finCtx.leftBox.y0) / fH, Double(finCtx.leftBox.x1) / fW, Double(finCtx.leftBox.y1) / fH,
+            finCtx.rightBox.x0, finCtx.rightBox.y0, finCtx.rightBox.x1, finCtx.rightBox.y1,
+            Double(finCtx.rightBox.x0) / fW, Double(finCtx.rightBox.y0) / fH, Double(finCtx.rightBox.x1) / fW, Double(finCtx.rightBox.y1) / fH,
+            finalized.cropResult.width, finalized.cropResult.height, cropAR,
+            finCtx.archParams.topRyRatio, finCtx.archParams.botRyRatio
+        ))
+        let preservedBaseCtx = OriginalCardMountContext(
+            cardRGB: baseContext.cardRGB,
+            cardWidth: baseContext.cardWidth,
+            cardHeight: baseContext.cardHeight,
+            leftBox: finCtx.leftBox,
+            rightBox: finCtx.rightBox,
+            maskL: baseContext.maskL,
+            maskR: baseContext.maskR,
+            maskWidth: baseContext.maskWidth,
+            maskHeight: baseContext.maskHeight,
+            rawSegMaskL: baseContext.rawSegMaskL,
+            rawSegMaskR: baseContext.rawSegMaskR,
+            rawSegMaskWidth: baseContext.rawSegMaskWidth,
+            rawSegMaskHeight: baseContext.rawSegMaskHeight,
+            skewAngleRad: useDewarp ? 0.0 : finCtx.skewAngleRad,
+            autoDeskewAngleRad: baseContext.autoDeskewAngleRad,
+            sampledCardRGB: baseContext.sampledCardRGB,
+            archParams: finCtx.archParams,
+            unmaskedLeftRGB: finCtx.unmaskedLeftRGB,
+            unmaskedRightRGB: finCtx.unmaskedRightRGB,
+            unmaskedAlphaL: finCtx.unmaskedAlphaL,
+            unmaskedAlphaR: finCtx.unmaskedAlphaR,
+            unmaskedWidth: finCtx.unmaskedWidth,
+            unmaskedHeight: finCtx.unmaskedHeight
+        )
+
+        return (
+            cropResult: finalized.cropResult,
+            dewarpedContext: finCtx,
+            preservedBaseContext: preservedBaseCtx,
+            dewarpedMaskL: workMaskL,
+            dewarpedProbL: workProbL,
+            dewarpedMaskR: workMaskR,
+            dewarpedProbR: workProbR,
+            dewarpedMaskW: workMW,
+            dewarpedMaskH: workMH
+        )
     }
 }
