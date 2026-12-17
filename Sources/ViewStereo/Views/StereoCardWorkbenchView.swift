@@ -11,6 +11,7 @@ struct StereoCardWorkbenchView: View {
     @State private var splitRatio: CGFloat = 0.5
     @State private var hoveredGuide: WorkbenchGuideHandle? = nil
     @State private var initialDisplayMode: StereoDisplayMode? = nil
+    @State private var isShortcutsExpanded: Bool = false
     var onClose: () -> Void
 
     private var inspectorWidth: CGFloat {
@@ -167,6 +168,8 @@ struct StereoCardWorkbenchView: View {
                 .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
             }
             .buttonStyle(.plain)
+            .disabled(session.isEditingStage1)
+            .opacity(session.isEditingStage1 ? 0.42 : 1.0)
             .customTooltip(String(localized: "Discard Changes & Close") + " (Esc)")
 
             // 完了ボタン（右端のプライマリアクション）
@@ -195,6 +198,8 @@ struct StereoCardWorkbenchView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)
+            .disabled(session.isEditingStage1)
+            .opacity(session.isEditingStage1 ? 0.42 : 1.0)
             .customTooltip(String(localized: "Finish Editing & Return to Main View") + " (⌘↵)")
         }
         .padding(.horizontal, 14)
@@ -963,15 +968,7 @@ struct StereoCardWorkbenchView: View {
     }
 
     private var shortcutsHintCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "keyboard")
-                    .appSystemFont(size: 10.5)
-                    .foregroundColor(.secondary)
-                Text("SHORTCUTS")
-                    .appSystemFont(size: 10, weight: .bold)
-                    .foregroundColor(.secondary)
-            }
+        DisclosureGroup(isExpanded: $isShortcutsExpanded) {
             VStack(spacing: 4) {
                 shortcutRow(key: "← / →", label: "Shift Window")
                 shortcutRow(key: "⇧← / ⇧→", label: "Fast Shift")
@@ -982,7 +979,18 @@ struct StereoCardWorkbenchView: View {
                 shortcutRow(key: "⌘← / ⌘→", label: "Previous Image")
                 shortcutRow(key: "⌘Z", label: "Undo")
                 shortcutRow(key: "⇧⌘Z", label: "Redo")
-                shortcutRow(key: "Esc", label: "Done")
+                shortcutRow(key: "⌘↵", label: "Done")
+                shortcutRow(key: "Esc", label: "Cancel")
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "keyboard")
+                    .appSystemFont(size: 10.5)
+                    .foregroundColor(.secondary)
+                Text("SHORTCUTS")
+                    .appSystemFont(size: 10, weight: .bold)
+                    .foregroundColor(.secondary)
             }
         }
         .padding(10)

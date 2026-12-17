@@ -198,7 +198,7 @@ struct ContentView: View {
                                 Label("Toolbar Re-Depth", systemImage: "cube.transparent")
                             }
                             .customTooltip(String(localized: "Re-run Video Frame"))
-                            .disabled(vm.isProcessing || vm.isExportingVideo)
+                            .disabled(vm.isProcessing || vm.isExportingVideo || vm.isWorkbenchMode)
                         } else if vm.workspaceMode == .convert2DTo3D {
                             Button {
                                 if let url = vm.leftURL {
@@ -208,7 +208,7 @@ struct ContentView: View {
                                 Label("Toolbar Re-Depth", systemImage: "cube.transparent")
                             }
                             .customTooltip(String(localized: "Re-run AI 2D → 3D Conversion"))
-                            .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                            .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isWorkbenchMode)
                         } else {
                             Button {
                                 if vm.interactionMode == .library {
@@ -219,7 +219,7 @@ struct ContentView: View {
                                 Label("Toolbar Align", systemImage: "wand.and.stars")
                             }
                             .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
-                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing)
+                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing || vm.isWorkbenchMode)
                         }
                     } label: {
                         Text("Toolbar Align")
@@ -229,63 +229,7 @@ struct ContentView: View {
 
                     toolbarDivider
 
-                    // Zone 3: インスペクタ連動（5タブと1対1同期）
-                    HStack(spacing: 4) {
-                        let is2D3DMode = vm.workspaceMode == .convert2DTo3D || vm.isVideoLoaded
-                        toolbarTabButton(
-                            titleKey: is2D3DMode ? "Toolbar 2D3D" : "Toolbar Recipe",
-                            systemImage: is2D3DMode ? "cube.transparent.fill" : "slider.horizontal.3",
-                            color: .brightPurple,
-                            isExpanded: vm.selectedInspectorTab == 0,
-                            tooltip: String(localized: is2D3DMode ? "Toggle 2D → 3D Conversion Panel" : "Toggle Basic Recipe Panel") + " (⌥⌘1)"
-                        ) {
-                            selectInspectorTab(0)
-                        }
-
-                        toolbarTabButton(
-                            titleKey: "Toolbar Mount",
-                            systemImage: "photo.artframe",
-                            color: .brightBlue,
-                            isExpanded: vm.selectedInspectorTab == 1,
-                            tooltip: String(localized: "Toggle Stereoview Card Mount Panel") + " (⌥⌘2)"
-                        ) {
-                            selectInspectorTab(1)
-                        }
-
-                        toolbarTabButton(
-                            titleKey: "Toolbar Restore",
-                            systemImage: "sparkles",
-                            color: .brightPink,
-                            isExpanded: vm.selectedInspectorTab == 2,
-                            tooltip: String(localized: "Toggle Vintage Restoration Panel") + " (⌥⌘3)"
-                        ) {
-                            selectInspectorTab(2)
-                        }
-
-                        toolbarTabButton(
-                            titleKey: "Toolbar Colorize",
-                            systemImage: "paintpalette.fill",
-                            color: Color(red: 0.20, green: 0.85, blue: 0.98),
-                            isExpanded: vm.selectedInspectorTab == 3,
-                            tooltip: String(localized: "Toggle Colorization Panel") + " (⌥⌘4)"
-                        ) {
-                            selectInspectorTab(3)
-                        }
-
-                        toolbarTabButton(
-                            titleKey: "tab_export_short",
-                            systemImage: "square.and.arrow.up.fill",
-                            color: .brightTeal,
-                            isExpanded: vm.selectedInspectorTab == 4,
-                            tooltip: String(localized: "Toggle Export Panel") + " (⌥⌘5)"
-                        ) {
-                            selectInspectorTab(4)
-                        }
-                    }
-
-                    toolbarDivider
-
-                    // Zone 4: 出力 & スライドショー
+                    // Zone 3: 出力 & スライドショー
                     Button {
                         vm.exportImage()
                     } label: {
@@ -293,7 +237,7 @@ struct ContentView: View {
                     }
                     .foregroundStyle(Color.brightTeal)
                     .customTooltip(String(localized: "Export Image...") + " (⌘E)")
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isWorkbenchMode)
 
                     toolbarDivider
 
@@ -308,13 +252,16 @@ struct ContentView: View {
                                     ? String(localized: "Stop")
                                     : String(localized: "Slideshow"))
                                     .appSystemFont(size: 11.5, weight: .bold)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .foregroundColor(vm.isSlideshowActive ? .palestineRed : .brightBlue)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!vm.isSlideshowActive && !vm.canStartSlideshow)
+                        .disabled((!vm.isSlideshowActive && !vm.canStartSlideshow) || vm.isWorkbenchMode)
                         .customTooltip(String(localized: "Start / Stop Slideshow") + " (⌥⌘P)")
 
                         Divider()
@@ -332,7 +279,7 @@ struct ContentView: View {
                                 .padding(.vertical, 5)
                         }
                         .buttonStyle(.plain)
-                        .disabled(vm.isBatchRunning || vm.isProcessing)
+                        .disabled(vm.isBatchRunning || vm.isProcessing || vm.isWorkbenchMode || (!vm.isSlideshowActive && !vm.canStartSlideshow))
                         .customTooltip(String(localized: "Slideshow Settings"))
                         .popover(isPresented: $isShowingSlideshowPopover, arrowEdge: .bottom) {
                             SlideshowLauncherPopover(vm: vm, controller: vm.slideshowController) { scope, target, modeOverride in
@@ -341,6 +288,8 @@ struct ContentView: View {
                             }
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .opacity(((!vm.isSlideshowActive && !vm.canStartSlideshow) || vm.isWorkbenchMode) ? 0.45 : 1.0)
                     .background(
                         RoundedRectangle(cornerRadius: 7)
                             .fill((vm.isSlideshowActive ? Color.palestineRed : Color.brightBlue).opacity(0.16))
@@ -364,6 +313,7 @@ struct ContentView: View {
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
+                .disabled(vm.isWorkbenchMode || (!vm.hasLoadedImages && vm.leftURL == nil && vm.browserStore.rootFolder == nil))
                 .customTooltip(String(localized: "Toggle Sidebar") + " (⌥⌘0)")
             }
         }
@@ -493,47 +443,17 @@ struct ContentView: View {
                     Color(red: 0.08, green: 0.12, blue: 0.34)
                 ])
 
-        let statusIcon = isLibrary ? "photo.on.rectangle.angled" : (isStereoRestore ? "rectangle.split.2x1.fill" : "cube.transparent.fill")
-        let statusTitle: String = isLibrary
-            ? (isJapanese ? "ライブラリー (元画像)" : "Library (Original)")
-            : (isStereoRestore ? String(localized: "Stereo Restore Mode") : String(localized: "AI 2D→3D Mode"))
         let rightDescription: String = isLibrary
             ? (isJapanese ? "元画像プレビュー · L/G: ライブラリー  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
             : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d")
 
         return ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
-                // 左: 動的モードステータスバッジ
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(accentColor)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: accentColor.opacity(0.9), radius: 4)
+                // 左: 均等スペーサー（中央セグメントのセンタリング維持）
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: 1)
 
-                        Image(systemName: statusIcon)
-                            .appSystemFont(size: 11, weight: .bold)
-                            .foregroundStyle(accentColor)
-
-                        Text(statusTitle)
-                            .appSystemFont(size: 11.5, weight: .bold)
-                            .foregroundStyle(.white)
-                            .tracking(0.3)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(accentColor.opacity(0.22))
-                            .overlay(
-                                Capsule()
-                                    .stroke(accentColor.opacity(0.75), lineWidth: 1)
-                            )
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                // 中央: 3択モード切替カプセル [ ライブラリー | Stereo Restore | 2D → 3D ]
+                // 中央: 2択モード切替カプセル [ ライブラリー | 現在の処理モード (Stereo復元 or 2D → 3D) ]
                 HStack(spacing: 4) {
                     modeCapsuleButton(
                         title: isJapanese ? "ライブラリー" : "Library",
@@ -548,26 +468,25 @@ struct ContentView: View {
                         }
                     }
 
-                    ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                        let isSelected = !isLibrary && vm.workspaceMode == mode
-                        let isStereo = mode == .stereoRestore
-                        let iconName = isStereo ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
-                        let gradientColors: [Color] = isStereo
-                            ? [Color(red: 0.82, green: 0.46, blue: 0.04), Color(red: 0.60, green: 0.28, blue: 0.01)]
-                            : [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
-                        let strokeColor: Color = isStereo ? .brightAmber : .brightBlue
+                    let activeMode = vm.workspaceMode
+                    let isStereo = activeMode == .stereoRestore
+                    let isEditSelected = !isLibrary
+                    let editIconName = isStereo ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
+                    let editGradientColors: [Color] = isStereo
+                        ? [Color(red: 0.82, green: 0.46, blue: 0.04), Color(red: 0.60, green: 0.28, blue: 0.01)]
+                        : [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
+                    let editStrokeColor: Color = isStereo ? .brightAmber : .brightBlue
 
-                        modeCapsuleButton(
-                            title: String(localized: String.LocalizationValue(mode.rawValue)),
-                            iconName: iconName,
-                            isSelected: isSelected,
-                            gradientColors: gradientColors,
-                            strokeColor: strokeColor
-                        ) {
-                            guard !isSelected else { return }
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                vm.enterEditMode(targetWorkspaceMode: mode)
-                            }
+                    modeCapsuleButton(
+                        title: String(localized: String.LocalizationValue(activeMode.rawValue)),
+                        iconName: editIconName,
+                        isSelected: isEditSelected,
+                        gradientColors: editGradientColors,
+                        strokeColor: editStrokeColor
+                    ) {
+                        guard !isEditSelected else { return }
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            vm.enterEditMode()
                         }
                     }
                 }
@@ -1038,13 +957,13 @@ struct ContentView: View {
     }
 
     private var topBeforeAfterButton: some View {
-        let canCompare = vm.hasLoadedImages && vm.hasActiveVintageRestoration
+        let canCompare = vm.hasLoadedImages && (vm.hasActiveVintageRestoration || vm.hasActiveColorization)
         let isBefore = vm.isShowingBeforeRestoration && canCompare
         return Button {
             vm.isShowingBeforeRestoration.toggle()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: isBefore ? "eye.slash" : "circle.lefthalf.filled")
+                Image(systemName: isBefore ? "eye.slash" : "rectangle.lefthalf.inset.filled")
                     .font(.system(size: 11, weight: .semibold))
                 Text(isBefore ? LocalizedStringKey("Before (Original)") : LocalizedStringKey("Compare Before"))
                     .appSystemFont(size: 11, weight: .semibold)
@@ -1791,8 +1710,8 @@ struct ContentView: View {
                                 if vm.workspaceMode == .convert2DTo3D || vm.isVideoLoaded {
                                     depth2D3DConversionSection
                                 } else {
-                                    basicRecipeDisclosure
                                     stereoWindowSection
+                                    basicRecipeDisclosure
                                 }
                             }
                             .id("tab_top_0")
@@ -2658,7 +2577,7 @@ struct ContentView: View {
         InspectorAccordionSection(
             title: "STEREO WINDOW",
             accentColor: .brightAmber,
-            shortcutHint: "⌥⌘2",
+            shortcutHint: "⌥⌘1",
             summary: vm.isAligned ? String(format: String(localized: "Auto: %.1f px"), vm.autoOptimalShiftX) : nil,
             borderColor: Color.brightAmber.opacity(vm.isAligned ? 0.35 : 0.14),
             isExpanded: $vm.isWindowSectionExpanded
@@ -2782,11 +2701,11 @@ struct ContentView: View {
         return InspectorAccordionSection(
             title: "STEREOVIEW CARD MOUNT",
             accentColor: .brightBlue,
-            shortcutHint: "⌥⌘3",
-            summary: !vm.isCardMountSectionExpanded ? String(localized: String.LocalizationValue(vm.cardMountPreset.rawValue)) : nil,
+            shortcutHint: "⌥⌘2",
+            summary: nil,
             borderColor: isCardActive ? Color.brightBlue.opacity(0.42) : Color.white.opacity(0.14),
             hasPendingChanges: vm.hasPendingCardMountChanges,
-            isExpanded: $vm.isCardMountSectionExpanded
+            isExpanded: .constant(true)
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if !isCardActive {
@@ -2872,6 +2791,7 @@ struct ContentView: View {
                         }
                         .labelsHidden()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Center Division")
@@ -2884,14 +2804,15 @@ struct ContentView: View {
                         }
                         .labelsHidden()
                     }
-
-                    Toggle("余白幅を統一（枠にフィット / Aspect Fill）", isOn: $vm.cardUniformSlotFill)
-                        .appSystemFont(size: 11.5)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(.brightBlue)
-                        .disabled(vm.isProcessing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+
+                Toggle("Uniform Margin Width (Aspect Fill)", isOn: $vm.cardUniformSlotFill)
+                    .appSystemFont(size: 11.5)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(.brightBlue)
+                    .disabled(vm.isProcessing)
 
                 Divider().opacity(0.3)
 
@@ -2920,15 +2841,24 @@ struct ContentView: View {
                     .labelsHidden()
 
                     if vm.cardTextMode == .ocrAuto || vm.cardTextMode == .manualTypeset {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Top No.")
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
                                 TextField(LocalizedStringKey("Top No."), text: $vm.cardTopCenterText)
                                     .textFieldStyle(.roundedBorder)
                                     .controlSize(.small)
-                                    .frame(width: 68)
-                                TextField(LocalizedStringKey("Bottom Title / Caption"), text: $vm.cardBottomCaption)
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Bottom Title / Caption")
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
+                                TextField(LocalizedStringKey("Bottom Title / Caption"), text: $vm.cardBottomCaption, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
                                     .controlSize(.small)
+                                    .lineLimit(2...4)
                             }
 
                             Toggle("Use Filename When Title Is Empty", isOn: $vm.cardUseFilenameAsCaption)
@@ -2937,13 +2867,24 @@ struct ContentView: View {
                                 .controlSize(.mini)
                                 .tint(.brightBlue)
 
-                            HStack(spacing: 6) {
-                                TextField(LocalizedStringKey("Left Margin (Upward)"), text: $vm.cardLeftMarginText)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Left Margin (Upward)")
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
+                                TextField(LocalizedStringKey("Left Margin (Upward)"), text: $vm.cardLeftMarginText, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
                                     .controlSize(.small)
-                                TextField(LocalizedStringKey("Right Margin (Downward)"), text: $vm.cardRightMarginText)
+                                    .lineLimit(1...3)
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Right Margin (Downward)")
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
+                                TextField(LocalizedStringKey("Right Margin (Downward)"), text: $vm.cardRightMarginText, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
                                     .controlSize(.small)
+                                    .lineLimit(1...3)
                             }
                         }
                         .padding(.top, 2)
@@ -2987,11 +2928,11 @@ struct ContentView: View {
         InspectorAccordionSection(
             title: "VINTAGE PHOTO RESTORATION",
             accentColor: .brightPink,
-            shortcutHint: "⌥⌘4",
-            summary: !vm.isRestorationSectionExpanded ? vintageRestorationSummaryText : nil,
+            shortcutHint: "⌥⌘3",
+            summary: nil,
             borderColor: (vm.hasActiveVintageRestoration || vm.effectiveRemoveUnilateralNoise) ? Color.brightPink.opacity(0.42) : Color.white.opacity(0.14),
             hasPendingChanges: vm.hasPendingRestorationChanges,
-            isExpanded: $vm.isRestorationSectionExpanded
+            isExpanded: .constant(true)
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Enable Vintage & Noise Restoration", isOn: $vm.isRestorationEnabled)
@@ -3039,24 +2980,6 @@ struct ContentView: View {
                         .customTooltip(String(localized: "Reset Vintage Restoration"))
                     }
 
-                    Toggle(isOn: Binding(
-                        get: { vm.isNegativeInverted },
-                        set: { newVal in
-                            if newVal != vm.isNegativeInverted {
-                                vm.toggleNegativeInvert()
-                            }
-                        }
-                    )) {
-                        Text((Locale.preferredLanguages.first?.hasPrefix("ja") ?? true)
-                             ? "ネガポジ反転 (ガラス乾板・フィルム用)"
-                             : "Invert Negative (Glass Plate / Film)")
-                            .appSystemFont(size: 11.5)
-                    }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(.brightPurple)
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
-
                     Toggle("Remove Unilateral Noise & Dust", isOn: $vm.removeUnilateralNoise)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
@@ -3064,7 +2987,7 @@ struct ContentView: View {
                         .tint(.brightPink)
                         .disabled(vm.isProcessing)
 
-                    Toggle("赤いスタンプ自動除去 (ステレオ修復・試作)", isOn: $vm.removeRedStamp)
+                    Toggle("Auto-Remove Red Stamps (Stereo Restore · Beta)", isOn: $vm.removeRedStamp)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
                         .controlSize(.small)
@@ -3183,6 +3106,11 @@ struct ContentView: View {
                         })
                             .tint(.brightPink)
                             .disabled(vm.restorationDeblurStrength <= 0.05 || vm.isProcessing)
+                        if vm.restorationDeblurStrength <= 0.05 {
+                            Text(LocalizedStringKey("Active when Optical Deblur > 0%"))
+                                .appSystemFont(size: 9.5)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     .opacity(vm.restorationDeblurStrength > 0.05 ? 1.0 : 0.45)
 
@@ -3195,20 +3123,15 @@ struct ContentView: View {
                         .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPink, isPending: vm.hasPendingRestorationChanges))
                         .disabled(!vm.hasLoadedImages || vm.isProcessing)
                     }
-
-                    Toggle("Show Original (Before Restore)", isOn: $vm.isShowingBeforeRestoration)
-                        .appSystemFont(size: 11.5)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(.brightPink)
-                        .disabled(!vm.hasLoadedImages || !vm.hasActiveVintageRestoration)
-
-                    Toggle("Keep Restoration Recipe Across Images", isOn: $settings.keepRecipeAcrossImages)
-                        .appSystemFont(size: 11.5)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(.brightPink)
                 }
+                .disabled(!vm.isRestorationEnabled)
+                .opacity(vm.isRestorationEnabled ? 1.0 : 0.45)
+
+                Toggle("Keep Restoration Recipe Across Images", isOn: $settings.keepRecipeAcrossImages)
+                    .appSystemFont(size: 11.5)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(.brightPink)
             }
         }
     }
@@ -3217,16 +3140,16 @@ struct ContentView: View {
 
     private var colorizationSection: some View {
         let accent = Color(red: 0.20, green: 0.85, blue: 0.98)
+        let isColorizeOff = (vm.restorationColorizationMode == .off)
+        let canApplyOrClearColorize = vm.hasLoadedImages && !vm.isProcessing && (!isColorizeOff || vm.hasActiveColorization)
         return InspectorAccordionSection(
             title: "COLORIZATION & HAND-TINT",
             accentColor: accent,
-            shortcutHint: "⌥⌘5",
-            summary: !vm.isColorizationSectionExpanded
-                ? String(localized: String.LocalizationValue(vm.restorationColorizationMode.rawValue))
-                : nil,
+            shortcutHint: "⌥⌘4",
+            summary: nil,
             borderColor: vm.hasActiveColorization ? accent.opacity(0.42) : Color.white.opacity(0.14),
             hasPendingChanges: vm.hasPendingColorizationChanges,
-            isExpanded: $vm.isColorizationSectionExpanded
+            isExpanded: .constant(true)
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -3247,65 +3170,70 @@ struct ContentView: View {
                     }
                 }
 
-                // 3点セット: Color Intensity (%)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Color Intensity (%)")
-                            .appSystemFont(size: 11.5, weight: .semibold)
-                        Spacer()
-                        ResetButton(isModified: abs(vm.restorationColorStrength - 20.0) > 0.5) {
-                            vm.restorationColorStrength = 20.0
+                VStack(alignment: .leading, spacing: 12) {
+                    // 3点セット: Color Intensity (%)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Color Intensity (%)")
+                                .appSystemFont(size: 11.5, weight: .semibold)
+                            Spacer()
+                            ResetButton(isModified: abs(vm.restorationColorStrength - 20.0) > 0.5) {
+                                vm.restorationColorStrength = 20.0
+                            }
+                            .disabled(isColorizeOff || vm.isProcessing)
+                            NumericInput(
+                                value: $vm.restorationColorStrength,
+                                range: 0.0...100.0,
+                                format: "%.0f"
+                            )
+                            .disabled(isColorizeOff || vm.isProcessing)
                         }
-                        .disabled(vm.isProcessing)
-                        NumericInput(
-                            value: $vm.restorationColorStrength,
-                            range: 0.0...100.0,
-                            format: "%.0f"
-                        )
-                        .disabled(vm.isProcessing)
+                        Slider(value: $vm.restorationColorStrength, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Color Strength")) } else { vm.endRecipeSliderUndo() }
+                        })
+                            .tint(accent)
+                            .disabled(isColorizeOff || vm.isProcessing)
                     }
-                    Slider(value: $vm.restorationColorStrength, in: 0.0...100.0, onEditingChanged: { editing in
-                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Color Strength")) } else { vm.endRecipeSliderUndo() }
-                    })
-                        .tint(accent)
-                        .disabled(vm.isProcessing)
-                }
 
-                // 3点セット: Tint Warmth (%)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Tint Warmth (%)")
-                            .appSystemFont(size: 11.5, weight: .semibold)
-                        Spacer()
-                        ResetButton(isModified: abs(vm.restorationPaperWarmth - 30.0) > 0.5) {
-                            vm.restorationPaperWarmth = 30.0
+                    // 3点セット: Tint Warmth (%)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Tint Warmth (%)")
+                                .appSystemFont(size: 11.5, weight: .semibold)
+                            Spacer()
+                            ResetButton(isModified: abs(vm.restorationPaperWarmth - 30.0) > 0.5) {
+                                vm.restorationPaperWarmth = 30.0
+                            }
+                            .disabled(isColorizeOff || vm.isProcessing)
+                            NumericInput(
+                                value: $vm.restorationPaperWarmth,
+                                range: 0.0...100.0,
+                                format: "%.0f"
+                            )
+                            .disabled(isColorizeOff || vm.isProcessing)
                         }
-                        .disabled(vm.isProcessing)
-                        NumericInput(
-                            value: $vm.restorationPaperWarmth,
-                            range: 0.0...100.0,
-                            format: "%.0f"
-                        )
-                        .disabled(vm.isProcessing)
+                        Slider(value: $vm.restorationPaperWarmth, in: 0.0...100.0, onEditingChanged: { editing in
+                            if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Paper Warmth")) } else { vm.endRecipeSliderUndo() }
+                        })
+                            .tint(accent)
+                            .disabled(isColorizeOff || vm.isProcessing)
                     }
-                    Slider(value: $vm.restorationPaperWarmth, in: 0.0...100.0, onEditingChanged: { editing in
-                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Paper Warmth")) } else { vm.endRecipeSliderUndo() }
-                    })
-                        .tint(accent)
-                        .disabled(vm.isProcessing)
                 }
+                .disabled(isColorizeOff)
+                .opacity(isColorizeOff ? 0.45 : 1.0)
 
                 HStack(spacing: 8) {
                     Button {
                         vm.applyColorization()
                     } label: {
                         Label(
-                            vm.restorationColorizationMode == .off && vm.hasActiveColorization ? LocalizedStringKey("Clear Colorization") : LocalizedStringKey("Apply Colorization"),
+                            isColorizeOff && vm.hasActiveColorization ? LocalizedStringKey("Clear Colorization") : LocalizedStringKey("Apply Colorization"),
                             systemImage: "paintpalette.fill"
                         )
                     }
                     .buttonStyle(InspectorActionButtonStyle(accentColor: accent, isPending: vm.hasPendingColorizationChanges))
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                    .disabled(!canApplyOrClearColorize)
+                    .opacity(canApplyOrClearColorize ? 1.0 : 0.45)
 
                     Button {
                         vm.resetColorization()
@@ -3315,16 +3243,9 @@ struct ContentView: View {
                             .padding(.vertical, 3)
                     }
                     .buttonStyle(.bordered)
-                    .disabled((!vm.hasActiveColorization && vm.restorationColorizationMode == .off) || vm.isProcessing)
+                    .disabled((!vm.hasActiveColorization && isColorizeOff) || vm.isProcessing)
                     .customTooltip(String(localized: "Reset Colorization"))
                 }
-
-                Toggle("Show Original (Before Restore)", isOn: $vm.isShowingBeforeRestoration)
-                    .appSystemFont(size: 11.5)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(accent)
-                    .disabled(!vm.hasLoadedImages || !vm.hasActiveVintageRestoration)
             }
         }
     }
@@ -3518,30 +3439,42 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionHeader(title: "STEREO COLOR & RESTORE", color: .brightPink)
 
-                    Picker("Auto Color Match", selection: $vm.autoColorMode) {
-                        ForEach(StereoAutoColorMode.allCases) { mode in
-                            Text(LocalizedStringKey(mode == .off ? "Off" : (mode == .left ? "Left Ref" : "Right Ref"))).tag(mode)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Auto-Align Color Reference")
+                            .appSystemFont(size: 10.5, weight: .semibold)
+                            .foregroundColor(.secondary)
+
+                        Picker("Auto Color Match", selection: $vm.autoColorMode) {
+                            ForEach(StereoAutoColorMode.allCases) { mode in
+                                Text(LocalizedStringKey(mode == .off ? "Off" : (mode == .left ? "Left Ref" : "Right Ref"))).tag(mode)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
 
-                    HStack(spacing: 8) {
-                        Button("Match Left") {
-                            vm.applyAutoColor(leftReference: true)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Apply Now to Current Image")
+                            .appSystemFont(size: 10.5, weight: .semibold)
+                            .foregroundColor(.secondary)
 
-                        Button("Match Right") {
-                            vm.applyAutoColor(leftReference: false)
+                        HStack(spacing: 8) {
+                            Button("Match Left") {
+                                vm.applyAutoColor(leftReference: true)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!vm.hasLoadedImages || vm.isProcessing)
+
+                            Button("Match Right") {
+                                vm.applyAutoColor(leftReference: false)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!vm.hasLoadedImages || vm.isProcessing)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .disabled(!vm.hasLoadedImages || vm.isProcessing)
                     }
                 }
 
@@ -3854,66 +3787,74 @@ struct ContentView: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                Button {
-                    vm.quickExportToWorkspaceOutput()
-                } label: {
-                    Label("Quick Export", systemImage: "bolt.fill")
-                        .appSystemFont(size: 11.5, weight: .bold)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(StereoTintedButtonStyle(accent: .palestineGreen, fullWidth: true))
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
-                .customTooltip(String(localized: "Quick Export to Output Folder") + " (⇧⌘E)")
-
-                if vm.isBatchRunning {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
-                        vm.cancelBatchProcessing()
+                        vm.quickExportToWorkspaceOutput()
                     } label: {
-                        Label("Cancel", systemImage: "xmark.circle.fill")
+                        Label("Quick Export", systemImage: "bolt.fill")
                             .appSystemFont(size: 11.5, weight: .bold)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                     }
-                    .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, fullWidth: true))
-                } else {
-                    FooterBatchActionButton(vm: vm, store: vm.browserStore)
-                }
+                    .buttonStyle(StereoTintedButtonStyle(accent: .palestineGreen, fullWidth: true))
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Quick Export to Output Folder") + " (⇧⌘E)")
 
-                Button {
-                    vm.exportImage()
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
-                .customTooltip(String(localized: "Export Image...") + " (⌘E)")
-
-                SpatialDeliveryMenuButton(
-                    isEnabled: (vm.hasLoadedImages || vm.browserStore.selectedBatchCount > 0 || vm.isVideoLoaded) && !vm.isProcessing && !vm.isBatchRunning && !vm.isExportingVideo,
-                    prepareItems: {
-                        if vm.isVideoLoaded {
-                            return try await vm.prepareVideoForDelivery()
-                        } else {
-                            return try await vm.prepareSelectedLayoutForDelivery()
+                    if vm.isBatchRunning {
+                        Button {
+                            vm.cancelBatchProcessing()
+                        } label: {
+                            Label("Cancel", systemImage: "xmark.circle.fill")
+                                .appSystemFont(size: 11.5, weight: .bold)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
                         }
-                    },
-                    onStatusUpdate: { msg in
-                        vm.statusMessage = msg
+                        .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, fullWidth: true))
+                    } else {
+                        FooterBatchActionButton(vm: vm, store: vm.browserStore)
                     }
-                )
-
-                Button {
-                    vm.exportAdjustmentReport()
-                } label: {
-                    Image(systemName: "doc.text")
-                        .padding(.vertical, 7)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!vm.isAligned || vm.isBatchRunning)
-                .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
+
+                HStack(spacing: 6) {
+                    Button {
+                        vm.exportImage()
+                    } label: {
+                        Label("Save As...", systemImage: "square.and.arrow.down")
+                            .appSystemFont(size: 11, weight: .semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Export Image...") + " (⌘E)")
+
+                    SpatialDeliveryMenuButton(
+                        isEnabled: (vm.hasLoadedImages || vm.browserStore.selectedBatchCount > 0 || vm.isVideoLoaded) && !vm.isProcessing && !vm.isBatchRunning && !vm.isExportingVideo,
+                        prepareItems: {
+                            if vm.isVideoLoaded {
+                                return try await vm.prepareVideoForDelivery()
+                            } else {
+                                return try await vm.prepareSelectedLayoutForDelivery()
+                            }
+                        },
+                        onStatusUpdate: { msg in
+                            vm.statusMessage = msg
+                        }
+                    )
+
+                    Button {
+                        vm.exportAdjustmentReport()
+                    } label: {
+                        Label("Report", systemImage: "doc.text")
+                            .appSystemFont(size: 11, weight: .semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!vm.isAligned || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
+                }
             }
             }
         }
@@ -4040,25 +3981,6 @@ struct ContentView: View {
         Rectangle()
             .fill(Color.white.opacity(0.35))
             .frame(width: 1, height: 22)
-    }
-
-    private func toolbarTabButton(
-        titleKey: String,
-        systemImage: String,
-        color: Color,
-        isExpanded: Bool,
-        tooltip: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(LocalizedStringKey(titleKey), systemImage: systemImage)
-        }
-        .foregroundStyle(color)
-        .background(
-            (isExpanded && vm.isShowingInspector) ? color.opacity(0.18) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6)
-        )
-        .customTooltip(tooltip)
     }
 
     private func selectInspectorTab(_ index: Int) {

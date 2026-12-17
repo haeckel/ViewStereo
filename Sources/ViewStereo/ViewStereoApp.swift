@@ -10,7 +10,7 @@ extension AboutBrandInfo {
         badgeLetter: "V",
         subtitleKey: nil,
         engineTagline: "19th Century Stereoview Restoration & Intelligent Stereo Window Studio",
-        fallbackVersion: "0.3.5",
+        fallbackVersion: "0.3.6",
         fallbackBuild: "1",
         websiteURL: URL(string: "https://viewstereo.p-media.jp/"),
         websiteLabel: "viewstereo.p-media.jp",
@@ -197,6 +197,25 @@ struct ViewStereoApp: App {
                 .disabled(!vm.canPerformRedo || vm.isProcessing || vm.isBatchRunning)
             }
             CommandMenu("Stereo") {
+                Menu(String(localized: "Processing Mode")) {
+                    ForEach(ViewStereoWorkspaceMode.allCases) { mode in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                vm.workspaceMode = mode
+                            }
+                        } label: {
+                            if vm.workspaceMode == mode {
+                                Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
+                            } else {
+                                Text(LocalizedStringKey(mode.rawValue))
+                            }
+                        }
+                    }
+                }
+                .disabled(vm.isProcessing || vm.isBatchRunning)
+
+                Divider()
+
                 Button("Auto Align & Window") {
                     vm.runAutoAlignment()
                 }
@@ -310,6 +329,7 @@ struct ViewStereoApp: App {
 
                 Button("Toggle Basic Recipe Panel") {
                     withAnimation(.easeInOut(duration: 0.16)) {
+                        if vm.interactionMode == .library { vm.enterEditMode() }
                         if !vm.isShowingInspector { vm.isShowingInspector = true }
                         vm.selectedInspectorTab = 0
                     }
@@ -318,6 +338,7 @@ struct ViewStereoApp: App {
 
                 Button("Toggle Stereoview Card Mount Panel") {
                     withAnimation(.easeInOut(duration: 0.16)) {
+                        if vm.interactionMode == .library { vm.enterEditMode() }
                         if !vm.isShowingInspector { vm.isShowingInspector = true }
                         vm.selectedInspectorTab = 1
                     }
@@ -326,6 +347,7 @@ struct ViewStereoApp: App {
 
                 Button("Toggle Vintage Restoration Panel") {
                     withAnimation(.easeInOut(duration: 0.16)) {
+                        if vm.interactionMode == .library { vm.enterEditMode() }
                         if !vm.isShowingInspector { vm.isShowingInspector = true }
                         vm.selectedInspectorTab = 2
                     }
@@ -334,6 +356,7 @@ struct ViewStereoApp: App {
 
                 Button("Toggle Colorization Panel") {
                     withAnimation(.easeInOut(duration: 0.16)) {
+                        if vm.interactionMode == .library { vm.enterEditMode() }
                         if !vm.isShowingInspector { vm.isShowingInspector = true }
                         vm.selectedInspectorTab = 3
                     }
@@ -342,6 +365,7 @@ struct ViewStereoApp: App {
 
                 Button("Toggle Export Panel") {
                     withAnimation(.easeInOut(duration: 0.16)) {
+                        if vm.interactionMode == .library { vm.enterEditMode() }
                         if !vm.isShowingInspector { vm.isShowingInspector = true }
                         vm.selectedInspectorTab = 4
                     }

@@ -75,13 +75,56 @@ private struct BrowserHeaderView: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.brightAmber)
+                    .foregroundColor(vm.workspaceMode == .stereoRestore ? .brightAmber : .brightBlue)
 
                 Text(store.displayTitle ?? String(localized: "No Folder Open"))
                     .appSystemFont(size: 12.5, weight: .bold)
                     .foregroundColor(store.rootFolder == nil ? .secondary : .white)
                     .lineLimit(1)
                     .truncationMode(.middle)
+
+                if store.rootFolder != nil {
+                    Menu {
+                        ForEach(ViewStereoWorkspaceMode.allCases) { mode in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    vm.workspaceMode = mode
+                                }
+                            } label: {
+                                if vm.workspaceMode == mode {
+                                    Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
+                                } else {
+                                    Text(LocalizedStringKey(mode.rawValue))
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: vm.workspaceMode == .stereoRestore ? "rectangle.split.2x1.fill" : "cube.transparent.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 7.5, weight: .bold))
+                        }
+                        .foregroundColor(vm.workspaceMode == .stereoRestore ? .brightAmber : .brightBlue)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill((vm.workspaceMode == .stereoRestore ? Color.brightAmber : Color.brightBlue).opacity(0.16))
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke((vm.workspaceMode == .stereoRestore ? Color.brightAmber : Color.brightBlue).opacity(0.45), lineWidth: 0.8)
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(vm.isBatchRunning || vm.isProcessing)
+                    .overlay(
+                        FloatingButtonTooltipOverlay(text: String(localized: "Switch Processing Mode"))
+                    )
+                }
 
                 if store.isScanning {
                     ProgressView()
@@ -533,16 +576,18 @@ private struct BrowserBottomActionBar: View {
                     HStack(spacing: 6) {
                         Image(systemName: "wand.and.stars")
                         Text(batchCount > 0
-                             ? "選択項目を一括自動復元 (\(batchCount)件)"
-                             : "フォルダ全件を一括自動復元")
+                             ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
+                             : String(localized: "Auto-Restore All in Folder"))
                             .appSystemFont(size: 11.5, weight: .bold)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                 }
                 .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
-                .help("未検証画像の初期整準・OCR・プレビューキャッシュを作成します（手動で調整・保存済みの設定は保持されます）")
                 .disabled(vm.isRunningInitialVerification || vm.isProcessing)
+                .overlay(
+                    FloatingButtonTooltipOverlay(text: String(localized: "Auto-Restore Tooltip"))
+                )
             }
 
             if vm.isBatchRunning {
@@ -567,7 +612,7 @@ private struct BrowserBottomActionBar: View {
                         vm.startBatchProcessingFromBrowser()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: is2D3D ? "cube.transparent.fill" : "play.fill")
+                            Image(systemName: is2D3D ? "cube.transparent.fill" : "square.and.arrow.up.fill")
                             Text(batchButtonTitle(itemCount: batchCount, selectionCount: selectedCount))
                                 .appSystemFont(size: 11.5, weight: .bold)
                                 .lineLimit(1)
@@ -576,6 +621,13 @@ private struct BrowserBottomActionBar: View {
                     }
                     .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, compact: true, fullWidth: true))
                     .disabled(isBatchDisabled)
+                    .overlay(
+                        FloatingButtonTooltipOverlay(
+                            text: is2D3D
+                                ? String(localized: "Batch 2D→3D Tooltip")
+                                : String(localized: "Batch Export Tooltip")
+                        )
+                    )
                 }
             }
             if vm.workspaceRootFolder != nil {
@@ -739,5 +791,149 @@ private struct BrowserBottomActionBar: View {
             return String(format: String(localized: "Batch Folder (%lld)"), Int64(itemCount))
         }
         return String(format: String(localized: "Batch Selected (%lld)"), Int64(itemCount))
+    }
+}
+
+/// カスタムボタンスタイルや `.clipped()` 配下でも確実にホバーツールチップを表示する AppKit オーバーレイ
+/// （`hitTest` を透過しつつ `NSTrackingArea` でホバーを検知し、非アクティブなフローティング `NSPanel` を表示）
+private struct FloatingButtonTooltipOverlay: NSViewRepresentable {
+    let text: String
+    var delay: TimeInterval = 0.5
+
+    func makeNSView(context: Context) -> TooltipTrackingNSView {
+        let view = TooltipTrackingNSView()
+        view.tooltipText = text
+        view.hoverDelay = delay
+        return view
+    }
+
+    func updateNSView(_ nsView: TooltipTrackingNSView, context: Context) {
+        nsView.tooltipText = text
+        nsView.hoverDelay = delay
+    }
+
+    final class TooltipTrackingNSView: NSView {
+        var tooltipText: String = ""
+        var hoverDelay: TimeInterval = 0.5
+
+        private var trackingArea: NSTrackingArea?
+        private var hoverTimer: Timer?
+        private var tooltipPanel: NSPanel?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            return nil
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+            }
+            let options: NSTrackingArea.Options = [
+                .mouseEnteredAndExited,
+                .activeInActiveApp,
+                .inVisibleRect
+            ]
+            let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            super.mouseEntered(with: event)
+            scheduleShow()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            super.mouseExited(with: event)
+            hideTooltip()
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                hideTooltip()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        deinit {
+            hoverTimer?.invalidate()
+            tooltipPanel?.orderOut(nil)
+        }
+
+        private func scheduleShow() {
+            hoverTimer?.invalidate()
+            guard !tooltipText.isEmpty else { return }
+            hoverTimer = Timer.scheduledTimer(withTimeInterval: hoverDelay, repeats: false) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.showTooltip()
+                }
+            }
+        }
+
+        private func showTooltip() {
+            guard let window = self.window, !tooltipText.isEmpty else { return }
+            hideTooltip()
+
+            let contentView = Text(tooltipText)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 260, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(nsColor: NSColor(calibratedWhite: 0.12, alpha: 0.96)))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.45), radius: 8, y: 3)
+
+            let hosting = NSHostingView(rootView: contentView)
+            let fitting = hosting.fittingSize
+            hosting.frame = NSRect(origin: .zero, size: fitting)
+
+            let rectInWindow = convert(bounds, to: nil)
+            let rectInScreen = window.convertToScreen(rectInWindow)
+
+            var originX = rectInScreen.minX
+            var originY = rectInScreen.maxY + 6
+
+            if let screenFrame = window.screen?.visibleFrame {
+                if originX + fitting.width > screenFrame.maxX - 8 {
+                    originX = max(screenFrame.minX + 8, screenFrame.maxX - fitting.width - 8)
+                }
+                if originY + fitting.height > screenFrame.maxY - 8 {
+                    originY = rectInScreen.minY - fitting.height - 6
+                }
+            }
+
+            let panel = NSPanel(
+                contentRect: NSRect(x: originX, y: originY, width: fitting.width, height: fitting.height),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = true
+            panel.level = .floating
+            panel.collectionBehavior = [.transient, .ignoresCycle]
+            panel.contentView = hosting
+            panel.orderFront(nil)
+            tooltipPanel = panel
+        }
+
+        private func hideTooltip() {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+            tooltipPanel?.orderOut(nil)
+            tooltipPanel = nil
+        }
     }
 }

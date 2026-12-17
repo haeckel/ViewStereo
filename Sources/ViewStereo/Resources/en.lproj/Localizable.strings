@@ -436,8 +436,8 @@
 "Open Selected 2 Files as L/R Pair" = "Open Selected 2 Files as L/R Pair";
 "Open 2 Selected as L/R Pair" = "Open 2 Selected as L/R Pair";
 "Batch Process Selection" = "Batch Process Selection";
-"Batch Folder (%lld)" = "Batch Folder (%lld)";
-"Batch Selected (%lld)" = "Batch Selected (%lld)";
+"Batch Folder (%lld)" = "Batch Export Folder (%lld)";
+"Batch Selected (%lld)" = "Batch Export Selected (%lld)";
 "Include Subfolders (Recursive)" = "Include Subfolders (Recursive)";
 "Batch Process Selection / Folder" = "Batch Process Selection / Folder";
 "No stereo images found in selection." = "No stereo images found in selection.";
@@ -514,9 +514,9 @@
 "EXPORT & BATCH OUTPUT" = "EXPORT & BATCH OUTPUT";
 "mode_desc_stereo_restore" = "Restores stereoview cards, SBS, and L/R pairs (automatically detects and converts mixed 2D photos to 3D).";
 "mode_desc_2d_to_3d" = "Skips stereo verification & splitting; converts all images directly as 2D photos to 3D using AI depth.";
-"Open Stereo Folder..." = "Open Stereo Folder...";
+"Open Stereo Folder..." = "Open Stereo Restore Folder...";
 "Open 2D → 3D Folder..." = "Open 2D → 3D Folder...";
-"ステレオ修復 / 2D→3D" = "Stereo / 2D→3D";
+"ステレオ修復 / 2D→3D" = "Stereo Restore / 2D→3D";
 "Batch 2D→3D This Folder" = "Batch 2D→3D This Folder";
 "Selected Photos (%lld)" = "Selected Photos (%lld)";
 "Select Output Folder" = "Select Output Folder";
@@ -667,3 +667,20 @@
 "Standard SBS" = "Standard SBS";
 "Full-SBS (Split Fit)" = "Full-SBS (Split Fit)";
 "Half-SBS (3D TV 50%)" = "Half-SBS (3D TV 50%)";
+
+/* UI Polish Step 1 */
+"Uniform Margin Width (Aspect Fill)" = "Uniform Margin Width (Aspect Fill)";
+"Auto-Remove Red Stamps (Stereo Restore · Beta)" = "Auto-Remove Red Stamps (Stereo Restore · Beta)";
+"Active when Optical Deblur > 0%" = "Active when Optical Deblur > 0%";
+"Auto-Restore Selected (%lld)" = "Pre-analyze Selected (%lld)";
+"Auto-Restore All in Folder" = "Pre-analyze Folder";
+"Auto-Restore Tooltip" = "Pre-analyze: Runs initial alignment, OCR, and preview generation only (no file export; preserves manually adjusted settings).";
+
+/* UI Polish Step 2 */
+"Batch Export Tooltip" = "Batch Export: Exports restored files in batch to the output folder.";
+"Batch 2D→3D Tooltip" = "Batch 2D→3D: Exports AI depth-converted 3D files in batch to the output folder.";
+"Switch Processing Mode" = "Switch Processing Mode (Stereo Restore ⇄ 2D → 3D)";
+"Auto-Align Color Reference" = "Auto-Align Color Reference";
+"Apply Now to Current Image" = "Apply Now to Current Image";
+"Save As..." = "Save As...";
+"Report" = "Report";
