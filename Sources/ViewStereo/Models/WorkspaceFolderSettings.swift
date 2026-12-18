@@ -230,6 +230,10 @@ enum WorkspaceFolderSettingsStore {
     }
 
     static func relativeKey(for fileURL: URL, in folder: URL) -> String? {
+        if let origin = ViewMasterReelProcessor.origin(forExtractedURL: fileURL),
+           let logical = origin.logicalRelativeKey(in: folder) {
+            return logical
+        }
         let stdFolderPath = folder.standardizedFileURL.path
         let stdFilePath = fileURL.standardizedFileURL.path
         let prefix = stdFolderPath.hasSuffix("/") ? stdFolderPath : stdFolderPath + "/"
@@ -589,5 +593,74 @@ enum WorkspaceFolderSettingsStore {
         }
 
         return (url, doc.items.count)
+    }
+}
+
+/// View-Master リール単位の手動オーバーライド（裏表反転・Scene 1 シフト・誤検出解除・微調整）の永続化ストア
+enum ViewMasterReelOverrideStore {
+    private static let filename = "ViewStereo_ViewMasterOverrides.json"
+    private static let lock = NSLock()
+
+    private struct Document: Codable {
+        var version: Int = 1
+        var updatedAt: Date
+        var overrides: [String: ViewMasterReelOverride] // key: 元ファイルのファイル名 (lastPathComponent)
+    }
+
+    private static func storeFileURL(for directory: URL) -> URL {
+        let lib = ViewStereoLibraryManager.shared
+        if lib.useCentralLibrary {
+            return lib.settingsDirectory(for: directory).appendingPathComponent(filename, isDirectory: false)
+        }
+        return directory.standardizedFileURL.appendingPathComponent(filename, isDirectory: false)
+    }
+
+    static func loadAll(in directory: URL) -> [String: ViewMasterReelOverride] {
+        lock.lock()
+        defer { lock.unlock() }
+        let url = storeFileURL(for: directory)
+        guard let data = try? Data(contentsOf: url) else { return [:] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(Document.self, from: data).overrides) ?? [:]
+    }
+
+    static func override(for fileURL: URL) -> ViewMasterReelOverride? {
+        let dir = fileURL.deletingLastPathComponent()
+        let key = fileURL.lastPathComponent
+        return loadAll(in: dir)[key]
+    }
+
+    static func save(_ override: ViewMasterReelOverride?, for fileURL: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        let dir = fileURL.deletingLastPathComponent()
+        let key = fileURL.lastPathComponent
+        let url = storeFileURL(for: dir)
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var map = (try? Data(contentsOf: url))
+            .flatMap { try? decoder.decode(Document.self, from: $0).overrides } ?? [:]
+
+        if let ov = override, !ov.isIdentity {
+            map[key] = ov
+        } else {
+            map.removeValue(forKey: key)
+        }
+
+        let fm = FileManager.default
+        if map.isEmpty {
+            try? fm.removeItem(at: url)
+            return
+        }
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let doc = Document(version: 1, updatedAt: Date(), overrides: map)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(doc) {
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 }

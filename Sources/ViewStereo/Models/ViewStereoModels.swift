@@ -343,14 +343,38 @@ struct BatchCompletionSummary: Equatable {
 
 /// バッチ処理・ブラウザ対象アイテム
 struct StereoBatchItem: Identifiable, Sendable {
-    var id: String { leftURL.path + (rightURL?.path ?? "") }
+    var id: String {
+        if let origin = reelOrigin {
+            return "\(origin.sourceURL.standardizedFileURL.path)#vm=r\(origin.reelIndex + 1)p\(origin.pairIndex + 1)"
+        }
+        return leftURL.path + (rightURL?.path ?? "")
+    }
     let baseName: String
     let displayLabel: String
     let leftURL: URL
     let rightURL: URL? // nil の場合は SBS 単体画像または動画
+    let reelOrigin: ViewMasterReelOrigin?
+
+    init(
+        baseName: String,
+        displayLabel: String,
+        leftURL: URL,
+        rightURL: URL?,
+        reelOrigin: ViewMasterReelOrigin? = nil
+    ) {
+        self.baseName = baseName
+        self.displayLabel = displayLabel
+        self.leftURL = leftURL
+        self.rightURL = rightURL
+        self.reelOrigin = reelOrigin
+    }
 
     var isVideo: Bool {
         rightURL == nil && WorkspaceScanner.supportedVideoExtensions.contains(leftURL.pathExtension.lowercased())
+    }
+
+    var isViewMasterScene: Bool {
+        reelOrigin != nil || ViewMasterReelProcessor.isViewMasterExtractedURL(leftURL)
     }
 }
 
@@ -2300,17 +2324,15 @@ final class ViewStereoViewModel: ObservableObject {
 
     // MARK: - Image Loading (EXIF Orientation Normalized)
 
-    nonisolated private static let supportedImageExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "tif", "tiff", "bmp", "heic",
-        "mpo", "webp",
-        "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw", "raw"
-    ]
+    nonisolated private static let supportedImageExtensions: Set<String> = WorkspaceScanner.supportedImageExtensions
 
     func openImagesPanel() {
         let panel = NSOpenPanel()
         var types: [UTType] = [.jpeg, .png, .tiff, .bmp, .heic, .webP, .rawImage, .mpeg4Movie, .quickTimeMovie, .movie]
-        if let mpoType = UTType(filenameExtension: "mpo") {
-            types.append(mpoType)
+        for ext in ["mpo", "avif", "heif", "jxl"] {
+            if let t = UTType(filenameExtension: ext) {
+                types.append(t)
+            }
         }
         panel.allowedContentTypes = types
         panel.allowsMultipleSelection = true
@@ -2444,23 +2466,57 @@ final class ViewStereoViewModel: ObservableObject {
             return
         }
 
-        // 5. 画像ファイル（複数 / ペア / 単一）
+        // 5. 画像ファイル（複数 / ペア / 単一 / View-Master リール）
         let filtered = urls.filter { Self.supportedImageExtensions.contains($0.pathExtension.lowercased()) }
+        let vmCacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
+        let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
+
         if filtered.count >= 3 || (interactionMode == .edit && workspaceMode == .convert2DTo3D && filtered.count >= 2) {
             setVirtualWorkspaceSelection(urls: filtered)
-        } else if filtered.count >= 2 {
-            syncWorkspaceRootIfNeeded(for: filtered[0])
-            if interactionMode == .library {
-                loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1], isVideo: false)
+        } else if filtered.count == 2 {
+            // 2 枚選択時でも View-Master リールが含まれる場合は L/R ペア誤処理を回避し仮想ワークスペースへ展開
+            let containsReel = filtered.contains { url in
+                let ov = ViewMasterReelOverrideStore.override(for: url)
+                return ov?.disabled != true && !ViewMasterReelProcessor.detectReelsFast(fileURL: url, allowMultiReel: allowMultiReel).isEmpty
+            }
+            if containsReel {
+                setVirtualWorkspaceSelection(urls: filtered)
             } else {
-                loadSeparateImages(left: filtered[0], right: filtered[1])
+                syncWorkspaceRootIfNeeded(for: filtered[0])
+                if interactionMode == .library {
+                    loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1], isVideo: false)
+                } else {
+                    loadSeparateImages(left: filtered[0], right: filtered[1])
+                }
             }
         } else if let single = filtered.first {
-            syncWorkspaceRootIfNeeded(for: single)
-            if interactionMode == .library {
-                loadOriginalSourceForLibrary(left: single, right: nil, isVideo: false)
+            let ov = ViewMasterReelOverrideStore.override(for: single)
+            if ov?.disabled != true,
+               let expandedReels = ViewMasterReelProcessor.expandReels(
+                   fileURL: single,
+                   cacheRoot: vmCacheRoot,
+                   allowMultiReel: allowMultiReel,
+                   override: ov
+               ),
+               let firstSceneURL = expandedReels.first?.pairs.first?.url {
+                // 単一 View-Master リールを開いた場合は元円盤ではなく Scene 1 を開き、一時ファイルなら仮想ワークスペース化
+                if isTemporaryLocation(single) {
+                    setVirtualWorkspaceSelection(urls: [single])
+                } else {
+                    syncWorkspaceRootIfNeeded(for: single)
+                    if interactionMode == .library {
+                        loadOriginalSourceForLibrary(left: firstSceneURL, right: nil, isVideo: false)
+                    } else {
+                        loadSingleSBSImage(url: firstSceneURL)
+                    }
+                }
             } else {
-                loadSingleSBSImage(url: single)
+                syncWorkspaceRootIfNeeded(for: single)
+                if interactionMode == .library {
+                    loadOriginalSourceForLibrary(left: single, right: nil, isVideo: false)
+                } else {
+                    loadSingleSBSImage(url: single)
+                }
             }
         }
     }
@@ -2617,9 +2673,11 @@ final class ViewStereoViewModel: ObservableObject {
                     )
                 }
 
-                // ステレオカード台紙検出
+                // ステレオカード台紙検出（View-Master 抽出済み SBS は二重クロップ防止のためバイパス）
+                let isViewMasterSBS = ViewMasterReelProcessor.isViewMasterExtractedURL(url)
                 let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
                 if cardMode != .off,
+                   !isViewMasterSBS,
                    var card = Self.extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
                     let segReport = StereoCardSegmenter.shared.latestGateReport
                     Task { @MainActor in
@@ -8891,6 +8949,114 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
+    // MARK: - View-Master Reel Actions
+
+    /// リール親ノードの 7 シーンを選択して物語順にスライドショー再生する
+    func playViewMasterReelSlideshow(for reelNode: WorkspaceBrowserNode) {
+        guard reelNode.isReelContainer else { return }
+        browserStore.updateSelection([reelNode.id])
+        startSlideshow(scope: .selectedOnly)
+    }
+
+    /// リールの裏面スキャン補正（鏡像反転＋L/R スワップ）をトグルして再展開する
+    func toggleViewMasterBackScanned(for reelURL: URL) {
+        var ov = ViewMasterReelOverrideStore.override(for: reelURL) ?? ViewMasterReelOverride()
+        ov.isBackScanned.toggle()
+        ov.disabled = false
+        ViewMasterReelOverrideStore.save(ov, for: reelURL)
+        ViewMasterReelProcessor.invalidateMemoryCache(for: reelURL)
+        WorkspaceThumbnailCache.shared.invalidateAll()
+        refreshWorkspaceBrowser()
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        statusMessage = ov.isBackScanned
+            ? (isJa ? "裏面スキャン補正（鏡像＋L/R反転）を有効にしました: \(reelURL.lastPathComponent)" : "Enabled Back-Scanned Flip: \(reelURL.lastPathComponent)")
+            : (isJa ? "裏面スキャン補正を解除しました: \(reelURL.lastPathComponent)" : "Disabled Back-Scanned Flip: \(reelURL.lastPathComponent)")
+    }
+
+    /// リールの Scene 1 開始位置を +1 / -1 シフトして再展開する
+    func shiftViewMasterStartScene(for reelURL: URL, delta: Int) {
+        var ov = ViewMasterReelOverrideStore.override(for: reelURL) ?? ViewMasterReelOverride()
+        ov.startSceneShift = ((ov.startSceneShift + delta) % 7 + 7) % 7
+        ov.disabled = false
+        ViewMasterReelOverrideStore.save(ov, for: reelURL)
+        ViewMasterReelProcessor.invalidateMemoryCache(for: reelURL)
+        WorkspaceThumbnailCache.shared.invalidateAll()
+        refreshWorkspaceBrowser()
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        statusMessage = isJa
+            ? "Scene 1 開始位置をシフトしました（オフセット \(ov.startSceneShift)）: \(reelURL.lastPathComponent)"
+            : "Shifted Scene 1 start (offset \(ov.startSceneShift)): \(reelURL.lastPathComponent)"
+    }
+
+    /// 誤検出救済：この画像の View-Master リール自動検出を無効化し、通常画像として開く
+    func disableViewMasterReelDetection(for reelURL: URL) {
+        var ov = ViewMasterReelOverrideStore.override(for: reelURL) ?? ViewMasterReelOverride()
+        ov.disabled = true
+        ViewMasterReelOverrideStore.save(ov, for: reelURL)
+        ViewMasterReelProcessor.invalidateMemoryCache(for: reelURL)
+        refreshWorkspaceBrowser()
+        if interactionMode == .library {
+            loadOriginalSourceForLibrary(left: reelURL, right: nil, isVideo: false)
+        } else {
+            loadSingleSBSImage(url: reelURL)
+        }
+    }
+
+    /// 無効化していた View-Master リール自動検出を再有効化する
+    func reenableViewMasterReelDetection(for reelURL: URL) {
+        var ov = ViewMasterReelOverrideStore.override(for: reelURL) ?? ViewMasterReelOverride()
+        ov.disabled = false
+        ViewMasterReelOverrideStore.save(ov, for: reelURL)
+        ViewMasterReelProcessor.invalidateMemoryCache(for: reelURL)
+        refreshWorkspaceBrowser()
+    }
+
+    /// 選択したリールの全 7 ペアをユーザー指定フォルダへ明示的に書き出す
+    func exportViewMasterReelPairs(for reelURL: URL) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        panel.prompt = isJa ? "ここへ書き出し" : "Export Here"
+        panel.message = isJa
+            ? "View-Master リールの 7 ペア (SBS JPEG) の書き出し先フォルダを選択してください。"
+            : "Choose a destination folder to export the 7 View-Master stereo pairs."
+        guard panel.runModal() == .OK, let destDir = panel.url else { return }
+
+        let cacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
+        let allowMulti = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
+        let ov = ViewMasterReelOverrideStore.override(for: reelURL)
+
+        Task {
+            let exportedCount: Int = await Task.detached(priority: .userInitiated) {
+                guard let reels = ViewMasterReelProcessor.expandReels(
+                    fileURL: reelURL,
+                    cacheRoot: cacheRoot,
+                    allowMultiReel: allowMulti,
+                    override: ov
+                ) else { return 0 }
+                let fm = FileManager.default
+                var count = 0
+                for reel in reels {
+                    for pair in reel.pairs {
+                        let outURL = destDir.appendingPathComponent(pair.url.lastPathComponent)
+                        try? fm.removeItem(at: outURL)
+                        if (try? fm.copyItem(at: pair.url, to: outURL)) != nil {
+                            count += 1
+                        }
+                    }
+                }
+                return count
+            }.value
+
+            self.statusMessage = isJa
+                ? "View-Master ペアを \(exportedCount) 件書き出しました: \(destDir.lastPathComponent)"
+                : "Exported \(exportedCount) View-Master pairs to \(destDir.lastPathComponent)"
+        }
+    }
+
     func twoSelectedUnpairedFiles() -> (URL, URL)? {
         browserStore.twoSelectedUnpairedFiles()
     }
@@ -9649,8 +9815,10 @@ final class ViewStereoViewModel: ObservableObject {
             if interpretation == .force2D {
                 return (rgb, rgb, fw, fh, false, nil, true)
             }
+            let isViewMasterSBS = item.isViewMasterScene
             let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
             if cardMode != .off,
+               !isViewMasterSBS,
                var card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
                 var mountCtx = StereoCardSegmenter.shared.currentMountContext
                 let activeDewarp = dewarpParams?.normalizedForPersistence

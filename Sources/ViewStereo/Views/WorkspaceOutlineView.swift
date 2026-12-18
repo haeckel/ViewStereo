@@ -48,6 +48,12 @@ struct WorkspaceOutlineView: NSViewRepresentable {
     let onBatchSelection: () -> Void
     let onVerifySelection: () -> Void
     let onSetRootFolder: (URL) -> Void
+    var onPlayReelSlideshow: (WorkspaceBrowserNode) -> Void = { _ in }
+    var onToggleReelBackScanned: (URL) -> Void = { _ in }
+    var onShiftReelStartScene: (URL, Int) -> Void = { _, _ in }
+    var onDisableReelDetection: (URL) -> Void = { _ in }
+    var onReenableReelDetection: (URL) -> Void = { _ in }
+    var onExportReelPairs: (URL) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -239,7 +245,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         private func restoreExpansion(in outline: NSOutlineView, nodes: [WorkspaceBrowserNode]) {
             let expanded = parent.store.expandedFolderIDs
             let filterActive = !parent.store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parent.store.showWarningsOnly
-            for node in nodes where node.isDirectory {
+            for node in nodes where node.isExpandableContainer {
                 if expanded.contains(node.id) || (filterActive && !parent.store.childNodes(of: node).isEmpty) {
                     outline.expandItem(node)
                     restoreExpansion(in: outline, nodes: parent.store.childNodes(of: node))
@@ -315,6 +321,16 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                     parent.store.loadChildrenIfNeeded(for: node)
                     outline.expandItem(node)
                 }
+            } else if node.isReelContainer {
+                if outline.isItemExpanded(node) {
+                    outline.collapseItem(node)
+                } else {
+                    parent.store.expandedFolderIDs.insert(node.id)
+                    outline.expandItem(node)
+                    if let firstItem = parent.store.childNodes(of: node).first?.item, !parent.isBatchRunning() {
+                        parent.onOpenItem(firstItem)
+                    }
+                }
             } else if let item = node.item, !parent.isBatchRunning() {
                 parent.onOpenItem(item)
             }
@@ -326,7 +342,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             if item == nil {
                 return parent.store.rootNodes().count
             }
-            guard let node = item as? WorkspaceBrowserNode, node.isDirectory else { return 0 }
+            guard let node = item as? WorkspaceBrowserNode, node.isExpandableContainer else { return 0 }
             return parent.store.childNodes(of: node).count
         }
 
@@ -341,7 +357,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             guard let node = item as? WorkspaceBrowserNode else { return false }
-            return node.isDirectory
+            return node.isExpandableContainer
         }
 
         // MARK: - NSOutlineViewDelegate
@@ -357,7 +373,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
             guard let node = item as? WorkspaceBrowserNode else { return 30 }
             let scale: CGFloat = parent.isLargeText ? 1.15 : 1.0
-            if node.isDirectory {
+            if node.isExpandableContainer {
                 return 28 * scale
             }
             if parent.store.viewMode == .largeThumbnail {
@@ -367,10 +383,12 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
-            guard let node = item as? WorkspaceBrowserNode, node.isDirectory else { return false }
+            guard let node = item as? WorkspaceBrowserNode, node.isExpandableContainer else { return false }
             if !isSyncingExpansion {
                 parent.store.expandedFolderIDs.insert(node.id)
-                parent.store.loadChildrenIfNeeded(for: node)
+                if node.isDirectory {
+                    parent.store.loadChildrenIfNeeded(for: node)
+                }
             }
             return true
         }
@@ -379,7 +397,9 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             guard !isSyncingExpansion,
                   let node = notification.userInfo?["NSObject"] as? WorkspaceBrowserNode else { return }
             parent.store.expandedFolderIDs.insert(node.id)
-            parent.store.loadChildrenIfNeeded(for: node)
+            if node.isDirectory {
+                parent.store.loadChildrenIfNeeded(for: node)
+            }
         }
 
         func outlineViewItemDidCollapse(_ notification: Notification) {
@@ -403,15 +423,16 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let node = item as? WorkspaceBrowserNode else { return nil }
-            let isLargeThumb = !node.isDirectory && parent.store.viewMode == .largeThumbnail
+            let isContainer = node.isExpandableContainer
+            let isLargeThumb = !isContainer && parent.store.viewMode == .largeThumbnail
             let identifier = NSUserInterfaceItemIdentifier(
-                node.isDirectory ? "FolderCell" : (isLargeThumb ? "LargeThumbFileCell" : "CompactFileCell")
+                isContainer ? "FolderCell" : (isLargeThumb ? "LargeThumbFileCell" : "CompactFileCell")
             )
             let cell: WorkspaceOutlineCellView
             if let reused = outlineView.makeView(withIdentifier: identifier, owner: self) as? WorkspaceOutlineCellView {
                 cell = reused
             } else {
-                cell = WorkspaceOutlineCellView(mode: node.isDirectory ? .folder : (isLargeThumb ? .largeThumbnail : .compact))
+                cell = WorkspaceOutlineCellView(mode: isContainer ? .folder : (isLargeThumb ? .largeThumbnail : .compact))
                 cell.identifier = identifier
             }
 
@@ -467,6 +488,95 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 }
 
                 let revealItem = NSMenuItem(title: String(localized: "Reveal in Finder"), action: #selector(ctxReveal(_:)), keyEquivalent: "")
+                revealItem.target = self
+                revealItem.representedObject = [node.url]
+                menu.addItem(revealItem)
+                return
+            }
+
+            if node.isReelContainer {
+                let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+                let ov = ViewMasterReelOverrideStore.override(for: node.url)
+
+                let playItem = NSMenuItem(
+                    title: isJa ? "このリールをスライドショー再生 (7 シーン)" : "Play Reel Slideshow (7 Scenes)",
+                    action: #selector(ctxPlayReelSlideshow(_:)),
+                    keyEquivalent: ""
+                )
+                playItem.target = self
+                playItem.representedObject = node
+                playItem.isEnabled = !batchBusy
+                menu.addItem(playItem)
+
+                let batchItem = NSMenuItem(
+                    title: isJa ? "このリールの 7 シーンを一括処理" : "Batch Process This Reel (7 Scenes)",
+                    action: #selector(ctxBatchSelection),
+                    keyEquivalent: ""
+                )
+                batchItem.target = self
+                batchItem.isEnabled = !batchBusy
+                menu.addItem(batchItem)
+
+                let exportItem = NSMenuItem(
+                    title: isJa ? "7 ペアをフォルダへ書き出し..." : "Export All 7 Pairs to Folder...",
+                    action: #selector(ctxExportReelPairs(_:)),
+                    keyEquivalent: ""
+                )
+                exportItem.target = self
+                exportItem.representedObject = node.url
+                exportItem.isEnabled = !batchBusy
+                menu.addItem(exportItem)
+
+                menu.addItem(.separator())
+
+                let flipItem = NSMenuItem(
+                    title: isJa ? "裏面スキャン補正（鏡像反転＋L/R スワップ）" : "Back-Scanned Flip (Mirror + L/R Swap)",
+                    action: #selector(ctxToggleReelBackScanned(_:)),
+                    keyEquivalent: ""
+                )
+                flipItem.target = self
+                flipItem.representedObject = node.url
+                flipItem.state = (ov?.isBackScanned == true) ? .on : .off
+                flipItem.isEnabled = !batchBusy
+                menu.addItem(flipItem)
+
+                let shiftPlus = NSMenuItem(
+                    title: isJa ? "Scene 1 開始位置をシフト (+1)" : "Shift Start Scene (+1)",
+                    action: #selector(ctxShiftReelStartPlus(_:)),
+                    keyEquivalent: ""
+                )
+                shiftPlus.target = self
+                shiftPlus.representedObject = node.url
+                shiftPlus.isEnabled = !batchBusy
+                menu.addItem(shiftPlus)
+
+                let shiftMinus = NSMenuItem(
+                    title: isJa ? "Scene 1 開始位置をシフト (-1)" : "Shift Start Scene (-1)",
+                    action: #selector(ctxShiftReelStartMinus(_:)),
+                    keyEquivalent: ""
+                )
+                shiftMinus.target = self
+                shiftMinus.representedObject = node.url
+                shiftMinus.isEnabled = !batchBusy
+                menu.addItem(shiftMinus)
+
+                menu.addItem(.separator())
+
+                let disableItem = NSMenuItem(
+                    title: isJa ? "通常の画像として開く（リール自動検出を無効化）" : "Treat as Normal Image (Disable Reel Detection)",
+                    action: #selector(ctxDisableReelDetection(_:)),
+                    keyEquivalent: ""
+                )
+                disableItem.target = self
+                disableItem.representedObject = node.url
+                disableItem.isEnabled = !batchBusy
+                menu.addItem(disableItem)
+
+                let revealItem = NSMenuItem(
+                    title: isJa ? "元のリール画像を Finder で表示" : "Reveal Original Reel in Finder",
+                    action: #selector(ctxReveal(_:)),
+                    keyEquivalent: ""
+                )
                 revealItem.target = self
                 revealItem.representedObject = [node.url]
                 menu.addItem(revealItem)
@@ -530,12 +640,59 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
             menu.addItem(.separator())
 
-            var urls = [item.leftURL]
+            var urls = [item.reelOrigin?.sourceURL ?? item.leftURL]
             if let r = item.rightURL { urls.append(r) }
+            if item.reelOrigin == nil, ViewMasterReelOverrideStore.override(for: item.leftURL)?.disabled == true {
+                let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+                let reenable = NSMenuItem(
+                    title: isJa ? "View-Master リール検出を再有効化" : "Re-enable View-Master Reel Detection",
+                    action: #selector(ctxReenableReelDetection(_:)),
+                    keyEquivalent: ""
+                )
+                reenable.target = self
+                reenable.representedObject = item.leftURL
+                reenable.isEnabled = !batchBusy
+                menu.addItem(reenable)
+            }
             let revealItem = NSMenuItem(title: String(localized: "Reveal in Finder"), action: #selector(ctxReveal(_:)), keyEquivalent: "")
             revealItem.target = self
             revealItem.representedObject = urls
             menu.addItem(revealItem)
+        }
+
+        @objc private func ctxPlayReelSlideshow(_ sender: NSMenuItem) {
+            guard let node = sender.representedObject as? WorkspaceBrowserNode else { return }
+            parent.onPlayReelSlideshow(node)
+        }
+
+        @objc private func ctxToggleReelBackScanned(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onToggleReelBackScanned(url)
+        }
+
+        @objc private func ctxShiftReelStartPlus(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onShiftReelStartScene(url, 1)
+        }
+
+        @objc private func ctxShiftReelStartMinus(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onShiftReelStartScene(url, -1)
+        }
+
+        @objc private func ctxDisableReelDetection(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onDisableReelDetection(url)
+        }
+
+        @objc private func ctxReenableReelDetection(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onReenableReelDetection(url)
+        }
+
+        @objc private func ctxExportReelPairs(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            parent.onExportReelPairs(url)
         }
 
         @objc private func ctxOpenItem(_ sender: NSMenuItem) {
@@ -967,16 +1124,31 @@ final class WorkspaceOutlineCellView: NSTableCellView {
 
         if mode == .folder {
             titleField.font = NSFont.systemFont(ofSize: 12 * fontScale, weight: .semibold)
-            let folderColor = node.isOutputFolder
-                ? NSColor(calibratedRed: 0.0, green: 0.8, blue: 0.4, alpha: 1.0)
-                : NSColor(calibratedRed: 0.96, green: 0.66, blue: 0.18, alpha: 1.0)
-            titleField.textColor = node.isOutputFolder ? folderColor : .white
-            if let img = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil) {
-                let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
-                thumbView.image = img.withSymbolConfiguration(cfg)
-                thumbView.contentTintColor = folderColor
+            if node.isReelContainer {
+                let reelColor = NSColor(calibratedRed: 0.35, green: 0.82, blue: 0.96, alpha: 1.0)
+                titleField.textColor = .white
+                if let img = NSImage(systemSymbolName: "opticaldisc.fill", accessibilityDescription: nil) {
+                    let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+                    thumbView.image = img.withSymbolConfiguration(cfg)
+                    thumbView.contentTintColor = reelColor
+                }
+                let isFlipped = node.reelChildren.first?.item?.reelOrigin?.isBackScanned == true
+                let badgeText = isFlipped ? "\(node.reelChildren.count) · Flip" : "\(node.reelChildren.count) scenes"
+                outputBadge.configure(text: badgeText, color: reelColor, showDot: false)
+                outputBadge.isHidden = false
+            } else {
+                let folderColor = node.isOutputFolder
+                    ? NSColor(calibratedRed: 0.0, green: 0.8, blue: 0.4, alpha: 1.0)
+                    : NSColor(calibratedRed: 0.96, green: 0.66, blue: 0.18, alpha: 1.0)
+                titleField.textColor = node.isOutputFolder ? folderColor : .white
+                if let img = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil) {
+                    let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+                    thumbView.image = img.withSymbolConfiguration(cfg)
+                    thumbView.contentTintColor = folderColor
+                }
+                outputBadge.configure(text: "Output", color: NSColor(calibratedRed: 0.0, green: 0.8, blue: 0.4, alpha: 1.0), showDot: false)
+                outputBadge.isHidden = !node.isOutputFolder
             }
-            outputBadge.isHidden = !node.isOutputFolder
             activeBar.isHidden = true
             adjustedBadge.isHidden = true
             depth3DBadge.isHidden = true

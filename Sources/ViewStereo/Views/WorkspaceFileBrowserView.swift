@@ -434,6 +434,24 @@ private struct BrowserTreeContainerView: View {
                 },
                 onSetRootFolder: { folder in
                     vm.setWorkspaceRootFolder(folder)
+                },
+                onPlayReelSlideshow: { reelNode in
+                    vm.playViewMasterReelSlideshow(for: reelNode)
+                },
+                onToggleReelBackScanned: { reelURL in
+                    vm.toggleViewMasterBackScanned(for: reelURL)
+                },
+                onShiftReelStartScene: { reelURL, delta in
+                    vm.shiftViewMasterStartScene(for: reelURL, delta: delta)
+                },
+                onDisableReelDetection: { reelURL in
+                    vm.disableViewMasterReelDetection(for: reelURL)
+                },
+                onReenableReelDetection: { reelURL in
+                    vm.reenableViewMasterReelDetection(for: reelURL)
+                },
+                onExportReelPairs: { reelURL in
+                    vm.exportViewMasterReelPairs(for: reelURL)
                 }
             )
 

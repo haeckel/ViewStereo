@@ -92,7 +92,15 @@ final class WorkspaceBrowserNode: NSObject, Identifiable {
     let displayName: String
     let isDirectory: Bool
     let isOutputFolder: Bool
+    let isReelContainer: Bool
+    let reelIndex: Int
+    let reelCount: Int
+    let reelChildren: [WorkspaceBrowserNode]
     let item: StereoBatchItem?
+
+    var isExpandableContainer: Bool {
+        isDirectory || isReelContainer
+    }
 
     init(
         id: String,
@@ -100,13 +108,21 @@ final class WorkspaceBrowserNode: NSObject, Identifiable {
         displayName: String,
         isDirectory: Bool,
         isOutputFolder: Bool,
-        item: StereoBatchItem?
+        item: StereoBatchItem?,
+        isReelContainer: Bool = false,
+        reelIndex: Int = 0,
+        reelCount: Int = 1,
+        reelChildren: [WorkspaceBrowserNode] = []
     ) {
         self.id = id
         self.url = url
         self.displayName = displayName
         self.isDirectory = isDirectory
         self.isOutputFolder = isOutputFolder
+        self.isReelContainer = isReelContainer
+        self.reelIndex = reelIndex
+        self.reelCount = reelCount
+        self.reelChildren = reelChildren
         self.item = item
         super.init()
     }
@@ -230,7 +246,7 @@ final class WorkspaceThumbnailCache {
 /// フォルダ走査・L/Rペア統合・バッチ対象解決ヘルパー（1パス I/O）
 enum WorkspaceScanner {
     static let supportedImageExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "tif", "tiff", "bmp", "heic",
+        "jpg", "jpeg", "png", "tif", "tiff", "bmp", "heic", "heif", "avif", "jxl",
         "mpo", "webp",
         "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw", "raw"
     ]
@@ -263,8 +279,12 @@ enum WorkspaceScanner {
         }
 
         var dirNodes: [WorkspaceBrowserNode] = []
+        var reelNodes: [WorkspaceBrowserNode] = []
         var imageFiles: [URL] = []
         var videoFiles: [URL] = []
+        let cacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
+        let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
+        let overridesByName = ViewMasterReelOverrideStore.loadAll(in: dir)
 
         for url in contents {
             let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
@@ -286,8 +306,15 @@ enum WorkspaceScanner {
             } else if vals?.isRegularFile == true {
                 let ext = url.pathExtension.lowercased()
                 if supportedImageExtensions.contains(ext) {
-                    if let expanded = ViewMasterReelProcessor.expandReelIfNeeded(fileURL: url) {
-                        imageFiles.append(contentsOf: expanded)
+                    let ov = overridesByName[url.lastPathComponent]
+                    if ov?.disabled != true,
+                       let expandedReels = ViewMasterReelProcessor.expandReels(
+                           fileURL: url,
+                           cacheRoot: cacheRoot,
+                           allowMultiReel: allowMultiReel,
+                           override: ov
+                       ) {
+                        reelNodes.append(contentsOf: makeReelContainerNodes(from: expandedReels))
                     } else {
                         imageFiles.append(url)
                     }
@@ -302,6 +329,10 @@ enum WorkspaceScanner {
                 return !$0.isOutputFolder
             }
             return $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+        }
+
+        reelNodes.sort {
+            $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
         }
 
         imageFiles.sort {
@@ -332,7 +363,56 @@ enum WorkspaceScanner {
             )
         }
 
-        return dirNodes + fileNodes
+        return dirNodes + reelNodes + fileNodes
+    }
+
+    /// 展開済み View-Master リール群からツリー用の親コンテナノード＋7子シーンノードを構築する
+    static func makeReelContainerNodes(from expandedReels: [ViewMasterExpandedReel]) -> [WorkspaceBrowserNode] {
+        expandedReels.map { reel in
+            let baseName = reel.sourceURL.deletingPathExtension().lastPathComponent
+            let containerTitle: String = {
+                if let title = reel.reelTitle, !title.isEmpty {
+                    return reel.reelCount > 1 ? "\(title) [Reel \(reel.reelIndex + 1)]" : title
+                }
+                return reel.reelCount > 1 ? "\(baseName) [Reel \(reel.reelIndex + 1)]" : baseName
+            }()
+            let childNodes: [WorkspaceBrowserNode] = reel.pairs.map { pair in
+                let stem = pair.url.deletingPathExtension().lastPathComponent
+                let label: String
+                if let cap = pair.origin.sceneCaption, !cap.isEmpty {
+                    label = String(format: "%02d · %@", pair.origin.sceneNumber, cap)
+                } else {
+                    label = String(format: "Scene %02d", pair.origin.sceneNumber)
+                }
+                let batchItem = StereoBatchItem(
+                    baseName: stem,
+                    displayLabel: label,
+                    leftURL: pair.url,
+                    rightURL: nil,
+                    reelOrigin: pair.origin
+                )
+                return WorkspaceBrowserNode(
+                    id: "item::" + batchItem.id,
+                    url: pair.url,
+                    displayName: label,
+                    isDirectory: false,
+                    isOutputFolder: false,
+                    item: batchItem
+                )
+            }
+            return WorkspaceBrowserNode(
+                id: "reel::\(reel.sourceURL.standardizedFileURL.path)#r\(reel.reelIndex + 1)",
+                url: reel.sourceURL,
+                displayName: containerTitle,
+                isDirectory: false,
+                isOutputFolder: false,
+                item: nil,
+                isReelContainer: true,
+                reelIndex: reel.reelIndex,
+                reelCount: reel.reelCount,
+                reelChildren: childNodes
+            )
+        }
     }
 
     static func pairImageFiles(_ files: [URL], mode: StereoBatchPairingMode) -> [StereoBatchItem] {
@@ -441,7 +521,13 @@ enum WorkspaceScanner {
                 return
             }
             let nodes = scanDirectory(folder, pairingMode: pairingMode, customOutputFolder: customOutputFolder)
-            appendUnique(nodes.compactMap(\.item))
+            for node in nodes {
+                if node.isReelContainer {
+                    appendUnique(node.reelChildren.compactMap(\.item))
+                } else if let item = node.item {
+                    appendUnique([item])
+                }
+            }
 
             if includeSubfolders {
                 for node in nodes where node.isDirectory && !node.isOutputFolder {
@@ -460,6 +546,8 @@ enum WorkspaceScanner {
         for node in selectedNodes {
             if node.isDirectory {
                 scanFolder(node.url)
+            } else if node.isReelContainer {
+                appendUnique(node.reelChildren.compactMap(\.item))
             } else if let item = node.item {
                 appendUnique([item])
             }
@@ -628,8 +716,32 @@ final class WorkspaceBrowserStore: ObservableObject {
         let sortedFiles = existing.sorted {
             $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
         }
-        let batchItems = WorkspaceScanner.pairImageFiles(sortedFiles, mode: currentPairingMode)
-        let nodes = batchItems.map { item in
+        let cacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
+        let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
+
+        var reelNodes: [WorkspaceBrowserNode] = []
+        var normalFiles: [URL] = []
+        for url in sortedFiles {
+            let ov = ViewMasterReelOverrideStore.override(for: url)
+            if ov?.disabled != true,
+               let expandedReels = ViewMasterReelProcessor.expandReels(
+                   fileURL: url,
+                   cacheRoot: cacheRoot,
+                   allowMultiReel: allowMultiReel,
+                   override: ov
+               ) {
+                let containers = WorkspaceScanner.makeReelContainerNodes(from: expandedReels)
+                for c in containers {
+                    expandedFolderIDs.insert(c.id)
+                }
+                reelNodes.append(contentsOf: containers)
+            } else {
+                normalFiles.append(url)
+            }
+        }
+
+        let batchItems = WorkspaceScanner.pairImageFiles(normalFiles, mode: currentPairingMode)
+        let fileNodes = batchItems.map { item in
             WorkspaceBrowserNode(
                 id: "item::" + item.id,
                 url: item.leftURL,
@@ -639,9 +751,11 @@ final class WorkspaceBrowserStore: ObservableObject {
                 item: item
             )
         }
+        let nodes = reelNodes + fileNodes
+        let totalSceneCount = reelNodes.reduce(0) { $0 + $1.reelChildren.count } + fileNodes.count
         let key = Self.virtualRootURL.standardizedFileURL.path
         childrenCache = [key: nodes]
-        virtualTitle = String(format: String(localized: "Selected Photos (%lld)"), Int64(nodes.count))
+        virtualTitle = String(format: String(localized: "Selected Photos (%lld)"), Int64(totalSceneCount))
         rebuildNodeIndex()
         treeRevision += 1
         recomputeSelectedBatchCount()
@@ -730,6 +844,11 @@ final class WorkspaceBrowserStore: ObservableObject {
         for list in childrenCache.values {
             for n in list {
                 idx[n.id] = n
+                if n.isReelContainer {
+                    for child in n.reelChildren {
+                        idx[child.id] = child
+                    }
+                }
             }
         }
         nodesByID = idx
@@ -763,6 +882,17 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
 
     func childNodes(of folderNode: WorkspaceBrowserNode) -> [WorkspaceBrowserNode] {
+        if folderNode.isReelContainer {
+            if isFilterActive {
+                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                // 親リール名がクエリに一致していれば全 7 シーンを表示
+                if !query.isEmpty && folderNode.displayName.lowercased().contains(query) && !showWarningsOnly {
+                    return folderNode.reelChildren
+                }
+                return filterNodes(folderNode.reelChildren, query: query, warnOnly: showWarningsOnly)
+            }
+            return folderNode.reelChildren
+        }
         guard folderNode.isDirectory else { return [] }
         let path = folderNode.url.standardizedFileURL.path
         if isFilterActive {
@@ -773,14 +903,14 @@ final class WorkspaceBrowserStore: ObservableObject {
 
     /// ノードが手動調整済み（ViewStereo_Settings.json に設定が存在する）かどうかを判定する
     func isNodeAdjusted(_ node: WorkspaceBrowserNode) -> Bool {
-        guard !node.isDirectory, let root = rootFolder else { return false }
+        guard !node.isExpandableContainer, let root = rootFolder else { return false }
         guard let key = WorkspaceFolderSettingsStore.relativeKey(for: node.url, in: root) else { return false }
         return adjustedItemKeys.contains(key)
     }
 
     /// ノードの再構成モード（片目3D変換など）を返す
     func nodeReconstructionMode(_ node: WorkspaceBrowserNode) -> StereoReconstructionMode {
-        guard !node.isDirectory, let root = rootFolder else { return .trueStereo }
+        guard !node.isExpandableContainer, let root = rootFolder else { return .trueStereo }
         guard let key = WorkspaceFolderSettingsStore.relativeKey(for: node.url, in: root) else { return .trueStereo }
         return itemReconstructionModes[key] ?? .trueStereo
     }
@@ -792,6 +922,12 @@ final class WorkspaceBrowserStore: ObservableObject {
         return nodes.filter { node in
             if node.isDirectory {
                 return true
+            }
+            if node.isReelContainer {
+                if !query.isEmpty && node.displayName.lowercased().contains(query) && !warnOnly {
+                    return true
+                }
+                return !filterNodes(node.reelChildren, query: query, warnOnly: warnOnly).isEmpty
             }
             if warnOnly {
                 let st = node.item.flatMap { itemStatuses[$0.id] } ?? .idle
@@ -847,7 +983,15 @@ final class WorkspaceBrowserStore: ObservableObject {
         guard let root = rootFolder else { return nil }
         let path = root.standardizedFileURL.path
         let nodes = isFilterActive ? (filteredChildrenCache[path] ?? []) : (childrenCache[path] ?? [])
-        return nodes.first(where: { !$0.isDirectory && $0.item != nil })
+        for n in nodes {
+            if !n.isExpandableContainer && n.item != nil {
+                return n
+            }
+            if n.isReelContainer, let firstChild = childNodes(of: n).first(where: { $0.item != nil }) {
+                return firstChild
+            }
+        }
+        return nil
     }
 
     func selectAllVisibleFiles() {
@@ -855,9 +999,11 @@ final class WorkspaceBrowserStore: ObservableObject {
         var ids = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
             for n in nodes {
-                if n.isDirectory {
+                if n.isExpandableContainer {
                     if expandedFolderIDs.contains(n.id) {
                         walk(childNodes(of: n))
+                    } else if n.isReelContainer {
+                        ids.insert(n.id)
                     }
                 } else {
                     ids.insert(n.id)
@@ -893,14 +1039,23 @@ final class WorkspaceBrowserStore: ObservableObject {
             var seen = Set<String>()
             var c = 0
             for n in selected {
-                if let item = n.item, seen.insert(item.id).inserted { c += 1 }
+                if n.isReelContainer {
+                    for child in n.reelChildren {
+                        if let item = child.item, seen.insert(item.id).inserted { c += 1 }
+                    }
+                } else if let item = n.item, seen.insert(item.id).inserted {
+                    c += 1
+                }
             }
             if selectedBatchCount != c { selectedBatchCount = c }
             return
         }
         if isVirtualSelection {
             let key = Self.virtualRootURL.standardizedFileURL.path
-            let c = (childrenCache[key] ?? []).filter { $0.item != nil }.count
+            let c = (childrenCache[key] ?? []).reduce(0) { acc, n in
+                if n.isReelContainer { return acc + n.reelChildren.count }
+                return acc + (n.item != nil ? 1 : 0)
+            }
             if selectedBatchCount != c { selectedBatchCount = c }
             return
         }
@@ -912,7 +1067,10 @@ final class WorkspaceBrowserStore: ObservableObject {
                     return
                 }
                 if let cached = childrenCache[dir.standardizedFileURL.path] {
-                    let c = cached.filter { !$0.isDirectory && $0.item != nil }.count
+                    let c = cached.reduce(0) { acc, n in
+                        if n.isReelContainer { return acc + n.reelChildren.count }
+                        return acc + (!n.isDirectory && n.item != nil ? 1 : 0)
+                    }
                     if selectedBatchCount != c { selectedBatchCount = c }
                     return
                 }
@@ -942,13 +1100,23 @@ final class WorkspaceBrowserStore: ObservableObject {
 
     func resolveBatchItems() -> [StereoBatchItem] {
         if isVirtualSelection {
-            let selected = selectedNodes().compactMap(\.item)
+            var selected: [StereoBatchItem] = []
+            for n in selectedNodes() {
+                if n.isReelContainer {
+                    selected.append(contentsOf: n.reelChildren.compactMap(\.item))
+                } else if let it = n.item {
+                    selected.append(it)
+                }
+            }
             if !selected.isEmpty {
                 var seen = Set<String>()
                 return selected.filter { seen.insert($0.id).inserted }
             }
             let key = Self.virtualRootURL.standardizedFileURL.path
-            return (childrenCache[key] ?? []).compactMap(\.item)
+            return (childrenCache[key] ?? []).flatMap { n -> [StereoBatchItem] in
+                if n.isReelContainer { return n.reelChildren.compactMap(\.item) }
+                return n.item.map { [$0] } ?? []
+            }
         }
         return WorkspaceScanner.collectBatchItems(
             from: selectedNodes(),
@@ -974,7 +1142,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                     seenIDs.insert(it.id)
                     items.append(it)
                 }
-                if n.isDirectory {
+                if n.isExpandableContainer {
                     walk(childNodes(of: n))
                 }
             }

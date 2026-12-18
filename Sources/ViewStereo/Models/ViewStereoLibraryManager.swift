@@ -164,6 +164,18 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         previewsRootURL().appendingPathComponent(hash, isDirectory: true)
     }
 
+    /// View-Master リール展開キャッシュのルートディレクトリ（元フォルダを汚さず管理）
+    func viewMasterCacheRootURL() -> URL {
+        if useCentralLibrary {
+            return libraryRootURL.appendingPathComponent("ViewMasterCache", isDirectory: true)
+        }
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches
+            .appendingPathComponent("ViewStereo", isDirectory: true)
+            .appendingPathComponent("ViewMasterCache", isDirectory: true)
+    }
+
     func ensureLibraryStructure() {
         ensureLibraryStructure(at: libraryRootURL)
     }
@@ -685,9 +697,9 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         return result
     }
 
-    private static let supportedImageExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "webp", "jxl", "mpo", "bmp"
-    ]
+    private static var supportedImageExtensions: Set<String> {
+        WorkspaceScanner.supportedImageExtensions
+    }
 
     private static func collectSampleFingerprints(in folderURL: URL, limit: Int) -> [String] {
         let fm = FileManager.default
@@ -700,7 +712,7 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         }
         var fps: [String] = []
         for case let fileURL as URL in enumerator {
-            if fileURL.lastPathComponent == "ViewStereo_Output" {
+            if fileURL.lastPathComponent == "ViewStereo_Output" || fileURL.lastPathComponent == "ViewMaster_Extracted" {
                 enumerator.skipDescendants()
                 continue
             }
