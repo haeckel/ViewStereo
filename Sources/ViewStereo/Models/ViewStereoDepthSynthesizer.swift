@@ -210,7 +210,9 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
         targetDisparityPercent: Double = 3.0,
         depthGamma: Double = 1.0,
         depthContrast: Double = 0.0,
-        focusRatio: Double = 0.75
+        focusRatio: Double = 0.75,
+        useLaMaCleanPlate: Bool = true,
+        autoCropBorders: Bool = true
     ) -> (leftRGB: [UInt8], rightRGB: [UInt8]) {
         core.synthesizeStereoPair(
             baseRGB: baseRGB,
@@ -222,7 +224,9 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
             targetDisparityPercent: targetDisparityPercent,
             depthGamma: depthGamma,
             depthContrast: depthContrast,
-            focusRatio: focusRatio
+            focusRatio: focusRatio,
+            useLaMaCleanPlate: useLaMaCleanPlate,
+            autoCropBorders: autoCropBorders
         )
     }
 

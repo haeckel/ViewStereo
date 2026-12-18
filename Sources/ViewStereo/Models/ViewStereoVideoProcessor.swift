@@ -441,7 +441,9 @@ public final class ViewStereoVideoProcessor: @unchecked Sendable {
                         depthH: depthOut.depthH,
                         targetDisparityPercent: virtualDepthBasePercent,
                         depthGamma: depthGamma,
-                        focusRatio: depthOut.focusRatio
+                        focusRatio: depthOut.focusRatio,
+                        useLaMaCleanPlate: false,
+                        autoCropBorders: true
                     )
                     let restoredPair: (left: [UInt8], right: [UInt8])
                     if !toneOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity {
