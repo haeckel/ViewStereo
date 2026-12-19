@@ -98,7 +98,8 @@ public final class ViewStereoVideoProcessor: @unchecked Sendable {
             let estFrames = max(1, Int((durationSec * fps).rounded()))
 
             let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-            let isHDR = vTrack.hasMediaCharacteristic(.containsHDRVideo)
+            let mediaCharacteristics = (try? await vTrack.load(.mediaCharacteristics)) ?? []
+            let isHDR = mediaCharacteristics.contains(.containsHDRVideo)
             let isLikelySBS = (Double(w) / Double(max(1, h))) >= 2.2
             return VideoClipMetadata(
                 url: url,

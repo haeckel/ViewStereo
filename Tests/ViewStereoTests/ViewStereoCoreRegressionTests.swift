@@ -1147,4 +1147,274 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(vm.batchCurrentFile, "")
         XCTAssertEqual(vm.initialVerificationCurrentFile, "")
     }
+
+    // MARK: - 11. Phase A-5: 動画セッション解放契約 ＆ 連続シーク世代 ID ガードテスト
+
+    private final class MockVideoDepthSession: StereoVideoDepthSessionManaging, @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var startCount: Int = 0
+        private(set) var resetCount: Int = 0
+        private(set) var endSessionReleaseFlags: [Bool] = []
+        private(set) var processedFrameCount: Int = 0
+        let engineLabel: String
+        let disparityValueProvider: @Sendable (Int) -> Float
+
+        init(
+            engineLabel: String = "MockDepthPro2",
+            disparityValueProvider: @escaping @Sendable (Int) -> Float = { _ in 0.65 }
+        ) {
+            self.engineLabel = engineLabel
+            self.disparityValueProvider = disparityValueProvider
+        }
+
+        var activeEngineName: String { engineLabel }
+
+        func startSession(preferredEngine: StudioDepthEngine) {
+            lock.lock(); startCount += 1; lock.unlock()
+        }
+
+        func resetTemporalState() {
+            lock.lock(); resetCount += 1; lock.unlock()
+        }
+
+        func processVideoFrame(
+            cgImage: CGImage,
+            rgb24: [UInt8],
+            width: Int,
+            height: Int,
+            targetDisparityPercent: Double,
+            depthGamma: Double,
+            temporalSmoothing: Double,
+            lockDepthRange: Bool,
+            autoCutDetection: Bool
+        ) -> (disparityMap: [Float], depthW: Int, depthH: Int, focusRatio: Double, cutDetected: Bool, engineName: String) {
+            lock.lock()
+            processedFrameCount += 1
+            let callIndex = processedFrameCount
+            lock.unlock()
+
+            let dw = 16
+            let dh = 12
+            let val = disparityValueProvider(callIndex)
+            let disp = [Float](repeating: val, count: dw * dh)
+            // focusRatio に RGB 先頭チャンネルを反映させて世代識別に使えるようにする
+            let focus = min(0.9, max(0.1, Double(rgb24.first ?? 128) / 255.0))
+            return (disp, dw, dh, focus, false, engineLabel)
+        }
+
+        func endSession(releaseModel: Bool) {
+            lock.lock()
+            endSessionReleaseFlags.append(releaseModel)
+            lock.unlock()
+        }
+    }
+
+    private func makeMockDecodedFrame(width: Int = 32, height: Int = 24, r: UInt8, g: UInt8, b: UInt8, actualSeconds: Double) -> StereoVideoPlaybackBackend.DecodedPreviewFrame {
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for i in 0..<(width * height) {
+            rgb[i * 3] = r
+            rgb[i * 3 + 1] = g
+            rgb[i * 3 + 2] = b
+        }
+        let cg = ViewStereoDepthSynthesizer.createCGImage(from: rgb, width: width, height: height)!
+        return StereoVideoPlaybackBackend.DecodedPreviewFrame(
+            rgb: rgb,
+            cgImage: cg,
+            width: width,
+            height: height,
+            actualSeconds: actualSeconds
+        )
+    }
+
+    func testVideoSessionTeardownAcrossAllTransitions() async throws {
+        final class SessionTracker: @unchecked Sendable {
+            private let lock = NSLock()
+            var sessions: [MockVideoDepthSession] = []
+            func append(_ s: MockVideoDepthSession) {
+                lock.lock(); sessions.append(s); lock.unlock()
+            }
+            func snapshot() -> [MockVideoDepthSession] {
+                lock.lock(); defer { lock.unlock() }; return sessions
+            }
+        }
+        let tracker = SessionTracker()
+        let videoA = tempWorkspaceDir.appendingPathComponent("clip_A.mov")
+        let videoB = tempWorkspaceDir.appendingPathComponent("clip_B.mov")
+        let stillURL = tempWorkspaceDir.appendingPathComponent("still_after_video.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 31)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: stillURL)
+
+        let dummyFrame = makeMockDecodedFrame(r: 120, g: 140, b: 160, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: {
+                let s = MockVideoDepthSession(engineLabel: "MockEngine")
+                tracker.append(s)
+                return s
+            },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 10.0,
+                    naturalWidth: 640,
+                    naturalHeight: 360,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 300,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+
+        let prevReleaseAfterGen = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        defer { ViewStereoSettings.shared.releaseAIModelsAfterGeneration = prevReleaseAfterGen }
+        ViewStereoSettings.shared.releaseAIModelsAfterGeneration = true
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.useCoreMLCardSegmentation = false
+        vm.stereoCardMode = .off
+        vm.autoAlignOnLoad = false
+
+        // 1. 動画 A ロード → 再生中もセッション常駐（releaseAIModelsAfterGeneration == true でも途中解放されない）
+        vm.loadVideo(url: videoA)
+        let loadedA = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.videoMetadata != nil && vm.isAligned }
+        XCTAssertTrue(loadedA)
+        XCTAssertTrue(coordinator.hasActiveSession)
+        XCTAssertEqual(tracker.snapshot().count, 1)
+        let sessionA = tracker.snapshot()[0]
+        XCTAssertEqual(sessionA.endSessionReleaseFlags, [])
+
+        vm.toggleVideoPlayback()
+        XCTAssertTrue(vm.isVideoPlaying)
+        XCTAssertTrue(coordinator.hasActiveSession)
+
+        // 2. 別動画 B ロード → 動画 A のセッションが releaseModel=true で確実に解放されること
+        vm.loadVideo(url: videoB)
+        let loadedB = await waitUntil(timeoutSeconds: 5.0) { vm.currentVideoURL == videoB && vm.videoMetadata?.url == videoB && vm.isAligned }
+        XCTAssertTrue(loadedB)
+        XCTAssertEqual(sessionA.endSessionReleaseFlags, [true])
+        XCTAssertEqual(tracker.snapshot().count, 2)
+        let sessionB = tracker.snapshot()[1]
+        XCTAssertEqual(sessionB.endSessionReleaseFlags, [])
+
+        // 3. 動画 B 再生中に静止画へ切替 → 再生タスクキャンセル＆セッション B が解放されること
+        vm.toggleVideoPlayback()
+        XCTAssertTrue(vm.isVideoPlaying)
+        vm.loadSingleSBSImage(url: stillURL)
+        XCTAssertFalse(vm.isVideoLoaded)
+        XCTAssertFalse(vm.isVideoPlaying)
+        XCTAssertFalse(coordinator.hasActiveSession)
+        XCTAssertFalse(coordinator.hasRunningTasks)
+        XCTAssertEqual(sessionB.endSessionReleaseFlags, [true])
+
+        // 4. 動画 A 再ロード＆再生中 → resetToInitialState() で全タスクキャンセル＆セッション解放されること
+        let stillLoaded = await waitUntil(timeoutSeconds: 5.0) { !vm.isProcessing }
+        XCTAssertTrue(stillLoaded)
+        vm.loadVideo(url: videoA)
+        let reloadedA = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.videoMetadata != nil && !vm.isProcessing }
+        XCTAssertTrue(reloadedA)
+        let sessionC = tracker.snapshot()[2]
+        vm.toggleVideoPlayback()
+        XCTAssertTrue(vm.isVideoPlaying)
+
+        vm.resetToInitialState()
+        XCTAssertFalse(vm.isVideoLoaded)
+        XCTAssertFalse(vm.isVideoPlaying)
+        XCTAssertFalse(coordinator.hasActiveSession)
+        XCTAssertFalse(coordinator.hasRunningTasks)
+        XCTAssertEqual(sessionC.endSessionReleaseFlags, [true])
+    }
+
+    func testVideoRapidSeekGenerationGuardAndSliderFollowup() async throws {
+        let videoURL = tempWorkspaceDir.appendingPathComponent("rapid_seek.mov")
+        let slowFrame = makeMockDecodedFrame(r: 51, g: 51, b: 51, actualSeconds: 1.0)     // focusRatio ≈ 0.20
+        let fastFrame = makeMockDecodedFrame(r: 204, g: 204, b: 204, actualSeconds: 3.0)  // focusRatio ≈ 0.80
+
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "DepthPro2-Mock") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 10.0,
+                    naturalWidth: 640,
+                    naturalHeight: 360,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 300,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                if abs(seconds - 1.0) < 0.25 {
+                    // 古い世代シークを意図的に遅延させる
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    return slowFrame
+                }
+                return fastFrame
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        let meta = VideoClipMetadata(
+            url: videoURL,
+            durationSeconds: 10.0,
+            naturalWidth: 640,
+            naturalHeight: 360,
+            nominalFPS: 30.0,
+            estimatedFrameCount: 300,
+            hasAudio: false,
+            isHDR: false,
+            isLikelySBS: false
+        )
+        coordinator.attachPreparedSessionForTesting(MockVideoDepthSession(engineLabel: "DepthPro2-Mock"), url: videoURL)
+        vm.isVideoLoaded = true
+        vm.currentVideoURL = videoURL
+        vm.videoMetadata = meta
+        vm.stereoReconstructionMode = .fullFrame2DDepth
+
+        // 世代 1（1.0s・遅延＋ウォームアップ付き）直後に世代 2（3.0s・高速）を発行
+        vm.seekVideoAndRender(to: 1.0, resetSession: true, isPlaybackFrame: false, progressiveWarmup: true)
+        vm.seekVideoAndRender(to: 3.0, resetSession: true, isPlaybackFrame: false, progressiveWarmup: false)
+
+        let settled = await waitUntil(timeoutSeconds: 5.0) {
+            vm.isAligned && vm.statusMessage.contains("3.00s")
+        }
+        XCTAssertTrue(settled)
+
+        // 世代 1 の遅延期間（180ms）を超えて待っても、古い結果やウォームアップが世代 2 を上書きしないこと
+        try await Task.sleep(nanoseconds: 260_000_000)
+        XCTAssertTrue(vm.statusMessage.contains("3.00s"), "Stale seek result overwrote newer generation: \(vm.statusMessage)")
+        XCTAssertEqual(vm.lastDisparitySamples.count, 16 * 12)
+        XCTAssertEqual(vm.farParallaxPercent, vm.virtualDepthBasePercent * 0.80, accuracy: 0.05)
+        XCTAssertNotNil(vm.displayImage)
+
+        // 動画フレーム適用後の立体感・ステレオウィンドウのスライダー追従が切れないこと
+        vm.virtualDepthBasePercent = 4.5
+        let depthUpdated = await waitUntil(timeoutSeconds: 3.0) {
+            vm.lastDisparitySamples.count == 32 * 24
+        }
+        XCTAssertTrue(depthUpdated)
+        vm.windowShiftX = 12.0
+        XCTAssertEqual(vm.windowShiftX, 12.0, accuracy: 1e-6)
+        XCTAssertNotNil(vm.displayImage)
+
+        vm.clearVideoState()
+    }
 }

@@ -181,12 +181,7 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var videoExportProgress: Double = 0.0
     @Published var videoExportStatusText: String = ""
     @Published var videoActiveEngineLabel: String = ""
-    private var videoPreviewSession: ViewStereoVideoDepthSession? = nil
-    private var videoFrameTask: Task<Void, Never>? = nil
-    private var videoPlaybackTask: Task<Void, Never>? = nil
-    private var videoExportTask: Task<Void, Never>? = nil
-    private var videoPreviewGeneration: Int = 0
-    private var isVideoFrameInferring: Bool = false
+    let videoPlaybackCoordinator: StereoVideoPlaybackCoordinator
 
     // バックアップ用（元ペアに戻せるように保存）
     private var originalTrueStereoAlignedL: [UInt8]? = nil
@@ -1579,7 +1574,7 @@ final class ViewStereoViewModel: ObservableObject {
     private var lastMatches: [StereoMatchPoint] = []
     private var lastRectResult: RectificationResult? = nil
     private var lastCommonPolygon: [SIMD2<Double>] = []
-    private var lastDisparitySamples: [DisparitySample] = []
+    private(set) var lastDisparitySamples: [DisparitySample] = []
     private var lastDenseEdgeSamples: [DisparitySample] = []
     private var lastRawSaliencyMap: NormalizedFloatMap? = nil
 
@@ -1657,7 +1652,8 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    init() {
+    init(videoPlaybackCoordinator: StereoVideoPlaybackCoordinator? = nil) {
+        self.videoPlaybackCoordinator = videoPlaybackCoordinator ?? StereoVideoPlaybackCoordinator()
         self.metalRenderer = try? MetalWarpRenderer()
         let ud = UserDefaults.standard
         if ud.object(forKey: "VS.autoAlignOnLoad") != nil {
@@ -4365,21 +4361,14 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 動画関連の状態・再生タスク・Stateful セッションをクリーンリセットする
     func clearVideoState() {
-        videoPlaybackTask?.cancel()
-        videoPlaybackTask = nil
-        videoFrameTask?.cancel()
-        videoFrameTask = nil
-        videoExportTask?.cancel()
-        videoExportTask = nil
-        videoPreviewGeneration += 1
-        isVideoFrameInferring = false
+        videoPlaybackCoordinator.teardownSession(
+            releaseModel: ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        )
         isVideoPlaying = false
         isExportingVideo = false
         videoExportProgress = 0.0
         videoExportStatusText = ""
         videoActiveEngineLabel = ""
-        videoPreviewSession?.endSession(releaseModel: ViewStereoSettings.shared.releaseAIModelsAfterGeneration)
-        videoPreviewSession = nil
         isVideoLoaded = false
         currentVideoURL = nil
         videoMetadata = nil
@@ -4426,35 +4415,27 @@ final class ViewStereoViewModel: ObservableObject {
         statusMessage = String(localized: "Loading video metadata...")
 
         let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
-        Task {
-            guard let meta = await ViewStereoVideoProcessor.shared.loadMetadata(url: url) else {
-                await MainActor.run {
-                    self.isProcessing = false
-                    self.isVideoLoaded = false
-                    self.currentVideoURL = nil
-                    self.workspaceItemStatuses[url.path] = .failed(String(localized: "Failed to load video."))
-                    self.statusMessage = String(localized: "Failed to load video.")
-                }
-                return
-            }
-
-            let session = ViewStereoVideoDepthSession()
-            await Task.detached(priority: .userInitiated) {
-                session.startSession(preferredEngine: preferredEngine)
-            }.value
-
-            await MainActor.run {
-                guard self.currentVideoURL == url else {
-                    session.endSession(releaseModel: ViewStereoSettings.shared.releaseAIModelsAfterGeneration)
-                    return
-                }
+        let releaseOnCancel = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        videoPlaybackCoordinator.startLoadVideo(
+            url: url,
+            preferredEngine: preferredEngine,
+            releaseModelOnCancel: releaseOnCancel
+        ) { [weak self] event in
+            guard let self, self.currentVideoURL == url else { return }
+            switch event {
+            case .failed:
+                self.isProcessing = false
+                self.isVideoLoaded = false
+                self.currentVideoURL = nil
+                self.workspaceItemStatuses[url.path] = .failed(String(localized: "Failed to load video."))
+                self.statusMessage = String(localized: "Failed to load video.")
+            case .ready(_, let meta, let activeEngineName):
                 self.videoMetadata = meta
                 self.imageWidth = meta.naturalWidth
                 self.imageHeight = meta.naturalHeight
                 self.croppedWidth = meta.naturalWidth
                 self.croppedHeight = meta.naturalHeight
-                self.videoPreviewSession = session
-                self.videoActiveEngineLabel = session.activeEngineName
+                self.videoActiveEngineLabel = activeEngineName
                 self.stereoReconstructionMode = .fullFrame2DDepth
                 self.isWindowSectionExpanded = true
                 self.isProcessing = false
@@ -4476,185 +4457,67 @@ final class ViewStereoViewModel: ObservableObject {
         let clampedTime = max(0.0, min(meta.durationSeconds, seconds))
         videoCurrentTimeSeconds = clampedTime
 
-        // 再生中は前フレームの推論が完了していなければフレームスキップして UI フリーズを防止
-        if isPlaybackFrame && isVideoFrameInferring {
-            return
-        }
-
-        videoPreviewGeneration += 1
-        let gen = videoPreviewGeneration
-        videoFrameTask?.cancel()
-        isVideoFrameInferring = true
-
-        let session = videoPreviewSession ?? ViewStereoVideoDepthSession()
-        if videoPreviewSession == nil {
-            session.startSession(preferredEngine: ViewStereoSettings.shared.preferredDepthEngine)
-            videoPreviewSession = session
-        }
-
-        let dispPct = virtualDepthBasePercent
-        let gamma = depthGamma
-        let smoothing = videoTemporalSmoothing
-        let lockRange = videoLockDepthRange
-        let autoCut = videoAutoCutDetection
-        let inputSrc = videoInputStereoSource
-        let previewMaxDim = isPlaybackFrame ? 720 : 1280
-        let shouldWarmup = progressiveWarmup && !isPlaybackFrame && ViewStereoSettings.shared.preferredDepthEngine.isDepthPro2Engine && clampedTime > (2.0 / max(1.0, meta.nominalFPS))
-
-        videoFrameTask = Task {
-            defer {
-                Task { @MainActor in
-                    if self.videoPreviewGeneration == gen {
-                        self.isVideoFrameInferring = false
-                    }
-                }
-            }
-            if resetSession {
-                session.resetTemporalState()
-            }
-            guard let decoded = await ViewStereoVideoProcessor.shared.decodePreviewFrame(url: url, atSeconds: clampedTime, maxDimension: previewMaxDim, inputSource: inputSrc) else {
-                return
-            }
-            if Task.isCancelled { return }
-            guard let cgImg = ViewStereoDepthSynthesizer.createCGImage(from: decoded.rgb, width: decoded.width, height: decoded.height) else {
-                return
-            }
-
-            let res = await Task.detached(priority: .userInitiated) { () -> (disp: [Float], dw: Int, dh: Int, left: [UInt8], right: [UInt8], focus: Double, engineName: String) in
-                let dOut = session.processFrame(
-                    cgImage: cgImg,
-                    rgb24: decoded.rgb,
-                    width: decoded.width,
-                    height: decoded.height,
-                    targetDisparityPercent: dispPct,
-                    depthGamma: gamma,
-                    temporalSmoothing: smoothing,
-                    lockDepthRange: lockRange,
-                    autoCutDetection: autoCut
-                )
-                let (l, r) = ViewStereoDepthSynthesizer.shared.synthesizeStereoPair(
-                    baseRGB: decoded.rgb,
-                    width: decoded.width,
-                    height: decoded.height,
-                    disparityMap: dOut.disparityMap,
-                    depthW: dOut.depthW,
-                    depthH: dOut.depthH,
-                    targetDisparityPercent: dispPct,
-                    depthGamma: gamma,
-                    focusRatio: dOut.focusRatio
-                )
-                return (dOut.disparityMap, dOut.depthW, dOut.depthH, l, r, dOut.focusRatio, dOut.engineName)
-            }.value
-
-            if Task.isCancelled { return }
-            await applyVideoPreviewResult(decoded: decoded, res: res, gen: gen, url: url, meta: meta, dispPct: dispPct)
-
-            // プログレッシブ・ウォームアップ更新（Depth Pro 2 シーク確定時: 直前2フレームを非同期ウォームアップして再上書き）
-            if shouldWarmup && !Task.isCancelled {
-                let dt = 1.0 / max(1.0, meta.nominalFPS)
-                let warmupTimes = [max(0.0, clampedTime - 2.0 * dt), max(0.0, clampedTime - dt)]
-                session.resetTemporalState()
-                for wt in warmupTimes {
-                    if Task.isCancelled { return }
-                    if let wDec = await ViewStereoVideoProcessor.shared.decodePreviewFrame(url: url, atSeconds: wt, maxDimension: 720, inputSource: inputSrc),
-                       let wCG = ViewStereoDepthSynthesizer.createCGImage(from: wDec.rgb, width: wDec.width, height: wDec.height) {
-                        _ = await Task.detached(priority: .utility) {
-                            session.processFrame(
-                                cgImage: wCG,
-                                rgb24: wDec.rgb,
-                                width: wDec.width,
-                                height: wDec.height,
-                                targetDisparityPercent: dispPct,
-                                depthGamma: gamma,
-                                temporalSmoothing: smoothing,
-                                lockDepthRange: lockRange,
-                                autoCutDetection: autoCut
-                            )
-                        }.value
-                    }
-                }
-                if Task.isCancelled { return }
-                let refined = await Task.detached(priority: .utility) { () -> (disp: [Float], dw: Int, dh: Int, left: [UInt8], right: [UInt8], focus: Double, engineName: String) in
-                    let dOut = session.processFrame(
-                        cgImage: cgImg,
-                        rgb24: decoded.rgb,
-                        width: decoded.width,
-                        height: decoded.height,
-                        targetDisparityPercent: dispPct,
-                        depthGamma: gamma,
-                        temporalSmoothing: smoothing,
-                        lockDepthRange: lockRange,
-                        autoCutDetection: autoCut
-                    )
-                    let (l, r) = ViewStereoDepthSynthesizer.shared.synthesizeStereoPair(
-                        baseRGB: decoded.rgb,
-                        width: decoded.width,
-                        height: decoded.height,
-                        disparityMap: dOut.disparityMap,
-                        depthW: dOut.depthW,
-                        depthH: dOut.depthH,
-                        targetDisparityPercent: dispPct,
-                        depthGamma: gamma,
-                        focusRatio: dOut.focusRatio
-                    )
-                    return (dOut.disparityMap, dOut.depthW, dOut.depthH, l, r, dOut.focusRatio, dOut.engineName)
-                }.value
-                if Task.isCancelled { return }
-                await applyVideoPreviewResult(decoded: decoded, res: refined, gen: gen, url: url, meta: meta, dispPct: dispPct)
-            }
+        let request = StereoVideoPlaybackCoordinator.SeekRequest(
+            url: url,
+            metadata: meta,
+            seconds: clampedTime,
+            resetSession: resetSession,
+            isPlaybackFrame: isPlaybackFrame,
+            progressiveWarmup: progressiveWarmup,
+            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine,
+            targetDisparityPercent: virtualDepthBasePercent,
+            depthGamma: depthGamma,
+            temporalSmoothing: videoTemporalSmoothing,
+            lockDepthRange: videoLockDepthRange,
+            autoCutDetection: videoAutoCutDetection,
+            inputSource: videoInputStereoSource
+        )
+        videoPlaybackCoordinator.seekAndRender(request: request) { [weak self] frame in
+            self?.applyVideoPreviewResult(frame)
         }
     }
 
-    private func applyVideoPreviewResult(
-        decoded: (rgb: [UInt8], cgImage: CGImage, width: Int, height: Int, actualSeconds: Double),
-        res: (disp: [Float], dw: Int, dh: Int, left: [UInt8], right: [UInt8], focus: Double, engineName: String),
-        gen: Int,
-        url: URL,
-        meta: VideoClipMetadata,
-        dispPct: Double
-    ) async {
-        await MainActor.run {
-            guard self.videoPreviewGeneration == gen, self.currentVideoURL == url else { return }
-            self.cachedBaseSideRGB = decoded.rgb
-            self.cachedBaseW = decoded.width
-            self.cachedBaseH = decoded.height
-            self.cachedDisparityMap = res.disp
-            self.cachedDepthW = res.dw
-            self.cachedDepthH = res.dh
+    private func applyVideoPreviewResult(_ frame: StereoVideoPlaybackCoordinator.RenderedFrameResult) {
+        guard frame.generation == videoPlaybackCoordinator.generation,
+              currentVideoURL == frame.sourceURL,
+              isVideoLoaded else { return }
 
-            self.alignedLeftRGB = res.left
-            self.alignedRightRGB = res.right
-            self.croppedWidth = decoded.width
-            self.croppedHeight = decoded.height
-            self.previewAlignedLeftRGB = res.left
-            self.previewAlignedRightRGB = res.right
-            self.previewCroppedWidth = decoded.width
-            self.previewCroppedHeight = decoded.height
-            self.rectifiedPreviewLeftRGB = res.left
-            self.rectifiedPreviewRightRGB = res.right
-            self.rectifiedPreviewWidth = decoded.width
-            self.rectifiedPreviewHeight = decoded.height
+        cachedBaseSideRGB = frame.baseRGB
+        cachedBaseW = frame.width
+        cachedBaseH = frame.height
+        cachedDisparityMap = frame.disparityMap
+        cachedDepthW = frame.depthW
+        cachedDepthH = frame.depthH
 
-            self.isAligned = true
-            self.windowShiftX = 0.0
-            self.autoOptimalShiftX = 0.0
-            self.lastDisparitySamples = Self.makeDepthDisparitySamples(
-                disparityMap: res.disp,
-                depthW: res.dw,
-                depthH: res.dh,
-                imageWidth: meta.naturalWidth,
-                imageHeight: meta.naturalHeight,
-                targetDisparityPercent: dispPct,
-                depthGamma: self.depthGamma,
-                focusRatio: res.focus
-            )
-            self.maxDisparityPercent = dispPct
-            self.nearParallaxPercent = -dispPct * (1.0 - res.focus)
-            self.farParallaxPercent = dispPct * res.focus
-            self.videoActiveEngineLabel = res.engineName
-            self.statusMessage = String(format: String(localized: "Video Frame %.2fs | %dx%d | %@"), decoded.actualSeconds, meta.naturalWidth, meta.naturalHeight, res.engineName)
-            self.renderDisplayPreview()
-        }
+        alignedLeftRGB = frame.leftRGB
+        alignedRightRGB = frame.rightRGB
+        croppedWidth = frame.width
+        croppedHeight = frame.height
+        previewAlignedLeftRGB = frame.leftRGB
+        previewAlignedRightRGB = frame.rightRGB
+        previewCroppedWidth = frame.width
+        previewCroppedHeight = frame.height
+        rectifiedPreviewLeftRGB = frame.leftRGB
+        rectifiedPreviewRightRGB = frame.rightRGB
+        rectifiedPreviewWidth = frame.width
+        rectifiedPreviewHeight = frame.height
+
+        isAligned = true
+        windowShiftX = 0.0
+        autoOptimalShiftX = 0.0
+        lastDisparitySamples = frame.disparitySamples
+        maxDisparityPercent = frame.maxDisparityPercent
+        nearParallaxPercent = frame.nearParallaxPercent
+        farParallaxPercent = frame.farParallaxPercent
+        videoActiveEngineLabel = frame.engineName
+        statusMessage = String(
+            format: String(localized: "Video Frame %.2fs | %dx%d | %@"),
+            frame.actualSeconds,
+            frame.naturalWidth,
+            frame.naturalHeight,
+            frame.engineName
+        )
+        renderDisplayPreview()
     }
 
     /// 1 フレーム前後にステップ移動する
@@ -4669,39 +4532,39 @@ final class ViewStereoViewModel: ObservableObject {
     func toggleVideoPlayback() {
         guard isVideoLoaded, let meta = videoMetadata else { return }
         if isVideoPlaying {
-            videoPlaybackTask?.cancel()
-            videoPlaybackTask = nil
+            videoPlaybackCoordinator.stopPlayback()
             isVideoPlaying = false
             seekVideoAndRender(to: videoCurrentTimeSeconds, resetSession: false, isPlaybackFrame: false, progressiveWarmup: false)
             return
         }
 
-        if videoCurrentTimeSeconds >= max(0.0, meta.durationSeconds - 0.05) {
+        let restartFromZero = videoCurrentTimeSeconds >= max(0.0, meta.durationSeconds - 0.05)
+        if restartFromZero {
             videoCurrentTimeSeconds = 0.0
-            videoPreviewSession?.resetTemporalState()
         }
         isVideoPlaying = true
-        let stepSec = max(1.0 / 15.0, 1.0 / max(1.0, meta.nominalFPS))
-        videoPlaybackTask = Task {
-            while !Task.isCancelled && self.isVideoPlaying {
-                let nextT = self.videoCurrentTimeSeconds + stepSec
-                if nextT >= meta.durationSeconds {
-                    await MainActor.run {
-                        self.isVideoPlaying = false
-                    }
-                    break
-                }
-                self.seekVideoAndRender(to: nextT, resetSession: false, isPlaybackFrame: true, progressiveWarmup: false)
-                try? await Task.sleep(nanoseconds: UInt64(stepSec * 1_000_000_000))
+        videoPlaybackCoordinator.startPlayback(
+            durationSeconds: meta.durationSeconds,
+            nominalFPS: meta.nominalFPS,
+            resetTemporalStateIfNeeded: restartFromZero,
+            currentTimeProvider: { [weak self] in
+                self?.videoCurrentTimeSeconds ?? 0.0
+            },
+            onAdvanceToTime: { [weak self] nextT in
+                self?.seekVideoAndRender(to: nextT, resetSession: false, isPlaybackFrame: true, progressiveWarmup: false)
+            },
+            onPlaybackEnded: { [weak self] in
+                self?.isVideoPlaying = false
             }
-        }
+        )
     }
 
     /// 優先エンジン切り替え後に動画セッションを再初期化して現在フレームを再推論する
     func refreshVideoEngineAndReprocess() {
         guard isVideoLoaded else { return }
-        videoPreviewSession?.startSession(preferredEngine: ViewStereoSettings.shared.preferredDepthEngine)
-        videoActiveEngineLabel = videoPreviewSession?.activeEngineName ?? ""
+        videoActiveEngineLabel = videoPlaybackCoordinator.refreshEngine(
+            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine
+        )
         seekVideoAndRender(to: videoCurrentTimeSeconds, resetSession: true)
     }
 
@@ -4763,71 +4626,57 @@ final class ViewStereoViewModel: ObservableObject {
         videoExportProgress = 0.0
         videoExportStatusText = String(localized: "Preparing video export...")
 
-        let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
-        let releaseAfter = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
-        let dispPct = virtualDepthBasePercent
-        let gamma = depthGamma
-        let smoothing = videoTemporalSmoothing
-        let lockRange = videoLockDepthRange
-        let autoCut = videoAutoCutDetection
-        let swapped = isSwapped
-        let inputSrc = videoInputStereoSource
-        let preserveHDR = videoPreserveHDR
-        let cardCfg = appliedCardMountConfig
-        let toneOpts = makeVintageRestorationOptions()
-        let detailOpts = makeDetailRestorationOptions()
-        let colorOpts = makeColorizationOptions()
+        let request = StereoVideoPlaybackCoordinator.ExportRequest(
+            sourceURL: sourceURL,
+            outputURL: targetURL,
+            metadata: meta,
+            format: format,
+            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine,
+            virtualDepthBasePercent: virtualDepthBasePercent,
+            depthGamma: depthGamma,
+            temporalSmoothing: videoTemporalSmoothing,
+            lockDepthRange: videoLockDepthRange,
+            autoCutDetection: videoAutoCutDetection,
+            isSwapped: isSwapped,
+            inputSource: videoInputStereoSource,
+            preserveHDR: videoPreserveHDR,
+            cardConfig: appliedCardMountConfig,
+            toneOptions: makeVintageRestorationOptions(),
+            detailOptions: makeDetailRestorationOptions(),
+            colorOptions: makeColorizationOptions(),
+            releaseAfterExport: ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        )
 
-        videoExportTask = Task {
-            do {
-                let savedURL = try await ViewStereoVideoProcessor.shared.exportVideo(
-                    sourceURL: sourceURL,
-                    outputURL: targetURL,
-                    metadata: meta,
-                    format: format,
-                    preferredEngine: preferredEngine,
-                    virtualDepthBasePercent: dispPct,
-                    depthGamma: gamma,
-                    temporalSmoothing: smoothing,
-                    lockDepthRange: lockRange,
-                    autoCutDetection: autoCut,
-                    isSwapped: swapped,
-                    inputSource: inputSrc,
-                    preserveHDR: preserveHDR,
-                    cardConfig: cardCfg,
-                    toneOptions: toneOpts,
-                    detailOptions: detailOpts,
-                    colorOptions: colorOpts,
-                    releaseAfterExport: releaseAfter
-                ) { prog, frameIdx, totalFrames, fps in
-                    self.videoExportProgress = prog
-                    self.videoExportStatusText = String(format: "%d / %d frames (%.1f fps)", frameIdx, totalFrames, fps)
-                }
-
-                await MainActor.run {
-                    self.isExportingVideo = false
-                    self.videoExportProgress = 1.0
-                    self.videoExportStatusText = ""
-                    self.workspaceItemStatuses[sourceURL.path] = .aiConverted(format.rawValue)
-                    self.statusMessage = String(format: String(localized: "Video exported: %@"), savedURL.lastPathComponent)
-                    onDeliveryComplete?(.success(savedURL))
-                }
-            } catch is CancellationError {
-                await MainActor.run {
-                    self.isExportingVideo = false
-                    self.videoExportProgress = 0.0
-                    self.videoExportStatusText = ""
-                    self.statusMessage = String(localized: "Video export cancelled.")
-                    onDeliveryComplete?(.failure(CancellationError()))
-                }
-            } catch {
-                await MainActor.run {
-                    self.isExportingVideo = false
-                    self.videoExportProgress = 0.0
-                    self.videoExportStatusText = ""
-                    self.statusMessage = String(format: String(localized: "Video export failed: %@"), error.localizedDescription)
-                    onDeliveryComplete?(.failure(error))
-                }
+        videoPlaybackCoordinator.startExport(request: request) { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .progress(let prog, let frameIdx, let totalFrames, let fps):
+                self.videoExportProgress = prog
+                self.videoExportStatusText = String(format: "%d / %d frames (%.1f fps)", frameIdx, totalFrames, fps)
+            case .completed(let srcURL, let savedURL, let fmt):
+                self.isExportingVideo = false
+                self.videoExportProgress = 1.0
+                self.videoExportStatusText = ""
+                self.workspaceItemStatuses[srcURL.path] = .aiConverted(fmt.rawValue)
+                self.statusMessage = String(format: String(localized: "Video exported: %@"), savedURL.lastPathComponent)
+                onDeliveryComplete?(.success(savedURL))
+            case .cancelled:
+                self.isExportingVideo = false
+                self.videoExportProgress = 0.0
+                self.videoExportStatusText = ""
+                self.statusMessage = String(localized: "Video export cancelled.")
+                onDeliveryComplete?(.failure(CancellationError()))
+            case .failed(let message):
+                self.isExportingVideo = false
+                self.videoExportProgress = 0.0
+                self.videoExportStatusText = ""
+                self.statusMessage = String(format: String(localized: "Video export failed: %@"), message)
+                let err = NSError(
+                    domain: "ViewStereoVideoExport",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+                onDeliveryComplete?(.failure(err))
             }
         }
     }
@@ -4858,8 +4707,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func cancelVideoExport() {
-        videoExportTask?.cancel()
-        videoExportTask = nil
+        videoPlaybackCoordinator.cancelExport()
     }
 
     /// 平行化済み低解像度ペアの左右端・上下端で NCC＋ピーク一意性に基づく密エッジ視差を計測し、
@@ -5380,51 +5228,6 @@ final class ViewStereoViewModel: ObservableObject {
             cropWidth: w
         )
         return (optFocus, finalSamples, erg.hasWindowViolationRisk, erg.requiresFloatingWindow, erg.dispRangePct, erg.nearPct, erg.farPct)
-    }
-
-    /// 動画等の 2D→3D 推論結果から軽量な視差サンプル群を生成する（リアルタイムスライダー追従用）
-    nonisolated private static func makeDepthDisparitySamples(
-        disparityMap: [Float],
-        depthW: Int,
-        depthH: Int,
-        imageWidth w: Int,
-        imageHeight h: Int,
-        targetDisparityPercent: Double,
-        depthGamma: Double,
-        focusRatio: Double
-    ) -> [DisparitySample] {
-        guard w > 0, h > 0, depthW > 0, depthH > 0, disparityMap.count >= depthW * depthH else {
-            return []
-        }
-        let maxBaselinePx = Double(w) * max(0.2, min(8.0, targetDisparityPercent)) / 100.0
-        let cols = 16
-        let rows = 12
-        var samples: [DisparitySample] = []
-        samples.reserveCapacity(cols * rows)
-        for gy in 0..<rows {
-            let v = 0.02 + 0.96 * Double(gy) / Double(rows - 1)
-            let py = v * Double(h)
-            for gx in 0..<cols {
-                let u = 0.02 + 0.96 * Double(gx) / Double(cols - 1)
-                let px = u * Double(w)
-                let d = Double(ViewStereoDepthSynthesizer.sampleNormalizedDisparity(
-                    disparityMap: disparityMap,
-                    depthW: depthW,
-                    depthH: depthH,
-                    u: Float(u),
-                    v: Float(v),
-                    depthGamma: depthGamma
-                ))
-                samples.append(DisparitySample(
-                    x: px,
-                    y: py,
-                    parallax: -(d - focusRatio) * maxBaselinePx,
-                    saliency: 0.5,
-                    foregroundWeight: 0.7
-                ))
-            }
-        }
-        return samples
     }
 
     /// スライダードラッグ中のゼロレイテンシ追従プレビュー（Metal 呼び出しなし・1パス RGBA 合成）
@@ -7426,6 +7229,9 @@ final class ViewStereoViewModel: ObservableObject {
         cancelInitialVerification()
         if isBatchRunning || batchTask != nil {
             cancelBatchProcessing()
+        }
+        if isVideoLoaded || videoPlaybackCoordinator.hasActiveSession {
+            clearVideoState()
         }
 
         let stdFolder = folder.standardizedFileURL
