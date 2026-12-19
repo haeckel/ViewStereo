@@ -57,6 +57,8 @@
 		SW0100630000000000000001 /* SlideshowWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200630000000000000001 /* SlideshowWindowController.swift */; };
 		SW0100640000000000000001 /* SlideshowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200640000000000000001 /* SlideshowView.swift */; };
 		SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200650000000000000001 /* StereoRealistSlideDetector.swift */; };
+		SW0100660000000000000001 /* ViewStereoDomainTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200660000000000000001 /* ViewStereoDomainTypes.swift */; };
+		SW0100670000000000000001 /* ViewStereoSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200670000000000000001 /* ViewStereoSettings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -71,6 +73,8 @@
 		SW0200080000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		SW0200090000000000000001 /* StereoCardSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardSegmenter.swift; sourceTree = "<group>"; };
 		SW0200650000000000000001 /* StereoRealistSlideDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRealistSlideDetector.swift; sourceTree = "<group>"; };
+		SW0200660000000000000001 /* ViewStereoDomainTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDomainTypes.swift; sourceTree = "<group>"; };
+		SW0200670000000000000001 /* ViewStereoSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoSettings.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -165,6 +169,8 @@
 			isa = PBXGroup;
 			children = (
 				SW0200020000000000000001 /* ViewStereoModels.swift */,
+				SW0200660000000000000001 /* ViewStereoDomainTypes.swift */,
+				SW0200670000000000000001 /* ViewStereoSettings.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
 				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
 				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
@@ -349,6 +355,8 @@
 				SW0100630000000000000001 /* SlideshowWindowController.swift in Sources */,
 				SW0100640000000000000001 /* SlideshowView.swift in Sources */,
 				SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */,
+				SW0100660000000000000001 /* ViewStereoDomainTypes.swift in Sources */,
+				SW0100670000000000000001 /* ViewStereoSettings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
