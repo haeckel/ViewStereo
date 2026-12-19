@@ -961,7 +961,7 @@ enum StereoCardSegV3Benchmark {
         var rows: [RegressionRow] = []
         for (idx, item) in targets.enumerated() {
             autoreleasepool {
-                guard let (rgb, w, h) = ViewStereoViewModel.loadNormalizedRGB(url: item.imgURL) else {
+                guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: item.imgURL) else {
                     fputs("[Phase2-5] WARN: Failed to decode \(item.imgURL.path)\n", stderr)
                     return
                 }

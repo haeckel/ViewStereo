@@ -127,7 +127,7 @@ enum StereoCardBatchDatasetBuilder {
                 seenFileSHA256[shaHex] = filename
 
                 // 2. 画像デコード & 画素シグネチャ重複チェック
-                guard let (rgb, w, h) = ViewStereoViewModel.loadNormalizedRGB(url: fileURL), w >= 64, h >= 32 else {
+                guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: fileURL), w >= 64, h >= 32 else {
                     failedCount += 1
                     rows.append(ReviewRow(
                         filename: filename, stem: stem, status: "decode_failed",

@@ -600,7 +600,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let mpoURL = tempWorkspaceDir.appendingPathComponent("synthetic_pair.mpo")
         try mpoData.write(to: mpoURL)
 
-        let pair = try XCTUnwrap(ViewStereoViewModel.loadStereoPairFromContainer(url: mpoURL))
+        let pair = try XCTUnwrap(StereoImageIO.loadStereoPairFromContainer(url: mpoURL))
         XCTAssertEqual(pair.2, w)
         XCTAssertEqual(pair.3, h)
         let centerIdx = ((h / 2) * w + (w / 2)) * 3
@@ -695,45 +695,40 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         }
 
         // SBS / LRRL / Polarized / Anaglyph のサイズ・内容検証
-        let sbs = ViewStereoViewModel.combineSBS(left: left, right: right, width: w, height: h)
+        let sbs = StereoImageComposer.combineSBS(left: left, right: right, width: w, height: h)
         XCTAssertEqual(sbs.count, (w * 2) * h * 3)
         XCTAssertEqual(sbs[0], 200)
         XCTAssertEqual(sbs[w * 3], 30)
 
-        let lrrl = ViewStereoViewModel.combineLRRL(left: left, right: right, width: w, height: h)
+        let lrrl = StereoImageComposer.combineLRRL(left: left, right: right, width: w, height: h)
         XCTAssertEqual(lrrl.count, (w * 2) * (h * 2) * 3)
 
-        let pol = ViewStereoViewModel.makePolarized(left: left, right: right, width: w, height: h)
+        let pol = StereoImageComposer.makePolarized(left: left, right: right, width: w, height: h)
         XCTAssertEqual(pol.count, w * h * 3)
         // 偶数行は左、奇数行は右
         XCTAssertEqual(pol[0], 200)
         XCTAssertEqual(pol[w * 3], 30)
 
         for anaType in [AnaglyphType.dubois, .color, .gray] {
-            let ana = ViewStereoViewModel.makeAnaglyph(left: left, right: right, width: w, height: h, type: anaType)
+            let ana = StereoImageComposer.makeAnaglyph(left: left, right: right, width: w, height: h, type: anaType)
             XCTAssertEqual(ana.count, w * h * 3)
         }
 
         // ネガポジ反転の対合性（2回適用で完全一致）
         var inverted = left
-        ViewStereoViewModel.invertNegativeRGB(&inverted)
+        StereoImageComposer.invertNegativeRGB(&inverted)
         XCTAssertEqual(inverted[0], 55)
-        ViewStereoViewModel.invertNegativeRGB(&inverted)
+        StereoImageComposer.invertNegativeRGB(&inverted)
         XCTAssertEqual(inverted, left)
-
-        // 円筒展開: 恒等時は完全無変更、非ゼロ時はサイズ維持
-        XCTAssertEqual(ViewStereoViewModel.applyCylindricalDewarpRGB(left, width: w, height: h, curvature: 0.0, keystone: 0.0), left)
-        let warped = ViewStereoViewModel.applyCylindricalDewarpRGB(left, width: w, height: h, curvature: 0.25, keystone: 0.1)
-        XCTAssertEqual(warped.count, left.count)
 
         // 縮小プレビュー（通常縮小と 16px 下限クランプ契約の両方を検証）
         let largeRGB = [UInt8](repeating: 128, count: 64 * 48 * 3)
-        let (downNormal, dnw, dnh) = ViewStereoViewModel.downsampleForPreview(largeRGB, width: 64, height: 48, maxDim: 32)
+        let (downNormal, dnw, dnh) = StereoImageComposer.downsampleForPreview(largeRGB, width: 64, height: 48, maxDim: 32)
         XCTAssertEqual(dnw, 32)
         XCTAssertEqual(dnh, 24)
         XCTAssertEqual(downNormal.count, dnw * dnh * 3)
 
-        let (downClamped, dcw, dch) = ViewStereoViewModel.downsampleForPreview(left, width: w, height: h, maxDim: 12)
+        let (downClamped, dcw, dch) = StereoImageComposer.downsampleForPreview(left, width: w, height: h, maxDim: 12)
         XCTAssertEqual(dcw, 16)
         XCTAssertEqual(dch, 16)
         XCTAssertEqual(downClamped.count, dcw * dch * 3)
@@ -750,13 +745,48 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
                 paddedMask[y * 40 + x] = 255
             }
         }
-        let trimmed = ViewStereoViewModel.trimToTightBoundingBox(left: paddedL, right: paddedR, width: 40, height: 40)
+        let trimmed = StereoImageComposer.trimToTightBoundingBox(left: paddedL, right: paddedR, width: 40, height: 40)
         XCTAssertEqual(trimmed.width, 28)
         XCTAssertEqual(trimmed.height, 30)
 
         // マスク指定時は厳密バウンディングボックス (30x32) を保持
-        let trimmedWithMask = ViewStereoViewModel.trimToTightBoundingBox(left: paddedL, right: paddedR, mask: paddedMask, width: 40, height: 40)
+        let trimmedWithMask = StereoImageComposer.trimToTightBoundingBox(left: paddedL, right: paddedR, mask: paddedMask, width: 40, height: 40)
         XCTAssertEqual(trimmedWithMask.width, 30)
         XCTAssertEqual(trimmedWithMask.height, 32)
+    }
+
+    /// Phase A-2: applyCylindricalDewarpRGB の UInt(bitPattern:) 並列化後の出力サイズ・画素整合・決定論性検証
+    func testCylindricalDewarpRGBPixelIntegrityAndDeterminism() {
+        let w = 65, h = 49
+        var grad = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                let off = (y * w + x) * 3
+                grad[off] = UInt8((x * 255) / (w - 1))     // R: 水平グラデーション
+                grad[off + 1] = UInt8((y * 255) / (h - 1)) // G: 垂直グラデーション
+                grad[off + 2] = 120                        // B: 定数
+            }
+        }
+
+        // 1. 恒等パラメータ時は完全無変更
+        let identity = StereoImageComposer.applyCylindricalDewarpRGB(grad, width: w, height: h, curvature: 0.0, keystone: 0.0)
+        XCTAssertEqual(identity, grad)
+
+        // 2. 非ゼロ曲率＋台形補正で出力サイズ維持・B定数チャンネル保存・中央列の対称性検証
+        let warped1 = StereoImageComposer.applyCylindricalDewarpRGB(grad, width: w, height: h, curvature: 0.4, keystone: 0.2)
+        let warped2 = StereoImageComposer.applyCylindricalDewarpRGB(grad, width: w, height: h, curvature: 0.4, keystone: 0.2)
+        XCTAssertEqual(warped1.count, w * h * 3)
+        // 並列実行でも 100% 決定論的に同一結果となること
+        XCTAssertEqual(warped1, warped2)
+
+        // 定数チャンネル B=120 が全画素で保たれていること（バイリニア補間の IEEE754 切り捨て誤差 ±1 以内）
+        for i in 0..<(w * h) {
+            XCTAssertEqual(Int(warped1[i * 3 + 2]), 120, accuracy: 1)
+        }
+        // 中央列 (nx = 0) の R は水平変位ゼロのため 127±2 を維持、一方で bowPx により G は上方向へシフトすること
+        let cx = w / 2, cy = h / 2
+        let centerIdx = (cy * w + cx) * 3
+        XCTAssertEqual(Int(warped1[centerIdx]), Int(grad[centerIdx]), accuracy: 2)
+        XCTAssertLessThan(warped1[centerIdx + 1], grad[centerIdx + 1])
     }
 }

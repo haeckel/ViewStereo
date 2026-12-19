@@ -1205,7 +1205,7 @@ struct StereoCardMaskEditorSheet: View {
         undoStack.removeAll()
         redoStack.removeAll()
 
-        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(ctx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
+        let (prevRGB, pw, ph) = StereoImageComposer.downsampleForPreview(ctx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
         previewBaseRGB = prevRGB
         previewBaseW = pw
         previewBaseH = ph

@@ -59,6 +59,9 @@
 		SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200650000000000000001 /* StereoRealistSlideDetector.swift */; };
 		SW0100660000000000000001 /* ViewStereoDomainTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200660000000000000001 /* ViewStereoDomainTypes.swift */; };
 		SW0100670000000000000001 /* ViewStereoSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200670000000000000001 /* ViewStereoSettings.swift */; };
+		SW0100680000000000000001 /* StereoImageIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200680000000000000001 /* StereoImageIO.swift */; };
+		SW0100690000000000000001 /* StereoImageComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200690000000000000001 /* StereoImageComposer.swift */; };
+		SW0100700000000000000001 /* StereoWindowEvalCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200700000000000000001 /* StereoWindowEvalCLI.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -75,6 +78,9 @@
 		SW0200650000000000000001 /* StereoRealistSlideDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRealistSlideDetector.swift; sourceTree = "<group>"; };
 		SW0200660000000000000001 /* ViewStereoDomainTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDomainTypes.swift; sourceTree = "<group>"; };
 		SW0200670000000000000001 /* ViewStereoSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoSettings.swift; sourceTree = "<group>"; };
+		SW0200680000000000000001 /* StereoImageIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoImageIO.swift; sourceTree = "<group>"; };
+		SW0200690000000000000001 /* StereoImageComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoImageComposer.swift; sourceTree = "<group>"; };
+		SW0200700000000000000001 /* StereoWindowEvalCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWindowEvalCLI.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -171,6 +177,9 @@
 				SW0200020000000000000001 /* ViewStereoModels.swift */,
 				SW0200660000000000000001 /* ViewStereoDomainTypes.swift */,
 				SW0200670000000000000001 /* ViewStereoSettings.swift */,
+				SW0200680000000000000001 /* StereoImageIO.swift */,
+				SW0200690000000000000001 /* StereoImageComposer.swift */,
+				SW0200700000000000000001 /* StereoWindowEvalCLI.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
 				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
 				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
@@ -345,7 +354,6 @@
 				SW0100370000000000000001 /* StereoWorkbenchSession.swift in Sources */,
 				SW0100560000000000000001 /* StereoWorkbenchPipelineModel.swift in Sources */,
 				SW0100380000000000000001 /* WorkspaceFolderSettings.swift in Sources */,
-				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100390000000000000001 /* StereoCardSAM3Fallback.swift in Sources */,
 				SW0100400000000000000001 /* StereoPreviewCache.swift in Sources */,
 				SW0100410000000000000001 /* StereoCardMaskEditorSheet.swift in Sources */,
@@ -357,6 +365,9 @@
 				SW0100650000000000000001 /* StereoRealistSlideDetector.swift in Sources */,
 				SW0100660000000000000001 /* ViewStereoDomainTypes.swift in Sources */,
 				SW0100670000000000000001 /* ViewStereoSettings.swift in Sources */,
+				SW0100680000000000000001 /* StereoImageIO.swift in Sources */,
+				SW0100690000000000000001 /* StereoImageComposer.swift in Sources */,
+				SW0100700000000000000001 /* StereoWindowEvalCLI.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

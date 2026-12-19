@@ -484,26 +484,26 @@ public final class ViewStereoVideoProcessor: @unchecked Sendable {
                         }
 
                     case .sbs:
-                        let sbs = ViewStereoViewModel.combineSBS(left: leftRGB, right: rightRGB, width: w, height: h)
+                        let sbs = StereoImageComposer.combineSBS(left: leftRGB, right: rightRGB, width: w, height: h)
                         if let pb = exporter.createPooledARGBPixelBuffer(fromRGB: sbs, width: w * 2, height: h) {
                             _ = exporter.appendPixelBuffer(pb, at: pts)
                         }
 
                     case .lrrl:
-                        let grid = ViewStereoViewModel.combineLRRL(left: leftRGB, right: rightRGB, width: w, height: h)
+                        let grid = StereoImageComposer.combineLRRL(left: leftRGB, right: rightRGB, width: w, height: h)
                         if let pb = exporter.createPooledARGBPixelBuffer(fromRGB: grid, width: w * 2, height: h * 2) {
                             _ = exporter.appendPixelBuffer(pb, at: pts)
                         }
 
                     case .dubois, .colorAnaglyph, .grayAnaglyph:
                         let anaType: AnaglyphType = (format == .dubois) ? .dubois : (format == .colorAnaglyph ? .color : .gray)
-                        let ana = ViewStereoViewModel.makeAnaglyph(left: leftRGB, right: rightRGB, width: w, height: h, type: anaType)
+                        let ana = StereoImageComposer.makeAnaglyph(left: leftRGB, right: rightRGB, width: w, height: h, type: anaType)
                         if let pb = exporter.createPooledARGBPixelBuffer(fromRGB: ana, width: w, height: h) {
                             _ = exporter.appendPixelBuffer(pb, at: pts)
                         }
 
                     case .polarized:
-                        let pol = ViewStereoViewModel.makePolarized(left: leftRGB, right: rightRGB, width: w, height: h)
+                        let pol = StereoImageComposer.makePolarized(left: leftRGB, right: rightRGB, width: w, height: h)
                         if let pb = exporter.createPooledARGBPixelBuffer(fromRGB: pol, width: w, height: h) {
                             _ = exporter.appendPixelBuffer(pb, at: pts)
                         }

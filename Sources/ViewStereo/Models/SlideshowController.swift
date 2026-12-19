@@ -628,19 +628,19 @@ final class SlideshowController: ObservableObject {
         // 1. ライブラリーモード（元画像表示）
         if ctx.isLibraryOriginalMode {
             if let rURL = ctx.slide.rightURL,
-               let (lRGB, lw, lh) = ViewStereoViewModel.loadNormalizedRGB(url: ctx.slide.leftURL),
-               let (rRGB, rw, rh) = ViewStereoViewModel.loadNormalizedRGB(url: rURL),
+               let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: ctx.slide.leftURL),
+               let (rRGB, rw, rh) = StereoImageIO.loadNormalizedRGB(url: rURL),
                lw == rw, lh == rh {
-                let (pL, pw, ph) = ViewStereoViewModel.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: maxDim / 2)
-                let (pR, _, _) = ViewStereoViewModel.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: maxDim / 2)
-                let combined = ViewStereoViewModel.combineSBS(left: pL, right: pR, width: pw, height: ph)
-                return ViewStereoViewModel.makeNSImage(from: combined, width: pw * 2, height: ph)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: maxDim / 2)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: maxDim / 2)
+                let combined = StereoImageComposer.combineSBS(left: pL, right: pR, width: pw, height: ph)
+                return StereoImageIO.makeNSImage(from: combined, width: pw * 2, height: ph)
             }
-            guard let (rgb, w, h) = ViewStereoViewModel.loadNormalizedRGB(url: ctx.slide.leftURL) else {
+            guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: ctx.slide.leftURL) else {
                 return nil
             }
-            let (pRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(rgb, width: w, height: h, maxDim: maxDim)
-            return ViewStereoViewModel.makeNSImage(from: pRGB, width: pw, height: ph)
+            let (pRGB, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: w, height: h, maxDim: maxDim)
+            return StereoImageIO.makeNSImage(from: pRGB, width: pw, height: ph)
         }
 
         // 2. 編集・ステレオ鑑賞モード（まず StereoPreviewCache を優先参照）
@@ -669,23 +669,23 @@ final class SlideshowController: ObservableObject {
         } else {
             // キャッシュ未生成時の高速フォールバック読み込み
             if let rURL = ctx.slide.rightURL,
-               let (lRaw, lw, lh) = ViewStereoViewModel.loadNormalizedRGB(url: ctx.slide.leftURL),
-               let (rRaw, rw, rh) = ViewStereoViewModel.loadNormalizedRGB(url: rURL),
+               let (lRaw, lw, lh) = StereoImageIO.loadNormalizedRGB(url: ctx.slide.leftURL),
+               let (rRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: rURL),
                lw == rw, lh == rh {
-                let (pL, pw, ph) = ViewStereoViewModel.downsampleForPreview(lRaw, width: lw, height: lh, maxDim: maxDim)
-                let (pR, _, _) = ViewStereoViewModel.downsampleForPreview(rRaw, width: lw, height: lh, maxDim: maxDim)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRaw, width: lw, height: lh, maxDim: maxDim)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRaw, width: lw, height: lh, maxDim: maxDim)
                 leftRGB = pL
                 rightRGB = pR
                 width = pw
                 height = ph
-            } else if let (lRaw, rRaw, pw0, ph0) = ViewStereoViewModel.loadStereoPairFromContainer(url: ctx.slide.leftURL) {
-                let (pL, pw, ph) = ViewStereoViewModel.downsampleForPreview(lRaw, width: pw0, height: ph0, maxDim: maxDim)
-                let (pR, _, _) = ViewStereoViewModel.downsampleForPreview(rRaw, width: pw0, height: ph0, maxDim: maxDim)
+            } else if let (lRaw, rRaw, pw0, ph0) = StereoImageIO.loadStereoPairFromContainer(url: ctx.slide.leftURL) {
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRaw, width: pw0, height: ph0, maxDim: maxDim)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRaw, width: pw0, height: ph0, maxDim: maxDim)
                 leftRGB = pL
                 rightRGB = pR
                 width = pw
                 height = ph
-            } else if let (rgb, w0, h0) = ViewStereoViewModel.loadNormalizedRGB(url: ctx.slide.leftURL) {
+            } else if let (rgb, w0, h0) = StereoImageIO.loadNormalizedRGB(url: ctx.slide.leftURL) {
                 if Double(w0) > Double(h0) * 1.15 {
                     let halfW = w0 / 2
                     var lSplit = [UInt8](repeating: 0, count: halfW * h0 * 3)
@@ -697,14 +697,14 @@ final class SlideshowController: ObservableObject {
                         lSplit[dstRow..<(dstRow + rowBytes)] = rgb[srcRow..<(srcRow + rowBytes)]
                         rSplit[dstRow..<(dstRow + rowBytes)] = rgb[(srcRow + rowBytes)..<(srcRow + rowBytes * 2)]
                     }
-                    let (pL, pw, ph) = ViewStereoViewModel.downsampleForPreview(lSplit, width: halfW, height: h0, maxDim: maxDim)
-                    let (pR, _, _) = ViewStereoViewModel.downsampleForPreview(rSplit, width: halfW, height: h0, maxDim: maxDim)
+                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lSplit, width: halfW, height: h0, maxDim: maxDim)
+                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(rSplit, width: halfW, height: h0, maxDim: maxDim)
                     leftRGB = pL
                     rightRGB = pR
                     width = pw
                     height = ph
                 } else {
-                    let (p2D, pw, ph) = ViewStereoViewModel.downsampleForPreview(rgb, width: w0, height: h0, maxDim: maxDim)
+                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: w0, height: h0, maxDim: maxDim)
                     leftRGB = p2D
                     rightRGB = p2D
                     width = pw
@@ -721,12 +721,12 @@ final class SlideshowController: ObservableObject {
         let effectiveNegative = baseNegative != ctx.isNegativeOverride
 
         if effectiveNegative {
-            ViewStereoViewModel.invertNegativeRGB(&dispL)
-            ViewStereoViewModel.invertNegativeRGB(&dispR)
+            StereoImageComposer.invertNegativeRGB(&dispL)
+            StereoImageComposer.invertNegativeRGB(&dispR)
         }
 
         if ctx.displayMode != .stereoviewCard {
-            ViewStereoViewModel.applyFrameStyleIfNeeded(
+            StereoImageComposer.applyFrameStyleIfNeeded(
                 left: &dispL,
                 right: &dispR,
                 width: width,
@@ -735,7 +735,7 @@ final class SlideshowController: ObservableObject {
             )
         }
 
-        let trimmed = ViewStereoViewModel.trimToTightBoundingBox(
+        let trimmed = StereoImageComposer.trimToTightBoundingBox(
             left: dispL,
             right: dispR,
             mask: (ctx.displayMode == .stereoviewCard || preserveArch) ? cardMask : nil,
@@ -773,7 +773,7 @@ final class SlideshowController: ObservableObject {
         }
 
         // 5. 標準のステレオ方式（StereoView / SBS / LRRL / Dubois / Anaglyph / 2D）
-        return ViewStereoViewModel.renderPreviewNSImage(
+        return StereoImageComposer.renderPreviewNSImage(
             left: trimmed.left,
             right: trimmed.right,
             width: trimmed.width,

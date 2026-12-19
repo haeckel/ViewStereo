@@ -506,7 +506,7 @@ final class StereoWorkbenchSession: ObservableObject {
         updateNavigationMetadata()
 
         // プレビュー用カードRGB（.dewarp タブ用 rawCardPreviewImage は常に無加工 Stage 0 カード）
-        let (rawPrevRGB, rpw, rph) = ViewStereoViewModel.downsampleForPreview(baseCtx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
+        let (rawPrevRGB, rpw, rph) = StereoImageComposer.downsampleForPreview(baseCtx.cardRGB, width: cardW, height: cardH, maxDim: 1400)
         if let rawCG = StereoCardSegmenter.shared.makeCGImage(from: rawPrevRGB, width: rpw, height: rph) {
             rawCardPreviewImage = NSImage(cgImage: rawCG, size: NSSize(width: rpw, height: rph))
         } else {
@@ -515,7 +515,7 @@ final class StereoWorkbenchSession: ObservableObject {
 
         if appliedDewarpParams.isActive {
             let (dewRGB, dewW, dewH) = StereoCardDewarper.dewarpRGB(baseCtx.cardRGB, width: cardW, height: cardH, params: appliedDewarpParams)
-            let (dPrevRGB, dpw, dph) = ViewStereoViewModel.downsampleForPreview(dewRGB, width: dewW, height: dewH, maxDim: 1400)
+            let (dPrevRGB, dpw, dph) = StereoImageComposer.downsampleForPreview(dewRGB, width: dewW, height: dewH, maxDim: 1400)
             rawPreviewBaseRGB = dPrevRGB
             previewBaseW = dpw
             previewBaseH = dph
@@ -1266,7 +1266,7 @@ final class StereoWorkbenchSession: ObservableObject {
         let guideCtx = activeNorm.isActive ? outcome.dewarpedContext : baseCtx
         let gw = max(1, guideCtx.cardWidth)
         let gh = max(1, guideCtx.cardHeight)
-        let (prevRGB, pw, ph) = ViewStereoViewModel.downsampleForPreview(guideCtx.cardRGB, width: gw, height: gh, maxDim: 1400)
+        let (prevRGB, pw, ph) = StereoImageComposer.downsampleForPreview(guideCtx.cardRGB, width: gw, height: gh, maxDim: 1400)
         rawPreviewBaseRGB = prevRGB
         previewBaseW = pw
         previewBaseH = ph

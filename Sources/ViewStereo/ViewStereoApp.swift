@@ -52,7 +52,7 @@ struct ViewStereoApp: App {
             exit(code)
         }
         if CommandLine.arguments.contains("--eval-window-dir") {
-            let code = ViewStereoViewModel.runWindowEvalFromCLI(arguments: CommandLine.arguments)
+            let code = StereoWindowEvalCLI.runWindowEvalFromCLI(arguments: CommandLine.arguments)
             exit(code)
         }
         StudioUpdateManager.shared.configure(brand: .viewStereo)
