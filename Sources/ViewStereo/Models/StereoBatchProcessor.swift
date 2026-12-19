@@ -82,7 +82,7 @@ enum StereoBatchProcessor {
         return .exportTrueStereo
     }
 
-    static func warningMessage(for out: ViewStereoViewModel.AlignmentPipelineOutput) -> String {
+    static func warningMessage(for out: StereoAlignmentEngine.Output) -> String {
         out.stereoQualityWarning
             ?? (out.salvageAdvisory.isMismatchSuspected ? String(localized: "Stereo Mismatch Detected")
                 : (out.salvageAdvisory.isUnilateralDamageSuspected ? String(localized: "Unilateral Damage Detected")
@@ -234,7 +234,7 @@ enum StereoBatchProcessor {
 
     enum BatchStepOutcome: @unchecked Sendable {
         case alignedSuccess(
-            ViewStereoViewModel.AlignmentPipelineOutput,
+            StereoAlignmentEngine.Output,
             Int,
             Int,
             Bool,
@@ -549,7 +549,7 @@ enum StereoBatchProcessor {
         }
 
         // B. ステレオ画像（カード / SBS / L+Rペア）
-        let res = ViewStereoViewModel.executeAlignmentPipeline(
+        let res = StereoAlignmentEngine.executeAlignmentPipeline(
             lRGB: lRGB, rRGB: rRGB, width: w, height: h,
             useMask: config.useMask, useSaliency: config.useSaliency, keepAR: config.keepAR,
             colorMode: config.colorMode, removeNoise: config.removeNoise,
@@ -633,7 +633,7 @@ enum StereoBatchProcessor {
             switch decision {
             case .convertTo2D3D:
                 await applyOCRAutoTextsIfNeeded(cardConfig: &itemCardCfg, item: item, mountContext: mountCtx, config: config)
-                let dmg = ViewStereoViewModel.evaluateUnilateralDamage(leftRGB: lRGB, rightRGB: rRGB, width: w, height: h)
+                let dmg = StereoAlignmentEngine.evaluateUnilateralDamage(leftRGB: lRGB, rightRGB: rRGB, width: w, height: h)
                 let side: StereoSingleEyeSide = (dmg.damagedSide == .left)
                     ? .right
                     : (dmg.damagedSide == .right ? .left : (dmg.leftSharp >= dmg.rightSharp ? .left : .right))
@@ -897,7 +897,7 @@ enum StereoBatchProcessor {
             )
         }
 
-        let res = ViewStereoViewModel.executeAlignmentPipeline(
+        let res = StereoAlignmentEngine.executeAlignmentPipeline(
             lRGB: loaded.left,
             rRGB: loaded.right,
             width: loaded.width,

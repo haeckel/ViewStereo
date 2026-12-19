@@ -45,7 +45,7 @@ enum StereoWindowEvalCLI {
                     failCnt += 1
                     return
                 }
-                let res = ViewStereoViewModel.executeAlignmentPipeline(
+                let res = StereoAlignmentEngine.executeAlignmentPipeline(
                     lRGB: loaded.left,
                     rRGB: loaded.right,
                     width: loaded.width,

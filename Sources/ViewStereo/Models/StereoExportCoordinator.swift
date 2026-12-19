@@ -94,7 +94,7 @@ enum StereoExportCoordinator {
         outputWidth: Int,
         outputHeight: Int,
         isSwapped: Bool,
-        alignmentOutput out: ViewStereoViewModel.AlignmentPipelineOutput?
+        alignmentOutput out: StereoAlignmentEngine.Output?
     ) -> String {
         if let out {
             let p = out.rectRes.params
@@ -482,7 +482,7 @@ enum StereoExportCoordinator {
     }
 
     static func saveBatchOutput(
-        out: ViewStereoViewModel.AlignmentPipelineOutput,
+        out: StereoAlignmentEngine.Output,
         item: StereoBatchItem,
         srcWidth: Int,
         srcHeight: Int,
@@ -545,7 +545,7 @@ enum StereoExportCoordinator {
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
         saveReport: Bool,
-        alignmentOutput out: ViewStereoViewModel.AlignmentPipelineOutput? = nil
+        alignmentOutput out: StereoAlignmentEngine.Output? = nil
     ) -> Bool {
         let ext = imageFormat.fileExtension
         let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp)

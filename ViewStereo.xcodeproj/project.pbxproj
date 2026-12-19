@@ -68,6 +68,7 @@
 		SW0100740000000000000001 /* StereoBatchProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200740000000000000001 /* StereoBatchProcessor.swift */; };
 		SW0100750000000000000001 /* StereoVideoPlaybackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */; };
 		SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */; };
+		SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200770000000000000001 /* StereoAlignmentEngine.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -93,6 +94,7 @@
 		SW0200740000000000000001 /* StereoBatchProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoBatchProcessor.swift; sourceTree = "<group>"; };
 		SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoVideoPlaybackCoordinator.swift; sourceTree = "<group>"; };
 		SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoVintageRestorationEngine.swift; sourceTree = "<group>"; };
+		SW0200770000000000000001 /* StereoAlignmentEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoAlignmentEngine.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 				SW0200740000000000000001 /* StereoBatchProcessor.swift */,
 				SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */,
 				SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */,
+				SW0200770000000000000001 /* StereoAlignmentEngine.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
 				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
 				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
@@ -392,6 +395,7 @@
 				SW0100740000000000000001 /* StereoBatchProcessor.swift in Sources */,
 				SW0100750000000000000001 /* StereoVideoPlaybackCoordinator.swift in Sources */,
 				SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */,
+				SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

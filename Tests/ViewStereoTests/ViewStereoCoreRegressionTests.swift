@@ -1502,4 +1502,148 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(box.stages.isEmpty)
         XCTAssertEqual(box.lastProgress, 1.0, accuracy: 1e-6)
     }
+
+    // MARK: - 13. Phase A-6b: StereoAlignmentEngine 並列ワープ決定論性 ＆ 異常診断テスト
+
+    func testAlignmentEngineParallelWarpDeterminismAndIntersectionMask() throws {
+        // 1. Metal 並列ワープの非競合スロット実行の決定論性（RGB + Alpha 4 スロット）
+        let renderer = try XCTUnwrap(try? MetalWarpRenderer())
+        let w = 64
+        let h = 48
+        var left = [UInt8](repeating: 0, count: w * h * 3)
+        var right = [UInt8](repeating: 0, count: w * h * 3)
+        var alphaL = [UInt8](repeating: 255, count: w * h)
+        var alphaR = [UInt8](repeating: 255, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let idx = (y * w + x) * 3
+                left[idx] = UInt8((x * 4) % 256)
+                left[idx + 1] = UInt8((y * 5) % 256)
+                left[idx + 2] = 128
+                right[idx] = UInt8(((x + 3) * 4) % 256)
+                right[idx + 1] = UInt8((y * 5) % 256)
+                right[idx + 2] = 96
+                if x < 4 && y < 4 {
+                    alphaL[y * w + x] = 0
+                    alphaR[y * w + x] = 0
+                }
+            }
+        }
+        let hL = HomographyGeometry.translation(dx: -1.5, dy: 0.0)
+        let hR = HomographyGeometry.translation(dx: 1.5, dy: 0.0)
+
+        let runA = try XCTUnwrap(StereoAlignmentEngine.runParallelWarps(
+            renderer: renderer,
+            warpSrcL: left,
+            warpSrcR: right,
+            width: w,
+            height: h,
+            shiftL: hL,
+            shiftR: hR,
+            cropOrigin: SIMD2<Double>(2, 2),
+            dstWidth: 56,
+            dstHeight: 40,
+            alphaL: alphaL,
+            alphaR: alphaR
+        ))
+        let runB = try XCTUnwrap(StereoAlignmentEngine.runParallelWarps(
+            renderer: renderer,
+            warpSrcL: left,
+            warpSrcR: right,
+            width: w,
+            height: h,
+            shiftL: hL,
+            shiftR: hR,
+            cropOrigin: SIMD2<Double>(2, 2),
+            dstWidth: 56,
+            dstHeight: 40,
+            alphaL: alphaL,
+            alphaR: alphaR
+        ))
+        XCTAssertEqual(runA.warpedL, runB.warpedL)
+        XCTAssertEqual(runA.warpedR, runB.warpedR)
+        XCTAssertEqual(runA.alphaL, runB.alphaL)
+        XCTAssertEqual(runA.alphaR, runB.alphaR)
+        XCTAssertEqual(runA.warpedL.count, 56 * 40 * 3)
+
+        // 2. 交差マスク生成：通常時は AND、片側が大きく欠損（< 50%）した場合は大きい側へフォールバック
+        let fullMask = [UInt8](repeating: 255, count: 100)
+        var brokenMask = [UInt8](repeating: 0, count: 100)
+        for i in 0..<30 { brokenMask[i] = 255 }
+        let fallbackRes = StereoAlignmentEngine.buildIntersectionMask(alphaL: fullMask, alphaR: brokenMask, width: 10, height: 10)
+        XCTAssertTrue(fallbackRes.usedFallback)
+        XCTAssertEqual(fallbackRes.mask, fullMask)
+        XCTAssertNotNil(fallbackRes.warningMessage)
+    }
+
+    func testAlignmentEngineQualityPseudoscopicAndUnilateralDamageDiagnostics() {
+        // 1. 偽視判定：正視（下が負・上が正）は false、偽視（下が正・上が負）は true
+        var orthoscopicSamples: [DisparitySample] = []
+        var pseudoscopicSamples: [DisparitySample] = []
+        for i in 0..<24 {
+            let y = 20.0 + Double(i) * (460.0 / 23.0)
+            let normY = y / 500.0
+            let orthoP = 10.0 - 24.0 * normY
+            orthoscopicSamples.append(DisparitySample(x: 200.0, y: y, parallax: orthoP, saliency: 0.5, foregroundWeight: 0.7))
+            pseudoscopicSamples.append(DisparitySample(x: 200.0, y: y, parallax: -orthoP, saliency: 0.5, foregroundWeight: 0.7))
+        }
+        XCTAssertFalse(StereoAlignmentEngine.detectPseudoscopicParallax(samples: orthoscopicSamples, height: 500.0, isCardSource: false))
+        XCTAssertTrue(StereoAlignmentEngine.detectPseudoscopicParallax(samples: pseudoscopicSamples, height: 500.0, isCardSource: false))
+
+        // 2. ステレオ品質診断：特徴点不足・高 vRMSE 破綻・偽視警告・正常ペア
+        let dummyMatches = (0..<24).map { i in
+            StereoMatchPoint(x1: Double(i * 10), y1: 100, x2: Double(i * 10), y2: 100, weight: 1.0, isInlier: true)
+        }
+        let lowMatchQual = StereoAlignmentEngine.evaluateStereoQuality(
+            matches: Array(dummyMatches.prefix(5)),
+            samples: Array(orthoscopicSamples.prefix(5)),
+            width: 500, height: 500, verticalRMSE: 0.5, isPseudoscopic: false, isSwapped: false
+        )
+        XCTAssertTrue(lowMatchQual.isMismatch)
+        XCTAssertNotNil(lowMatchQual.warningText)
+
+        let highRMSEQual = StereoAlignmentEngine.evaluateStereoQuality(
+            matches: dummyMatches,
+            samples: orthoscopicSamples,
+            width: 500, height: 500, verticalRMSE: 9.5, isPseudoscopic: false, isSwapped: false
+        )
+        XCTAssertTrue(highRMSEQual.isMismatch)
+
+        let pseudoWarnQual = StereoAlignmentEngine.evaluateStereoQuality(
+            matches: dummyMatches,
+            samples: pseudoscopicSamples,
+            width: 500, height: 500, verticalRMSE: 0.6, isPseudoscopic: true, isSwapped: false
+        )
+        XCTAssertFalse(pseudoWarnQual.isMismatch)
+        XCTAssertNotNil(pseudoWarnQual.warningText)
+
+        let normalQual = StereoAlignmentEngine.evaluateStereoQuality(
+            matches: dummyMatches,
+            samples: orthoscopicSamples,
+            width: 500, height: 500, verticalRMSE: 0.6, isPseudoscopic: false, isSwapped: false
+        )
+        XCTAssertFalse(normalQual.isMismatch)
+        XCTAssertNil(normalQual.warningText)
+
+        // 3. 片側破損評価：左眼に大きな白抜け欠損（> 10%）を作ると left が破損側として検出されること
+        let dw = 128, dh = 128
+        var left = [UInt8](repeating: 120, count: dw * dh * 3)
+        var right = [UInt8](repeating: 120, count: dw * dh * 3)
+        for y in 0..<dh {
+            for x in 0..<dw {
+                let idx = (y * dw + x) * 3
+                let tex = UInt8(100 + ((x + y) % 40))
+                left[idx] = tex; left[idx + 1] = tex; left[idx + 2] = tex
+                right[idx] = tex; right[idx + 1] = tex; right[idx + 2] = tex
+                // 左眼左上 48x48（全体の約 14%）を純白欠損にする
+                if x < 48 && y < 48 {
+                    left[idx] = 252; left[idx + 1] = 252; left[idx + 2] = 252
+                }
+            }
+        }
+        let dmg = StereoAlignmentEngine.evaluateUnilateralDamage(leftRGB: left, rightRGB: right, width: dw, height: dh)
+        XCTAssertTrue(dmg.isDamaged)
+        XCTAssertEqual(dmg.damagedSide, .left)
+        XCTAssertGreaterThan(dmg.leftDefect, dmg.rightDefect)
+    }
 }

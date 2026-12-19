@@ -130,7 +130,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
            let rootFolderURL = job.rootFolderURL,
            let relKey = job.relKey {
             let crop = finalized.cropResult
-            let res = ViewStereoViewModel.executeAlignmentPipeline(
+            let res = StereoAlignmentEngine.executeAlignmentPipeline(
                 lRGB: crop.leftRGB,
                 rRGB: crop.rightRGB,
                 width: crop.width,
