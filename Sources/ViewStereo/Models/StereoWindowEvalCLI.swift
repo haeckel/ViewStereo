@@ -37,7 +37,7 @@ enum StereoWindowEvalCLI {
         var sumMs = 0.0
         for (i, item) in items.enumerated() {
             autoreleasepool {
-                guard let loaded = ViewStereoViewModel.loadBatchPair(item: item, cardMode: .keepArchBlack, useCoreML: true, interpretation: .auto) else {
+                guard let loaded = StereoBatchProcessor.loadBatchPair(item: item, cardMode: .keepArchBlack, useCoreML: true, interpretation: .auto) else {
                     failCnt += 1
                     return
                 }

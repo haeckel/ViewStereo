@@ -1008,4 +1008,143 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(deliveryItems.first?.kind, .image)
         XCTAssertFalse(FileManager.default.fileExists(atPath: reportURL.path))
     }
+
+    // MARK: - 10. Phase A-4b: BatchWarningPolicy 判定 ＆ キャンセル・フォルダ切替復帰テスト
+
+    func testBatchWarningPolicyAndCachedSkipDecisions() {
+        // 1. 事前キャッシュ済みステータスによる高速スキップ判定
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: false, warningPolicy: .skipWarnings, cachedStatus: .warning("Mismatch")),
+            .skipWarning
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: false, warningPolicy: .skipWarnings, cachedStatus: .failed("Error")),
+            .skipWarning
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: false, warningPolicy: .skipWarnings, cachedStatus: .completed),
+            .process
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: false, warningPolicy: .onlyConvertWarningsTo3D, cachedStatus: .completed),
+            .skipClean
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: false, warningPolicy: .onlyConvertWarningsTo3D, cachedStatus: .warning("Warn")),
+            .process
+        )
+        // verifyOnly 時はキャッシュスキップを行わない
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateCachedStatusSkip(verifyOnly: true, warningPolicy: .skipWarnings, cachedStatus: .warning("Warn")),
+            .process
+        )
+
+        // 2. 4 ポリシー ×（警告あり / なし / 整準失敗 / 2D ソース / verifyOnly）判定マトリクス
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .exportAll, alignmentSucceeded: true, hasWarning: true, is2DSource: false),
+            .exportTrueStereo
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .skipWarnings, alignmentSucceeded: true, hasWarning: true, is2DSource: false),
+            .skipWarning
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .convertWarningsTo3D, alignmentSucceeded: true, hasWarning: true, is2DSource: false),
+            .convertTo2D3D
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .onlyConvertWarningsTo3D, alignmentSucceeded: true, hasWarning: false, is2DSource: false),
+            .skipClean
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .onlyConvertWarningsTo3D, alignmentSucceeded: true, hasWarning: true, is2DSource: false),
+            .convertTo2D3D
+        )
+
+        // 整準失敗時のサルベージ切替
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .exportAll, alignmentSucceeded: false, hasWarning: true, is2DSource: false),
+            .failAlignment
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .skipWarnings, alignmentSucceeded: false, hasWarning: true, is2DSource: false),
+            .failAlignment
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .convertWarningsTo3D, alignmentSucceeded: false, hasWarning: true, is2DSource: false),
+            .convertTo2D3D
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: true, warningPolicy: .convertWarningsTo3D, alignmentSucceeded: false, hasWarning: true, is2DSource: false),
+            .failAlignment
+        )
+
+        // 2D 写真ソースの判定
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .onlyConvertWarningsTo3D, alignmentSucceeded: true, hasWarning: false, is2DSource: true),
+            .skipClean
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: false, warningPolicy: .exportAll, alignmentSucceeded: true, hasWarning: false, is2DSource: true),
+            .convertTo2D3D
+        )
+        XCTAssertEqual(
+            StereoBatchProcessor.evaluateItemAction(verifyOnly: true, warningPolicy: .onlyConvertWarningsTo3D, alignmentSucceeded: true, hasWarning: false, is2DSource: true),
+            .convertTo2D3D
+        )
+    }
+
+    func testBatchCancellationAndFolderSwitchResetsBusyState() async throws {
+        let folderA = tempWorkspaceDir.appendingPathComponent("CancelFolderA", isDirectory: true)
+        let folderB = tempWorkspaceDir.appendingPathComponent("CancelFolderB", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+
+        var items: [StereoBatchItem] = []
+        for idx in 0..<4 {
+            let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 200, eyeHeight: 140, disparityPx: 5, seed: 20 + idx)
+            let url = folderA.appendingPathComponent("cancel_item_\(idx).png")
+            try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
+            items.append(StereoBatchItem(
+                baseName: "cancel_item_\(idx)",
+                displayLabel: "cancel_item_\(idx).png",
+                leftURL: url,
+                rightURL: nil
+            ))
+        }
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.inputInterpretation = .forceStereo
+
+        // 1. ユーザーキャンセルで即座にビジーフラグが復帰し、完了サマリに wasCancelled = true が記録されること
+        vm.startBatchProcessing(
+            inputDir: folderA,
+            itemsOverride: items,
+            verifyOnly: true,
+            suppressCompletionUI: false
+        )
+        XCTAssertTrue(vm.isBatchRunning)
+        vm.cancelBatchProcessing()
+        XCTAssertFalse(vm.isBatchRunning)
+        XCTAssertEqual(vm.batchCurrentFile, "")
+
+        let cancelSettled = await waitUntil(timeoutSeconds: 8.0) { vm.batchCompletionSummary?.wasCancelled == true }
+        XCTAssertTrue(cancelSettled)
+        XCTAssertFalse(vm.isBatchRunning)
+
+        // 2. バッチ実行中のフォルダ切替で進行中タスクが中断され、バッチ／初期検証フラグが初期状態へ復帰すること
+        vm.startBatchProcessing(
+            inputDir: folderA,
+            itemsOverride: items,
+            verifyOnly: true,
+            suppressCompletionUI: true
+        )
+        XCTAssertTrue(vm.isBatchRunning)
+        vm.setWorkspaceRootFolder(folderB)
+        XCTAssertFalse(vm.isBatchRunning)
+        XCTAssertFalse(vm.isRunningInitialVerification)
+        XCTAssertFalse(vm.isBlockingInitialVerification)
+        XCTAssertEqual(vm.batchCurrentFile, "")
+        XCTAssertEqual(vm.initialVerificationCurrentFile, "")
+    }
 }

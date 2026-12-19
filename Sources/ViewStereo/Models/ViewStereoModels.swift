@@ -330,6 +330,7 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var isBlockingInitialVerification: Bool = false
     @Published var initialVerificationProgressText: String = ""
     private var initialVerificationTask: Task<Void, Never>? = nil
+    private var activeInitialVerificationRunID: UUID? = nil
     @Published var hasUnsavedFolderSettings: Bool = false
     private var currentItemBaselineSettings: FolderItemSettings? = nil
 
@@ -818,10 +819,13 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 選択中（またはフォルダ全体）の未キャッシュ画像に対してプレビューキャッシュを一括生成する
     func cancelPreviewCacheBuild() {
+        activeInitialVerificationRunID = nil
         initialVerificationTask?.cancel()
         initialVerificationTask = nil
         isRunningInitialVerification = false
+        isBlockingInitialVerification = false
         initialVerificationProgressText = ""
+        initialVerificationCurrentFile = ""
         statusMessage = String(localized: "Preview cache build cancelled.")
     }
 
@@ -855,12 +859,15 @@ final class ViewStereoViewModel: ObservableObject {
         let renderer = metalRenderer
         let settingsSnapshot = folderSettingsMap
 
-        initialVerificationTask = Task {
+        let runID = UUID()
+        activeInitialVerificationRunID = runID
+        initialVerificationTask = Task { [weak self] in
+            guard let self else { return }
             var generatedCount = 0
             var skippedCount = 0
 
             for (idx, item) in imageItems.enumerated() {
-                if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != root { break }
+                if Task.isCancelled || self.activeInitialVerificationRunID != runID || self.workspaceRootFolder?.standardizedFileURL != root { break }
                 self.initialVerificationCurrentFile = item.displayLabel
                 self.initialVerificationCompletedCount = idx
                 self.initialVerificationProgressText = String(
@@ -898,7 +905,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let maskOverride = itemSetting?.maskGuideOverride
                 let itemDewarp = itemSetting?.cardDewarpParams
                 let saved = await Task.detached(priority: .utility) { () -> Bool in
-                    guard let loaded = Self.loadBatchPair(
+                    guard let loaded = StereoBatchProcessor.loadBatchPair(
                         item: item,
                         cardMode: cardMode,
                         useCoreML: useCoreML,
@@ -957,9 +964,14 @@ final class ViewStereoViewModel: ObservableObject {
             }
 
             await MainActor.run {
+                guard self.activeInitialVerificationRunID == runID else { return }
+                self.activeInitialVerificationRunID = nil
+                self.initialVerificationTask = nil
                 self.isRunningInitialVerification = false
+                self.isBlockingInitialVerification = false
                 self.initialVerificationCompletedCount = imageItems.count
                 self.initialVerificationProgressText = ""
+                self.initialVerificationCurrentFile = ""
                 self.statusMessage = String(
                     format: String(localized: "Preview cache complete: %lld generated, %lld skipped."),
                     generatedCount, skippedCount
@@ -1469,7 +1481,7 @@ final class ViewStereoViewModel: ObservableObject {
                 outputFolder: batchOutputFolder
             )
             if isBatchQueueActive, let dir = batchInputFolder {
-                batchQueueItems = Self.discoverBatchItems(in: dir, mode: batchPairingMode)
+                batchQueueItems = StereoBatchProcessor.discoverBatchItems(in: dir, mode: batchPairingMode)
             }
         }
     }
@@ -1512,11 +1524,12 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var batchQueueItems: [StereoBatchItem] = []
     @Published var isBatchQueueActive: Bool = false
     private var batchTask: Task<Void, Never>? = nil
+    private var activeBatchRunID: UUID? = nil
 
     func prepareBatchQueue(folder: URL) {
         batchInputFolder = folder
         batchOutputFolder = folder.appendingPathComponent("ViewStereo_Output", isDirectory: true)
-        batchQueueItems = Self.discoverBatchItems(in: folder, mode: batchPairingMode)
+        batchQueueItems = StereoBatchProcessor.discoverBatchItems(in: folder, mode: batchPairingMode)
         isBatchQueueActive = true
         batchCompletionSummary = nil
         isBatchSectionExpanded = true
@@ -2215,7 +2228,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
                 if cardMode != .off,
                    !isViewMasterSBS,
-                   var card = Self.extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
+                   var card = StereoBatchProcessor.extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
                     let segReport = StereoCardSegmenter.shared.latestGateReport
                     Task { @MainActor in
                         self.latestCardSegReport = segReport
@@ -5272,7 +5285,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     /// 2D→3D 深度マップから視差サンプルを抽出し、ステレオウィンドウ違反を防ぐ最適 focusRatio を算出する
-    nonisolated private static func computeDepthWindowSetup(
+    nonisolated static func computeDepthWindowSetup(
         disparityMap: [Float],
         depthW: Int,
         depthH: Int,
@@ -5995,7 +6008,7 @@ final class ViewStereoViewModel: ObservableObject {
                 rightURL: nil
             )
             let hydrated = await Task.detached(priority: .userInitiated) { () -> (loaded: (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?), out: AlignmentPipelineOutput)? in
-                guard let loaded = Self.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp, maskGuideOverride: maskOverride, dewarpParams: activeDewarp),
+                guard let loaded = StereoBatchProcessor.loadBatchPair(item: item, cardMode: cardMode, useCoreML: useCoreML, interpretation: interp, maskGuideOverride: maskOverride, dewarpParams: activeDewarp),
                       !loaded.is2DPhoto else {
                     return nil
                 }
@@ -7410,10 +7423,10 @@ final class ViewStereoViewModel: ObservableObject {
 
     func setWorkspaceRootFolder(_ folder: URL) {
         enterLibraryMode()
-        initialVerificationTask?.cancel()
-        initialVerificationTask = nil
-        isRunningInitialVerification = false
-        initialVerificationProgressText = ""
+        cancelInitialVerification()
+        if isBatchRunning || batchTask != nil {
+            cancelBatchProcessing()
+        }
 
         let stdFolder = folder.standardizedFileURL
         let outDir = stdFolder.appendingPathComponent("ViewStereo_Output", isDirectory: true)
@@ -7538,6 +7551,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func cancelInitialVerification() {
+        activeInitialVerificationRunID = nil
         initialVerificationTask?.cancel()
         initialVerificationTask = nil
         isRunningInitialVerification = false
@@ -7592,324 +7606,136 @@ final class ViewStereoViewModel: ObservableObject {
     private func scheduleDifferentialInitialVerification(in folder: URL, targetURLs: Set<URL>? = nil, blocking: Bool = false) {
         initialVerificationTask?.cancel()
         let stdFolder = folder.standardizedFileURL
-        let pairingMode = effectiveBrowserPairingMode
-        let includeSub = batchIncludeSubfolders
-        let outFolder = batchOutputFolder
-        let cardMode = stereoCardMode
-        let useCoreML = useCoreMLCardSegmentation
-        let interp = (workspaceMode == .convert2DTo3D ? .force2D : inputInterpretation)
-        let useMask = usePersonMotionMask
-        let useSaliency = useAttentionSaliency
-        let keepAR = keepOriginalAspectRatio
-        let colorMode = autoColorMode
-        let removeNoise = effectiveRemoveUnilateralNoise
-        let renderer = metalRenderer
+        let runID = UUID()
+        activeInitialVerificationRunID = runID
 
-        initialVerificationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let allItems = await Task.detached(priority: .utility) {
-                WorkspaceScanner.collectBatchItems(
-                    from: [],
-                    rootFolder: stdFolder,
-                    pairingMode: pairingMode,
-                    includeSubfolders: includeSub,
-                    customOutputFolder: outFolder
-                ).filter { !$0.isVideo }
-            }.value
+        let config = StereoBatchProcessor.InitialVerificationConfiguration(
+            folder: stdFolder,
+            targetURLs: targetURLs,
+            blocking: blocking,
+            pairingMode: effectiveBrowserPairingMode,
+            includeSubfolders: batchIncludeSubfolders,
+            customOutputFolder: batchOutputFolder,
+            cardMode: stereoCardMode,
+            useCoreML: useCoreMLCardSegmentation,
+            interpretation: workspaceMode == .convert2DTo3D ? .force2D : inputInterpretation,
+            useMask: usePersonMotionMask,
+            useSaliency: useAttentionSaliency,
+            keepAR: keepOriginalAspectRatio,
+            colorMode: autoColorMode,
+            removeNoise: effectiveRemoveUnilateralNoise,
+            autoSwapPseudoscopic: ViewStereoSettings.shared.autoSwapPseudoscopic,
+            existingVerificationsSnapshot: initialVerificationsMap,
+            renderer: metalRenderer
+        )
 
-            guard !Task.isCancelled, self.workspaceRootFolder?.standardizedFileURL == stdFolder else { return }
-
-            // 既に initialVerificationsMap にあるものは即座にファイルブラウザへステータス反映し、
-            // 未検証または OCR 未抽出のアイテムだけを差分対象にする
-            var pendingItems: [(item: StereoBatchItem, relKey: String, ocrOnly: Bool)] = []
-            for item in allItems {
-                if let targets = targetURLs {
-                    if targets.contains(item.leftURL.standardizedFileURL) {
-                        guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: stdFolder) else {
-                            continue
-                        }
-                        pendingItems.append((item, relKey, false))
-                    }
-                    continue
+        initialVerificationTask = Task { [weak self] in
+            await StereoBatchProcessor.runDifferentialInitialVerification(
+                config: config,
+                isFolderStillActive: { @MainActor [weak self] in
+                    guard let self else { return false }
+                    return self.activeInitialVerificationRunID == runID
+                        && self.workspaceRootFolder?.standardizedFileURL == stdFolder
+                },
+                shouldPauseForBatchOrVideo: { @MainActor [weak self] in
+                    guard let self else { return false }
+                    return self.isBatchRunning || self.isExportingVideo
+                },
+                shouldPauseForProcessing: { @MainActor [weak self] in
+                    guard let self else { return false }
+                    return self.isProcessing
+                },
+                onEvent: { @MainActor [weak self] event in
+                    self?.handleInitialVerificationEvent(event, runID: runID, folder: stdFolder)
                 }
-                guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: stdFolder) else {
-                    continue
+            )
+        }
+    }
+
+    private func handleInitialVerificationEvent(
+        _ event: StereoBatchProcessor.InitialVerificationEvent,
+        runID: UUID,
+        folder stdFolder: URL
+    ) {
+        guard activeInitialVerificationRunID == runID else { return }
+
+        switch event {
+        case .syncedExistingStatus(let itemID, let status):
+            workspaceItemStatuses[itemID] = status
+
+        case .emptyQueue:
+            activeInitialVerificationRunID = nil
+            initialVerificationTask = nil
+            isRunningInitialVerification = false
+            isBlockingInitialVerification = false
+            initialVerificationProgressText = ""
+            initialVerificationCurrentFile = ""
+
+        case .started(let total, let blocking):
+            isRunningInitialVerification = true
+            isBlockingInitialVerification = blocking
+            initialVerificationTotalCount = total
+            initialVerificationCompletedCount = 0
+
+        case .paused(let completed, _, let currentFile, let text):
+            initialVerificationCompletedCount = completed
+            initialVerificationCurrentFile = currentFile
+            initialVerificationProgressText = text
+
+        case .progress(let completed, _, let currentFile, let text):
+            initialVerificationCompletedCount = completed
+            initialVerificationCurrentFile = currentFile
+            initialVerificationProgressText = text
+
+        case .itemVerified(let item, let relKey, let ocrOnly, let record):
+            if ocrOnly {
+                if var existing = initialVerificationsMap[relKey] {
+                    existing.ocrBottomCaption = record.ocrBottomCaption ?? ""
+                    existing.ocrTopCenter = record.ocrTopCenter ?? ""
+                    existing.ocrLeftMargin = record.ocrLeftMargin ?? ""
+                    existing.ocrRightMargin = record.ocrRightMargin ?? ""
+                    initialVerificationsMap[relKey] = existing
+                    syncBrowserOCRSearchIndex()
                 }
-                if let existing = self.initialVerificationsMap[relKey] {
-                    switch existing.statusKind {
-                    case "ok":
-                        self.workspaceItemStatuses[item.id] = .completed
-                    case "warning":
-                        self.workspaceItemStatuses[item.id] = .warning(existing.warningMessage ?? String(localized: "Warning"))
-                    case "error":
-                        self.workspaceItemStatuses[item.id] = .failed(existing.warningMessage ?? String(localized: "Error"))
-                    default:
-                        break
-                    }
-                    if existing.ocrBottomCaption == nil && existing.autoMaskGuide != nil {
-                        pendingItems.append((item, relKey, true))
-                    }
+            } else {
+                // 初期検証レコードは不変枠として未登録時のみ記録する
+                if initialVerificationsMap[relKey] == nil {
+                    initialVerificationsMap[relKey] = record
+                    syncBrowserOCRSearchIndex()
+                }
+                if let status = StereoBatchProcessor.workspaceStatus(for: record) {
+                    workspaceItemStatuses[item.id] = status
                 } else {
-                    pendingItems.append((item, relKey, false))
+                    workspaceItemStatuses[item.id] = .failed(record.warningMessage ?? String(localized: "Error"))
                 }
             }
 
-            guard !pendingItems.isEmpty else {
-                self.isRunningInitialVerification = false
-                self.isBlockingInitialVerification = false
-                self.initialVerificationProgressText = ""
-                self.initialVerificationCurrentFile = ""
-                return
+        case .checkpointSave(let pendingSaveKeys):
+            if ViewStereoLibraryManager.shared.useCentralLibrary {
+                for k in pendingSaveKeys {
+                    saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
+                }
+            } else {
+                saveWorkspaceFolderSettings(silent: true)
             }
 
-            self.isRunningInitialVerification = true
-            self.isBlockingInitialVerification = blocking
-            let total = pendingItems.count
-            self.initialVerificationTotalCount = total
-            self.initialVerificationCompletedCount = 0
-            var dirtySinceLastSave = 0
-            var pendingSaveKeys: [String] = []
-
-            for (idx, entry) in pendingItems.enumerated() {
-                if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != stdFolder { break }
-                self.initialVerificationCompletedCount = idx
-                self.initialVerificationCurrentFile = entry.item.leftURL.lastPathComponent
-
-                // 一括処理・動画書き出し中のみ一時停止し、手動設定やワークベンチ操作中はバックグラウンドで継続する
-                while !Task.isCancelled &&
-                        (self.isBatchRunning || self.isExportingVideo) {
-                    self.initialVerificationProgressText = String(
-                        format: String(localized: "Initial Verification Paused (%d/%d)"),
-                        idx, total
-                    )
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-                while !Task.isCancelled && self.isProcessing {
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                }
-                if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != stdFolder { break }
-
-                self.initialVerificationProgressText = String(
-                    format: String(localized: "Initial Verification %d/%d..."),
-                    idx + 1, total
-                )
-
-                let item = entry.item
-                let relKey = entry.relKey
-                let ocrOnly = entry.ocrOnly
-                let record: InitialStereoVerificationRecord = await Task.detached(priority: .utility) {
-                    guard let loaded = Self.loadBatchPair(
-                        item: item,
-                        cardMode: cardMode,
-                        useCoreML: useCoreML,
-                        interpretation: interp
-                    ) else {
-                        return InitialStereoVerificationRecord(
-                            verifiedAt: Date(),
-                            statusKind: "error",
-                            warningMessage: "Failed to load image",
-                            verticalRMSE: 0.0,
-                            disparityRangePercent: 0.0,
-                            isPseudoscopic: false,
-                            isStereoMismatch: false,
-                            autoWindowShiftX: 0.0,
-                            autoIsSwapped: false,
-                            autoMaskGuide: nil
-                        )
-                    }
-
-                    var ocrRec: (bottomCaption: String, topCenter: String, leftMargin: String, rightMargin: String) = ("", "", "", "")
-                    if let ctx = loaded.mountContext {
-                        ocrRec = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
-                    }
-
-                    if ocrOnly {
-                        return InitialStereoVerificationRecord(
-                            verifiedAt: Date(),
-                            statusKind: "ok",
-                            warningMessage: nil,
-                            verticalRMSE: 0.0,
-                            disparityRangePercent: 0.0,
-                            isPseudoscopic: false,
-                            isStereoMismatch: false,
-                            autoWindowShiftX: 0.0,
-                            autoIsSwapped: false,
-                            autoMaskGuide: nil,
-                            ocrBottomCaption: ocrRec.bottomCaption,
-                            ocrTopCenter: ocrRec.topCenter,
-                            ocrLeftMargin: ocrRec.leftMargin,
-                            ocrRightMargin: ocrRec.rightMargin
-                        )
-                    }
-
-                    let res = Self.executeAlignmentPipeline(
-                        lRGB: loaded.left,
-                        rRGB: loaded.right,
-                        width: loaded.width,
-                        height: loaded.height,
-                        useMask: useMask,
-                        useSaliency: useSaliency,
-                        keepAR: keepAR,
-                        colorMode: colorMode,
-                        removeNoise: removeNoise,
-                        preserveArch: loaded.preservedArch,
-                        isCardSource: loaded.preservedArch || (loaded.mountContext != nil),
-                        mountContext: loaded.mountContext,
-                        renderer: renderer
-                    )
-
-                    let maskGuide: FolderMaskGuideOverride? = loaded.mountContext.map { ctx in
-                        let cw = Double(max(1, ctx.cardWidth))
-                        let ch = Double(max(1, ctx.cardHeight))
-                        return FolderMaskGuideOverride(
-                            boxL: InteractivePromptBox(
-                                normMinX: Double(ctx.leftBox.x0) / cw,
-                                normMinY: Double(ctx.leftBox.y0) / ch,
-                                normMaxX: Double(ctx.leftBox.x1) / cw,
-                                normMaxY: Double(ctx.leftBox.y1) / ch
-                            ),
-                            boxR: InteractivePromptBox(
-                                normMinX: Double(ctx.rightBox.x0) / cw,
-                                normMinY: Double(ctx.rightBox.y0) / ch,
-                                normMaxX: Double(ctx.rightBox.x1) / cw,
-                                normMaxY: Double(ctx.rightBox.y1) / ch
-                            ),
-                            topArchRatio: ctx.archParams.topRyRatio,
-                            botRoundRatio: ctx.archParams.botRyRatio
-                        )
-                    }
-
-                    switch res {
-                    case .failure(let err):
-                        return InitialStereoVerificationRecord(
-                            verifiedAt: Date(),
-                            statusKind: "error",
-                            warningMessage: "Alignment failed (\(err))",
-                            verticalRMSE: 0.0,
-                            disparityRangePercent: 0.0,
-                            isPseudoscopic: false,
-                            isStereoMismatch: false,
-                            autoWindowShiftX: 0.0,
-                            autoIsSwapped: false,
-                            autoMaskGuide: maskGuide,
-                            ocrBottomCaption: ocrRec.bottomCaption,
-                            ocrTopCenter: ocrRec.topCenter,
-                            ocrLeftMargin: ocrRec.leftMargin,
-                            ocrRightMargin: ocrRec.rightMargin
-                        )
-                    case .success(let out):
-                        let warnMsg = out.stereoQualityWarning
-                            ?? (out.salvageAdvisory.shouldShowSalvagePrompt ? (out.salvageAdvisory.mismatchReasonText ?? String(localized: "Stereo Salvage Recommended")) : nil)
-                        let statusKind = (warnMsg != nil) ? "warning" : "ok"
-                        let didAutoSwap = out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic
-                        let cacheSig = StereoPreviewCache.makeRecipeSignature(
-                            cardModeRaw: cardMode.rawValue,
-                            useCoreML: useCoreML,
-                            colorModeRaw: colorMode.rawValue,
-                            keepAR: keepAR,
-                            useMask: useMask,
-                            useSaliency: useSaliency,
-                            removeNoise: removeNoise,
-                            reconstructionKey: StereoReconstructionMode.trueStereo.storageKey,
-                            maskGuideOverride: nil
-                        )
-                        var cacheMeta = StereoPreviewCache.Metadata(
-                            width: out.prevCW,
-                            height: out.prevCH,
-                            windowShiftX: out.windowDecision.optimalShiftX,
-                            isSwapped: didAutoSwap,
-                            preservedArch: loaded.preservedArch,
-                            verticalRMSE: out.rectRes.verticalRMSEPixels,
-                            disparityRangePercent: out.dispRangePct,
-                            savedAt: Date(),
-                            recipeSignature: cacheSig
-                        )
-                        cacheMeta.applyMountContext(loaded.mountContext)
-                        StereoPreviewCache.save(
-                            folderURL: stdFolder,
-                            relKey: relKey,
-                            leftRGB: out.prevWarpedL,
-                            rightRGB: out.prevWarpedR,
-                            cardMask: out.prevWarpedCardMask,
-                            metadata: cacheMeta
-                        )
-                        return InitialStereoVerificationRecord(
-                            verifiedAt: Date(),
-                            statusKind: statusKind,
-                            warningMessage: warnMsg,
-                            verticalRMSE: out.rectRes.verticalRMSEPixels,
-                            disparityRangePercent: out.dispRangePct,
-                            isPseudoscopic: out.isPseudoscopicSuspected,
-                            isStereoMismatch: out.isStereoMismatchSuspected,
-                            autoWindowShiftX: out.windowDecision.optimalShiftX,
-                            autoIsSwapped: didAutoSwap,
-                            autoMaskGuide: maskGuide,
-                            ocrBottomCaption: ocrRec.bottomCaption,
-                            ocrTopCenter: ocrRec.topCenter,
-                            ocrLeftMargin: ocrRec.leftMargin,
-                            ocrRightMargin: ocrRec.rightMargin
-                        )
-                    }
-                }.value
-
-                if Task.isCancelled || self.workspaceRootFolder?.standardizedFileURL != stdFolder { break }
-
-                if ocrOnly {
-                    if var existing = self.initialVerificationsMap[relKey] {
-                        existing.ocrBottomCaption = record.ocrBottomCaption ?? ""
-                        existing.ocrTopCenter = record.ocrTopCenter ?? ""
-                        existing.ocrLeftMargin = record.ocrLeftMargin ?? ""
-                        existing.ocrRightMargin = record.ocrRightMargin ?? ""
-                        self.initialVerificationsMap[relKey] = existing
-                        self.syncBrowserOCRSearchIndex()
-                        dirtySinceLastSave += 1
-                    }
-                } else {
-                    // 初期検証レコードは不変枠として未登録時のみ記録する
-                    if self.initialVerificationsMap[relKey] == nil {
-                        self.initialVerificationsMap[relKey] = record
-                        self.syncBrowserOCRSearchIndex()
-                        dirtySinceLastSave += 1
-                        pendingSaveKeys.append(relKey)
-                    }
-                    switch record.statusKind {
-                    case "ok":
-                        self.workspaceItemStatuses[item.id] = .completed
-                    case "warning":
-                        self.workspaceItemStatuses[item.id] = .warning(record.warningMessage ?? String(localized: "Warning"))
-                    default:
-                        self.workspaceItemStatuses[item.id] = .failed(record.warningMessage ?? String(localized: "Error"))
-                    }
-                }
-
-                // 5件ごとにチェックポイント保存
-                if dirtySinceLastSave >= 5 {
-                    if ViewStereoLibraryManager.shared.useCentralLibrary {
-                        for k in pendingSaveKeys {
-                            self.saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
-                        }
-                    } else {
-                        self.saveWorkspaceFolderSettings(silent: true)
-                    }
-                    pendingSaveKeys.removeAll()
-                    dirtySinceLastSave = 0
-                }
-            }
-
-            if dirtySinceLastSave > 0 && self.workspaceRootFolder?.standardizedFileURL == stdFolder {
+        case .finished(let total, let pendingSaveKeys, let hasDirtyChanges, _):
+            if hasDirtyChanges && workspaceRootFolder?.standardizedFileURL == stdFolder {
                 if ViewStereoLibraryManager.shared.useCentralLibrary {
                     for k in pendingSaveKeys {
-                        self.saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
+                        saveWorkspaceFolderItem(relKey: k, in: stdFolder, silent: true)
                     }
                 } else {
-                    self.saveWorkspaceFolderSettings(silent: true)
+                    saveWorkspaceFolderSettings(silent: true)
                 }
             }
-            self.isRunningInitialVerification = false
-            self.isBlockingInitialVerification = false
-            self.initialVerificationCompletedCount = total
-            self.initialVerificationProgressText = ""
-            self.initialVerificationCurrentFile = ""
+            activeInitialVerificationRunID = nil
+            initialVerificationTask = nil
+            isRunningInitialVerification = false
+            isBlockingInitialVerification = false
+            initialVerificationCompletedCount = total
+            initialVerificationProgressText = ""
+            initialVerificationCurrentFile = ""
         }
     }
 
@@ -8329,9 +8155,11 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func cancelBatchProcessing() {
+        activeBatchRunID = nil
         batchTask?.cancel()
         batchTask = nil
         isBatchRunning = false
+        batchCurrentFile = ""
         statusMessage = "Batch processing cancelled."
     }
 
@@ -8399,34 +8227,46 @@ final class ViewStereoViewModel: ObservableObject {
         let removeRedStampGlobal = removeRedStamp
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
 
-        let useMask = usePersonMotionMask
-        let useSaliency = useAttentionSaliency
-        let keepAR = keepOriginalAspectRatio
-        let colorMode = autoColorMode
-        let removeNoise = effectiveRemoveUnilateralNoise
-        let cardMode = stereoCardMode
-        let useCoreML = useCoreMLCardSegmentation
-        let style = frameStyle
-        let layout = exportLayout
-        let imgFormat = exportImageFormat
-        let swapped = isSwapped
-        let autoSwapPseudo = ViewStereoSettings.shared.autoSwapPseudoscopic
-        let saveReport = batchSaveReport
         let isDedicated2D3D = (workspaceMode == .convert2DTo3D)
-        let warningPolicy: BatchWarningPolicy = isDedicated2D3D ? .exportAll : batchWarningPolicy
-        let interp: StereoInputInterpretation = isDedicated2D3D ? .force2D : inputInterpretation
-        let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
-        let targetDispPct = virtualDepthBasePercent
-        let gamma = depthGamma
-        let releaseAfterBatch = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         if cardTextMode != .manualTypeset {
             clearCardMountTexts()
         }
-        let baseCardCfg = makeCardMountConfig()
-        let renderer = metalRenderer
-        let rootForOCR = currentFolderRootURL()
-        let itemsOCRMap = folderSettingsMap
-        let initOCRMap = initialVerificationsMap
+        let config = StereoBatchProcessor.BatchRunConfiguration(
+            items: items,
+            outDir: outDir,
+            verifyOnly: verifyOnly,
+            suppressCompletionUI: suppressCompletionUI,
+            warningPolicy: isDedicated2D3D ? .exportAll : batchWarningPolicy,
+            cardMode: stereoCardMode,
+            useCoreML: useCoreMLCardSegmentation,
+            interpretation: isDedicated2D3D ? .force2D : inputInterpretation,
+            useMask: usePersonMotionMask,
+            useSaliency: useAttentionSaliency,
+            keepAR: keepOriginalAspectRatio,
+            colorMode: autoColorMode,
+            removeNoise: effectiveRemoveUnilateralNoise,
+            frameStyle: frameStyle,
+            exportLayout: exportLayout,
+            exportImageFormat: exportImageFormat,
+            isSwapped: isSwapped,
+            autoSwapPseudoscopic: ViewStereoSettings.shared.autoSwapPseudoscopic,
+            saveReport: batchSaveReport,
+            preferredDepthEngine: ViewStereoSettings.shared.preferredDepthEngine,
+            virtualDepthBasePercent: virtualDepthBasePercent,
+            depthGamma: depthGamma,
+            releaseAIModelsAfterBatch: ViewStereoSettings.shared.releaseAIModelsAfterGeneration,
+            baseCardConfig: makeCardMountConfig(),
+            defaultRestorationOptions: restOpts,
+            defaultDetailOptions: detailOpts,
+            defaultColorOptions: colorOpts,
+            removeRedStampGlobal: removeRedStampGlobal,
+            defaultRemoveRedStamp: removeStamp,
+            rootForOCR: currentFolderRootURL(),
+            folderSettingsSnapshot: folderSettingsMap,
+            initialVerificationsSnapshot: initialVerificationsMap,
+            cachedStatusesSnapshot: workspaceItemStatuses,
+            renderer: metalRenderer
+        )
 
         isBatchQueueActive = false
         isBatchVerifyOnly = verifyOnly
@@ -8440,557 +8280,160 @@ final class ViewStereoViewModel: ObservableObject {
         batchCurrentFile = ""
         statusMessage = verifyOnly ? "Stereo verification starting (\(items.count) items)..." : "Batch starting (\(items.count) items)..."
 
-        batchTask = Task {
-            if !verifyOnly {
-                do {
-                    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-                } catch {
-                    isBatchRunning = false
-                    statusMessage = "Failed to create output folder."
-                    return
-                }
+        let runID = UUID()
+        activeBatchRunID = runID
+        batchTask = Task { [weak self] in
+            await StereoBatchProcessor.runBatch(config: config) { @MainActor [weak self] event in
+                self?.handleBatchEvent(event, runID: runID, config: config)
             }
+        }
+    }
 
-            enum BatchStepOutcome: Sendable {
-                case alignedSuccess(AlignmentPipelineOutput, Int, Int, Bool, StereoCardSegmenter.OriginalCardMountContext?, StereoCardMountConfig)
-                case aiConverted2D3D(left: [UInt8], right: [UInt8], width: Int, height: Int, is2DSource: Bool, preservedArch: Bool, mountCtx: StereoCardSegmenter.OriginalCardMountContext?, cardCfg: StereoCardMountConfig)
-                case skippedWarning(String)
-                case skippedClean
-                case failed(String)
-            }
+    private func handleBatchEvent(
+        _ event: StereoBatchProcessor.BatchEvent,
+        runID: UUID,
+        config: StereoBatchProcessor.BatchRunConfiguration
+    ) {
+        switch event {
+        case .outputFolderCreationFailed:
+            guard activeBatchRunID == runID else { return }
+            activeBatchRunID = nil
+            batchTask = nil
+            isBatchRunning = false
+            batchCurrentFile = ""
+            statusMessage = "Failed to create output folder."
 
-            var successCnt = 0
-            var failCnt = 0
-            var warnCnt = 0
+        case .itemSkippedCached(let idx, let total, let item):
+            guard activeBatchRunID == runID else { return }
+            batchCurrentFile = item.displayLabel
+            batchCompletedCount = idx + 1
+            batchProgress = Double(idx + 1) / Double(max(1, total))
 
-            for (idx, item) in items.enumerated() {
-                if Task.isCancelled { break }
-                batchCurrentFile = item.displayLabel
+        case .itemStarted(let idx, let total, let item):
+            guard activeBatchRunID == runID else { return }
+            batchCurrentFile = item.displayLabel
+            workspaceItemStatuses[item.id] = .processing
+            statusMessage = config.verifyOnly
+                ? "Verifying [\(idx + 1)/\(total)]: \(item.displayLabel)"
+                : "Batch [\(idx + 1)/\(total)]: \(item.displayLabel)"
 
-                // 事前ステレオ検証済みの結果がキャッシュされている場合、対象外アイテムを高速スキップ
-                let cachedStatus = workspaceItemStatuses[item.id]
-                if !verifyOnly, let cachedStatus {
-                    if warningPolicy == .skipWarnings && cachedStatus.isWarningOrError {
-                        batchCompletedCount = idx + 1
-                        batchProgress = Double(idx + 1) / Double(items.count)
-                        continue
+        case .itemCompleted(let idx, let total, let item, let outcome, _, let failCnt, let warnCnt, let isLastItem, let cachedStatus):
+            guard activeBatchRunID == runID else { return }
+            switch outcome {
+            case .alignedSuccess(let out, let w, let h, let preservedArch, let mountCtx, let itemCfg):
+                if isLastItem {
+                    workspaceActiveItemID = item.id
+                    leftURL = item.leftURL
+                    rightURL = item.rightURL ?? item.leftURL
+                    isSingleSBSInput = (item.rightURL == nil)
+                    hasPreservedArch = preservedArch
+                    currentMountContext = mountCtx
+                    if !config.verifyOnly && config.baseCardConfig.textMode == .ocrAuto {
+                        cardBottomCaption = itemCfg.bottomCaption
+                        cardTopCenterText = itemCfg.topCenterText
+                        cardLeftMarginText = itemCfg.leftMarginText
+                        cardRightMarginText = itemCfg.rightMarginText
                     }
-                    if warningPolicy == .onlyConvertWarningsTo3D && cachedStatus == .completed {
-                        batchCompletedCount = idx + 1
-                        batchProgress = Double(idx + 1) / Double(items.count)
-                        continue
-                    }
-                }
-
-                workspaceItemStatuses[item.id] = .processing
-                statusMessage = verifyOnly
-                    ? "Verifying [\(idx + 1)/\(items.count)]: \(item.displayLabel)"
-                    : "Batch [\(idx + 1)/\(items.count)]: \(item.displayLabel)"
-
-                let batchItemSetting: FolderItemSettings? = {
-                    guard let root = rootForOCR,
-                          let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) else {
-                        return nil
-                    }
-                    return itemsOCRMap[relKey]
-                }()
-                let stepOutcome = await Task.detached(priority: .userInitiated) { () -> BatchStepOutcome in
-                    guard let loaded = Self.loadBatchPair(
-                        item: item,
-                        cardMode: cardMode,
-                        useCoreML: useCoreML,
-                        interpretation: interp,
-                        maskGuideOverride: batchItemSetting?.maskGuideOverride,
-                        dewarpParams: batchItemSetting?.cardDewarpParams
-                    ) else {
-                        return .failed("Failed to load image")
-                    }
-                    let lRGB = loaded.left
-                    let rRGB = loaded.right
-                    let w = loaded.width
-                    let h = loaded.height
-                    let preservedArch = loaded.preservedArch
-                    let mountCtx = loaded.mountContext
-
-                    var itemCardCfg = baseCardCfg
-                    itemCardCfg.sourceFilename = item.leftURL.lastPathComponent
-                    itemCardCfg.preservedArchFromAI = preservedArch
-
-                    // 画像ごとの個別復元設定（ViewStereo_Settings.json）があれば優先適用
-                    var itemRestOpts = restOpts
-                    var itemDetailOpts = detailOpts
-                    var itemColorOpts = colorOpts
-                    var itemRemoveStamp = removeStamp
-                    if let root = rootForOCR,
-                       let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                       let saved = itemsOCRMap[relKey] {
-                        if saved.isRestorationEnabled {
-                            let tone = VintagePrintTone(rawValue: saved.restorationPrintToneRaw) ?? .original
-                            itemRestOpts = VintageRestorationOptions(
-                                autoLevelStrength: min(1.0, max(0.0, saved.restorationAutoLevel / 100.0)),
-                                localContrastStrength: min(1.0, max(0.0, saved.restorationLocalContrast / 100.0)),
-                                printTone: tone
-                            )
-                            itemDetailOpts = StereoDetailRestorationOptions(
-                                deblurStrength: min(1.0, max(0.0, saved.restorationDeblurStrength / 100.0)),
-                                textureProtection: min(1.0, max(0.0, saved.restorationTextureProtection / 100.0))
-                            )
-                        } else {
-                            itemRestOpts = VintageRestorationOptions()
-                            itemDetailOpts = StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
-                        }
-                        let colMode = StereoColorizationMode(rawValue: saved.restorationColorizationModeRaw) ?? .off
-                        itemColorOpts = StereoColorizationOptions(
-                            mode: colMode,
-                            colorStrength: min(1.0, max(0.0, saved.restorationColorStrength / 100.0)),
-                            paperWarmth: min(1.0, max(0.0, saved.restorationPaperWarmth / 100.0))
-                        )
-                        itemRemoveStamp = saved.isRestorationEnabled && (saved.removeRedStamp ?? removeRedStampGlobal)
-                    }
-
-                    // A. 通常の 2D 写真と判定された場合
-                    if loaded.is2DPhoto {
-                        if !verifyOnly && warningPolicy == .onlyConvertWarningsTo3D {
-                            return .skippedClean
-                        }
-                        let synth = ViewStereoDepthSynthesizer.shared
-                        guard let depthRes = synth.estimateDisparity(
-                            rgb: lRGB, width: w, height: h,
-                            preferredEngine: preferredEngine, releaseAfterInference: false
-                        ) else {
-                            return .failed("Depth estimation failed")
-                        }
-                        var salMap: NormalizedFloatMap? = nil
-                        if useSaliency,
-                           let cgImg = ViewStereoDepthSynthesizer.createCGImage(from: lRGB, width: w, height: h) {
-                            salMap = try? VisionAnalyzer.extractAttentionSaliency(from: cgImg)
-                        }
-                        let winSetup = Self.computeDepthWindowSetup(
-                            disparityMap: depthRes.disparity,
-                            depthW: depthRes.width,
-                            depthH: depthRes.height,
-                            imageWidth: w,
-                            imageHeight: h,
-                            targetDisparityPercent: targetDispPct,
-                            depthGamma: gamma,
-                            saliencyMap: salMap,
-                            useSaliency: useSaliency,
-                            preserveArch: false
-                        )
-                        let (fullL, fullR) = synth.synthesizeStereoPair(
-                            baseRGB: lRGB, width: w, height: h,
-                            disparityMap: depthRes.disparity, depthW: depthRes.width, depthH: depthRes.height,
-                            targetDisparityPercent: targetDispPct, depthGamma: gamma,
-                            focusRatio: winSetup.focusRatio
-                        )
-                        if verifyOnly {
-                            return .aiConverted2D3D(left: fullL, right: fullR, width: w, height: h, is2DSource: true, preservedArch: false, mountCtx: nil, cardCfg: itemCardCfg)
-                        }
-                        let savedOK = StereoExportCoordinator.saveBatchRGBPair(
-                            left: fullL, right: fullR, width: w, height: h,
-                            baseName: "\(item.baseName)_2D3D",
-                            item: item, srcWidth: w, srcHeight: h, outDir: outDir,
-                            layout: layout, imageFormat: imgFormat, isSwapped: false,
-                            frameStyle: style, cardConfig: itemCardCfg, mountContext: nil,
-                            restorationOptions: itemRestOpts, detailOptions: itemDetailOpts, colorOptions: itemColorOpts,
-                            removeRedStamp: itemRemoveStamp,
-                            saveReport: saveReport, alignmentOutput: nil
-                        )
-                        return savedOK
-                            ? .aiConverted2D3D(left: fullL, right: fullR, width: w, height: h, is2DSource: true, preservedArch: false, mountCtx: nil, cardCfg: itemCardCfg)
-                            : .failed("Failed to save output")
-                    }
-
-                    // B. ステレオ画像（カード / SBS / L+Rペア）
-                    let res = Self.executeAlignmentPipeline(
-                        lRGB: lRGB, rRGB: rRGB, width: w, height: h,
-                        useMask: useMask, useSaliency: useSaliency, keepAR: keepAR,
-                        colorMode: colorMode, removeNoise: removeNoise,
-                        preserveArch: preservedArch,
-                        isCardSource: preservedArch || (mountCtx != nil),
-                        mountContext: mountCtx,
-                        renderer: renderer
-                    )
-
-                    // ヘルパー：片側から AI 2D-3D サルベージして保存
-                    func salvageTo2D3D(preferredSide: StereoSingleEyeSide, samples: [DisparitySample] = []) -> BatchStepOutcome {
-                        let baseRGB = (preferredSide == .left) ? lRGB : rRGB
-                        let synth = ViewStereoDepthSynthesizer.shared
-                        guard let depthRes = synth.estimateDisparity(
-                            rgb: baseRGB, width: w, height: h,
-                            preferredEngine: preferredEngine, releaseAfterInference: false
-                        ) else {
-                            return .failed("Depth estimation failed")
-                        }
-                        var dispMap = depthRes.disparity
-                        if !samples.isEmpty {
-                            dispMap = ViewStereoDepthSynthesizer.calibrateWithSparseStereo(
-                                disparityMap: dispMap, depthW: depthRes.width, depthH: depthRes.height,
-                                sparseSamples: samples, imageWidth: Double(w), imageHeight: Double(h)
-                            )
-                        }
-                        var salMap: NormalizedFloatMap? = nil
-                        if useSaliency,
-                           let cgImg = ViewStereoDepthSynthesizer.createCGImage(from: baseRGB, width: w, height: h) {
-                            salMap = try? VisionAnalyzer.extractAttentionSaliency(from: cgImg)
-                        }
-                        let winSetup = Self.computeDepthWindowSetup(
-                            disparityMap: dispMap,
-                            depthW: depthRes.width,
-                            depthH: depthRes.height,
-                            imageWidth: w,
-                            imageHeight: h,
-                            targetDisparityPercent: targetDispPct,
-                            depthGamma: gamma,
-                            saliencyMap: salMap,
-                            useSaliency: useSaliency,
-                            preserveArch: preservedArch
-                        )
-                        let (fullL, fullR) = synth.synthesizeStereoPair(
-                            baseRGB: baseRGB, width: w, height: h,
-                            disparityMap: dispMap, depthW: depthRes.width, depthH: depthRes.height,
-                            targetDisparityPercent: targetDispPct, depthGamma: gamma,
-                            focusRatio: winSetup.focusRatio
-                        )
-                        let savedOK = StereoExportCoordinator.saveBatchRGBPair(
-                            left: fullL, right: fullR, width: w, height: h,
-                            baseName: "\(item.baseName)_2D3D",
-                            item: item, srcWidth: w, srcHeight: h, outDir: outDir,
-                            layout: layout, imageFormat: imgFormat, isSwapped: false,
-                            frameStyle: style, cardConfig: itemCardCfg, mountContext: mountCtx,
-                            restorationOptions: itemRestOpts, detailOptions: itemDetailOpts, colorOptions: itemColorOpts,
-                            removeRedStamp: itemRemoveStamp,
-                            saveReport: saveReport, alignmentOutput: nil
-                        )
-                        return savedOK
-                            ? .aiConverted2D3D(left: fullL, right: fullR, width: w, height: h, is2DSource: false, preservedArch: preservedArch, mountCtx: mountCtx, cardCfg: itemCardCfg)
-                            : .failed("Failed to save 2D-3D output")
-                    }
-
-                    switch res {
-                    case .failure(let err):
-                        let errMsg = "Alignment failed (\(err))"
-                        if verifyOnly {
-                            return .failed(errMsg)
-                        }
-                        switch warningPolicy {
-                        case .exportAll, .skipWarnings:
-                            return .failed(errMsg)
-                        case .convertWarningsTo3D, .onlyConvertWarningsTo3D:
-                            if itemCardCfg.textMode == .ocrAuto, let ctx = mountCtx {
-                                if let root = rootForOCR,
-                                   let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                                   let manual = itemsOCRMap[relKey] {
-                                    itemCardCfg.bottomCaption = manual.cardBottomCaption
-                                    itemCardCfg.topCenterText = manual.cardTopCenterText
-                                    itemCardCfg.leftMarginText = manual.cardLeftMarginText
-                                    itemCardCfg.rightMarginText = manual.cardRightMarginText
-                                } else if let root = rootForOCR,
-                                          let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                                          let cached = initOCRMap[relKey],
-                                          cached.ocrBottomCaption != nil {
-                                    itemCardCfg.bottomCaption = cached.ocrBottomCaption ?? ""
-                                    itemCardCfg.topCenterText = cached.ocrTopCenter ?? ""
-                                    itemCardCfg.leftMarginText = cached.ocrLeftMargin ?? ""
-                                    itemCardCfg.rightMarginText = cached.ocrRightMargin ?? ""
-                                } else {
-                                    let rec = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
-                                    itemCardCfg.bottomCaption = rec.bottomCaption
-                                    itemCardCfg.topCenterText = rec.topCenter
-                                    itemCardCfg.leftMarginText = rec.leftMargin
-                                    itemCardCfg.rightMarginText = rec.rightMargin
-                                }
-                            }
-                            let dmg = Self.evaluateUnilateralDamage(leftRGB: lRGB, rightRGB: rRGB, width: w, height: h)
-                            let side: StereoSingleEyeSide = (dmg.damagedSide == .left) ? .right : (dmg.damagedSide == .right ? .left : (dmg.leftSharp >= dmg.rightSharp ? .left : .right))
-                            return salvageTo2D3D(preferredSide: side)
-                        }
-
-                    case .success(let out):
-                        if itemCardCfg.textMode == .ocrAuto, let ctx = mountCtx {
-                            if let root = rootForOCR,
-                               let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                               let manual = itemsOCRMap[relKey] {
-                                itemCardCfg.bottomCaption = manual.cardBottomCaption
-                                itemCardCfg.topCenterText = manual.cardTopCenterText
-                                itemCardCfg.leftMarginText = manual.cardLeftMarginText
-                                itemCardCfg.rightMarginText = manual.cardRightMarginText
-                            } else if let root = rootForOCR,
-                                      let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                                      let cached = initOCRMap[relKey],
-                                      cached.ocrBottomCaption != nil {
-                                itemCardCfg.bottomCaption = cached.ocrBottomCaption ?? ""
-                                itemCardCfg.topCenterText = cached.ocrTopCenter ?? ""
-                                itemCardCfg.leftMarginText = cached.ocrLeftMargin ?? ""
-                                itemCardCfg.rightMarginText = cached.ocrRightMargin ?? ""
-                            } else {
-                                let rec = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
-                                itemCardCfg.bottomCaption = rec.bottomCaption
-                                itemCardCfg.topCenterText = rec.topCenter
-                                itemCardCfg.leftMarginText = rec.leftMargin
-                                itemCardCfg.rightMarginText = rec.rightMargin
-                            }
-                        }
-                        if verifyOnly {
-                            return .alignedSuccess(out, w, h, preservedArch, mountCtx, itemCardCfg)
-                        }
-
-                        let hasWarning = (out.stereoQualityWarning != nil) || out.salvageAdvisory.shouldShowSalvagePrompt
-                        if hasWarning {
-                            let warnMsg = out.stereoQualityWarning
-                                ?? (out.salvageAdvisory.isMismatchSuspected ? String(localized: "Stereo Mismatch Detected")
-                                    : (out.salvageAdvisory.isUnilateralDamageSuspected ? String(localized: "Unilateral Damage Detected")
-                                        : String(localized: "Excessive Stereo Baseline")))
-                            switch warningPolicy {
-                            case .skipWarnings:
-                                return .skippedWarning(warnMsg)
-                            case .convertWarningsTo3D, .onlyConvertWarningsTo3D:
-                                return salvageTo2D3D(preferredSide: out.salvageAdvisory.suggestedSide, samples: out.samples)
-                            case .exportAll:
-                                break
-                            }
-                        } else if warningPolicy == .onlyConvertWarningsTo3D {
-                            return .skippedClean
-                        }
-
-                        // 通常 True Stereo 書き出し
-                        let itemSwapped = (out.isPseudoscopicSuspected && autoSwapPseudo) ? true : swapped
-                        let savedOK = StereoExportCoordinator.saveBatchOutput(
-                            out: out, item: item, srcWidth: w, srcHeight: h, outDir: outDir,
-                            layout: layout, imageFormat: imgFormat, isSwapped: itemSwapped,
-                            frameStyle: style, cardConfig: itemCardCfg, mountContext: mountCtx,
-                            restorationOptions: itemRestOpts, detailOptions: itemDetailOpts, colorOptions: itemColorOpts,
-                            removeRedStamp: itemRemoveStamp,
-                            saveReport: saveReport
-                        )
-                        return savedOK
-                            ? .alignedSuccess(out, w, h, preservedArch, mountCtx, itemCardCfg)
-                            : .failed("Failed to save output")
-                    }
-                }.value
-
-                if Task.isCancelled { break }
-
-                let isLastItem = (idx == items.count - 1) || (items.count == 1)
-
-                switch stepOutcome {
-                case .alignedSuccess(let out, let w, let h, let preservedArch, let mountCtx, let itemCfg):
-                    successCnt += 1
-                    if isLastItem {
-                        workspaceActiveItemID = item.id
-                        leftURL = item.leftURL
-                        rightURL = item.rightURL ?? item.leftURL
-                        isSingleSBSInput = (item.rightURL == nil)
-                        hasPreservedArch = preservedArch
-                        currentMountContext = mountCtx
-                        if !verifyOnly && baseCardCfg.textMode == .ocrAuto {
-                            cardBottomCaption = itemCfg.bottomCaption
-                            cardTopCenterText = itemCfg.topCenterText
-                            cardLeftMarginText = itemCfg.leftMarginText
-                            cardRightMarginText = itemCfg.rightMarginText
-                        }
-                        imageWidth = w
-                        imageHeight = h
-                        isSwapped = swapped
-                        applyAlignmentOutput(out)
-                    }
-
-                    if out.stereoQualityWarning != nil || out.salvageAdvisory.shouldShowSalvagePrompt {
-                        warnCnt += 1
-                        let warnMsg = out.stereoQualityWarning
-                            ?? (out.salvageAdvisory.isMismatchSuspected ? String(localized: "Stereo Mismatch Detected")
-                                : (out.salvageAdvisory.isUnilateralDamageSuspected ? String(localized: "Unilateral Damage Detected")
-                                    : String(localized: "Excessive Stereo Baseline")))
-                        workspaceItemStatuses[item.id] = .warning(warnMsg)
-                    } else if workspaceItemStatuses[item.id] == nil || workspaceItemStatuses[item.id] == .processing {
-                        workspaceItemStatuses[item.id] = .completed
-                    }
-
-                case .aiConverted2D3D(let fullL, let fullR, let w, let h, let is2DSource, let preservedArch, let mountCtx, let itemCfg):
-                    successCnt += 1
-                    if isLastItem {
-                        workspaceActiveItemID = item.id
-                        leftURL = item.leftURL
-                        rightURL = item.rightURL ?? item.leftURL
-                        isSingleSBSInput = false
-                        hasPreservedArch = preservedArch
-                        currentMountContext = mountCtx
-                        if baseCardCfg.textMode == .ocrAuto {
-                            cardBottomCaption = itemCfg.bottomCaption
-                            cardTopCenterText = itemCfg.topCenterText
-                            cardLeftMarginText = itemCfg.leftMarginText
-                            cardRightMarginText = itemCfg.rightMarginText
-                        }
-                        let (pL, pw, ph) = Self.downsampleForPreview(fullL, width: w, height: h, maxDim: Self.previewMaxDimension)
-                        let (pR, _, _) = Self.downsampleForPreview(fullR, width: w, height: h, maxDim: Self.previewMaxDimension)
-                        rawLeftRGB = fullL
-                        rawRightRGB = fullR
-                        alignedLeftRGB = fullL
-                        alignedRightRGB = fullR
-                        previewRawLeftRGB = pL
-                        previewRawRightRGB = pR
-                        previewAlignedLeftRGB = pL
-                        previewAlignedRightRGB = pR
-                        rectifiedPreviewLeftRGB = pL
-                        rectifiedPreviewRightRGB = pR
-                        imageWidth = w
-                        imageHeight = h
-                        croppedWidth = w
-                        croppedHeight = h
-                        previewWidth = pw
-                        previewHeight = ph
-                        previewCroppedWidth = pw
-                        previewCroppedHeight = ph
-                        rectifiedPreviewWidth = pw
-                        rectifiedPreviewHeight = ph
-                        isAligned = true
-                        stereoReconstructionMode = is2DSource ? .fullFrame2DDepth : .singleEyeDepth(.left)
-                        salvageAdvisory = nil
-                        isStereoMismatchSuspected = false
-                        isPseudoscopicSuspected = false
-                        stereoQualityWarning = nil
-                        isSwapped = false
-                        renderDisplayPreview()
-                    }
-                    workspaceItemStatuses[item.id] = .aiConverted(is2DSource ? "2D→3D" : "AI 3D")
-
-                case .skippedWarning(let warnMsg):
-                    warnCnt += 1
-                    workspaceItemStatuses[item.id] = .warning(warnMsg)
-
-                case .skippedClean:
-                    if cachedStatus == nil {
-                        workspaceItemStatuses[item.id] = .completed
-                    }
-
-                case .failed(let msg):
-                    failCnt += 1
-                    workspaceItemStatuses[item.id] = .failed(msg)
+                    imageWidth = w
+                    imageHeight = h
+                    isSwapped = config.isSwapped
+                    applyAlignmentOutput(out)
                 }
 
-                batchCompletedCount = idx + 1
-                batchFailedCount = failCnt
-                verifyWarningCount = warnCnt
-                batchProgress = Double(idx + 1) / Double(items.count)
+                if out.stereoQualityWarning != nil || out.salvageAdvisory.shouldShowSalvagePrompt {
+                    workspaceItemStatuses[item.id] = .warning(StereoBatchProcessor.warningMessage(for: out))
+                } else if workspaceItemStatuses[item.id] == nil || workspaceItemStatuses[item.id] == .processing {
+                    workspaceItemStatuses[item.id] = .completed
+                }
+
+            case .aiConverted2D3D(let fullL, let fullR, let w, let h, let is2DSource, let preservedArch, let mountCtx, let itemCfg):
+                if isLastItem {
+                    workspaceActiveItemID = item.id
+                    leftURL = item.leftURL
+                    rightURL = item.rightURL ?? item.leftURL
+                    isSingleSBSInput = false
+                    hasPreservedArch = preservedArch
+                    currentMountContext = mountCtx
+                    if config.baseCardConfig.textMode == .ocrAuto {
+                        cardBottomCaption = itemCfg.bottomCaption
+                        cardTopCenterText = itemCfg.topCenterText
+                        cardLeftMarginText = itemCfg.leftMarginText
+                        cardRightMarginText = itemCfg.rightMarginText
+                    }
+                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(fullL, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(fullR, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    rawLeftRGB = fullL
+                    rawRightRGB = fullR
+                    alignedLeftRGB = fullL
+                    alignedRightRGB = fullR
+                    previewRawLeftRGB = pL
+                    previewRawRightRGB = pR
+                    previewAlignedLeftRGB = pL
+                    previewAlignedRightRGB = pR
+                    rectifiedPreviewLeftRGB = pL
+                    rectifiedPreviewRightRGB = pR
+                    imageWidth = w
+                    imageHeight = h
+                    croppedWidth = w
+                    croppedHeight = h
+                    previewWidth = pw
+                    previewHeight = ph
+                    previewCroppedWidth = pw
+                    previewCroppedHeight = ph
+                    rectifiedPreviewWidth = pw
+                    rectifiedPreviewHeight = ph
+                    isAligned = true
+                    stereoReconstructionMode = is2DSource ? .fullFrame2DDepth : .singleEyeDepth(.left)
+                    salvageAdvisory = nil
+                    isStereoMismatchSuspected = false
+                    isPseudoscopicSuspected = false
+                    stereoQualityWarning = nil
+                    isSwapped = false
+                    renderDisplayPreview()
+                }
+                workspaceItemStatuses[item.id] = .aiConverted(is2DSource ? "2D→3D" : "AI 3D")
+
+            case .skippedWarning(let warnMsg):
+                workspaceItemStatuses[item.id] = .warning(warnMsg)
+
+            case .skippedClean:
+                if cachedStatus == nil {
+                    workspaceItemStatuses[item.id] = .completed
+                }
+
+            case .failed(let msg):
+                workspaceItemStatuses[item.id] = .failed(msg)
             }
 
-            if releaseAfterBatch {
-                ViewStereoDepthSynthesizer.shared.releaseCachedModels()
-            }
+            batchCompletedCount = idx + 1
+            batchFailedCount = failCnt
+            verifyWarningCount = warnCnt
+            batchProgress = Double(idx + 1) / Double(max(1, total))
 
-            let cancelled = Task.isCancelled
+        case .finished(let summary, let successCnt, let failCnt, let warnCnt, let cancelled):
+            // 別バッチが既に起動済みなら古い終了イベントは無視する
+            if let currentID = activeBatchRunID, currentID != runID { return }
+            if activeBatchRunID == nil && !cancelled { return }
+
+            activeBatchRunID = nil
             isBatchRunning = false
             batchTask = nil
-            if !verifyOnly && !suppressCompletionUI {
+            batchCurrentFile = ""
+            if !config.verifyOnly && !config.suppressCompletionUI {
                 refreshWorkspaceBrowser()
             }
-            if !suppressCompletionUI {
-                batchCompletionSummary = BatchCompletionSummary(
-                    succeeded: successCnt,
-                    failed: failCnt,
-                    warningCount: warnCnt,
-                    total: items.count,
-                    wasCancelled: cancelled,
-                    isVerifyOnly: verifyOnly,
-                    outputDirectory: outDir
-                )
+            if !config.suppressCompletionUI {
+                batchCompletionSummary = summary
             }
             if cancelled {
-                statusMessage = verifyOnly
-                    ? "Verification cancelled (\(successCnt)/\(items.count) checked)."
-                    : "Batch cancelled (\(successCnt)/\(items.count) completed)."
-            } else if verifyOnly {
+                statusMessage = config.verifyOnly
+                    ? "Verification cancelled (\(successCnt)/\(config.items.count) checked)."
+                    : "Batch cancelled (\(successCnt)/\(config.items.count) completed)."
+            } else if config.verifyOnly {
                 statusMessage = "Verification finished: \(successCnt - warnCnt) OK, \(warnCnt) warning(s), \(failCnt) failed."
             } else {
-                statusMessage = "Batch finished: \(successCnt) succeeded, \(failCnt) failed → \(outDir.lastPathComponent)/"
+                statusMessage = "Batch finished: \(successCnt) succeeded, \(failCnt) failed → \(config.outDir.lastPathComponent)/"
             }
-        }
-    }
-
-    nonisolated static func discoverBatchItems(in dir: URL, mode: StereoBatchPairingMode) -> [StereoBatchItem] {
-        WorkspaceScanner.scanDirectory(dir, pairingMode: mode, customOutputFolder: nil).compactMap(\.item)
-    }
-
-    nonisolated private static func extractCardPhotoPair(
-        from rgb: [UInt8],
-        width fw: Int,
-        height fh: Int,
-        mode: StereoCardCropper.ExtractionMode,
-        useCoreML: Bool
-    ) -> StereoCardCropper.CropResult? {
-        StereoCardSegmenter.shared.clearCurrentContext()
-        if let realistRes = StereoCardSegmenter.shared.extractRealistSlidePair(from: rgb, width: fw, height: fh, mode: mode) {
-            return realistRes
-        }
-        if useCoreML,
-           let res = StereoCardSegmenter.shared.extractPhotoPair(from: rgb, width: fw, height: fh, mode: mode) {
-            return res
-        }
-        if let res = StereoCardSegmenter.shared.extractPhotoPairHeuristic(from: rgb, width: fw, height: fh, mode: mode) {
-            return res
-        }
-        StereoCardSegmenter.shared.clearCurrentContext()
-        return StereoCardCropper.extractPhotoPair(from: rgb, width: fw, height: fh, mode: mode)
-    }
-
-    nonisolated static func loadBatchPair(
-        item: StereoBatchItem,
-        cardMode: StereoCardMode,
-        useCoreML: Bool,
-        interpretation: StereoInputInterpretation = .auto,
-        maskGuideOverride: FolderMaskGuideOverride? = nil,
-        dewarpParams: CardDewarpParams? = nil
-    ) -> (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?, is2DPhoto: Bool)? {
-        if let rURL = item.rightURL {
-            guard let (lRGB, lw, lh) = loadNormalizedRGB(url: item.leftURL),
-                  let (rRGBRaw, rw, rh) = loadNormalizedRGB(url: rURL) else {
-                return nil
-            }
-            let rRGB = (lw == rw && lh == rh) ? rRGBRaw : resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-            return (lRGB, rRGB, lw, lh, false, nil, false)
-        } else {
-            if interpretation != .force2D, let pair = loadStereoPairFromContainer(url: item.leftURL) {
-                return (pair.0, pair.1, pair.2, pair.3, false, nil, false)
-            }
-            guard let (rgb, fw, fh) = loadNormalizedRGB(url: item.leftURL), fw >= 64 else {
-                return nil
-            }
-            if interpretation == .force2D {
-                return (rgb, rgb, fw, fh, false, nil, true)
-            }
-            let isViewMasterSBS = item.isViewMasterScene
-            let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
-            if cardMode != .off,
-               !isViewMasterSBS,
-               var card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
-                var mountCtx = StereoCardSegmenter.shared.currentMountContext
-                let activeDewarp = dewarpParams?.normalizedForPersistence
-                if let baseCtx = mountCtx, (activeDewarp != nil || maskGuideOverride != nil) {
-                    if let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
-                        baseContext: baseCtx,
-                        dewarpParams: activeDewarp,
-                        maskGuideOverride: maskGuideOverride,
-                        mode: extMode
-                    ) {
-                        card = resDew.cropResult
-                        mountCtx = resDew.preservedBaseContext
-                    }
-                }
-                return (card.leftRGB, card.rightRGB, card.width, card.height, card.preservedArch, mountCtx, false)
-            }
-            if interpretation == .auto && detectIs2DPhoto(rgb: rgb, width: fw, height: fh) {
-                return (rgb, rgb, fw, fh, false, nil, true)
-            }
-            let w = fw / 2
-            var l = [UInt8](repeating: 0, count: w * fh * 3)
-            var r = [UInt8](repeating: 0, count: w * fh * 3)
-            for y in 0..<fh {
-                let srcRow = y * fw * 3
-                let dstRow = y * w * 3
-                l[dstRow..<(dstRow + w * 3)] = rgb[srcRow..<(srcRow + w * 3)]
-                r[dstRow..<(dstRow + w * 3)] = rgb[(srcRow + w * 3)..<(srcRow + w * 6)]
-            }
-            return (l, r, w, fh, false, nil, false)
         }
     }
 
