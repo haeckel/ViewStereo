@@ -1,0 +1,762 @@
+import AppKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import XCTest
+@testable import ViewStereo
+
+/// Step 0: ViewStereoModels.swift 分割前の安全網（決定論的・Core ML 非依存の回帰テストスイート）
+@MainActor
+final class ViewStereoCoreRegressionTests: XCTestCase {
+
+    private var tempWorkspaceDir: URL!
+    private var tempLibraryDir: URL!
+    private var savedDefaults: [String: Any?] = [:]
+
+    private let trackedUserDefaultsKeys: [String] = [
+        "VS.workspaceMode",
+        "VS.restoreTaskType",
+        "VS.useCentralLibrary",
+        "VS.libraryURLPath",
+        "VS.cardMountPreset",
+        "VS.cardSizeSpec",
+        "VS.cardPrintCutStyle",
+        "VS.cardCenterGapStyle",
+        "VS.cardTextMode",
+        "VS.cardUniformSlotFill",
+        "VS.cardUseFilenameAsCaption",
+        "VS.autoSwapPseudoscopic",
+        "VS.keepRecipeAcrossImages",
+        "VS.isShowingFileBrowser",
+        "VS.videoExportFormat",
+        "VS.lastWorkspaceFolderPath",
+        "VS.recentWorkspaceFolderPaths",
+        "VS.autoExportTrainingDatasetOnMaskApply"
+    ]
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let ud = UserDefaults.standard
+        savedDefaults = [:]
+        for key in trackedUserDefaultsKeys {
+            savedDefaults[key] = ud.object(forKey: key)
+        }
+
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ViewStereoCoreRegressionTests-\(UUID().uuidString)", isDirectory: true)
+        tempWorkspaceDir = base.appendingPathComponent("Workspace", isDirectory: true)
+        tempLibraryDir = base.appendingPathComponent("TestLibrary.vslib", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempWorkspaceDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempLibraryDir, withIntermediateDirectories: true)
+
+        ud.set(true, forKey: "VS.useCentralLibrary")
+        ud.set(tempLibraryDir.path, forKey: "VS.libraryURLPath")
+        ud.set(false, forKey: "VS.keepRecipeAcrossImages")
+        ud.set(ViewStereoWorkspaceMode.stereoRestore.rawValue, forKey: "VS.workspaceMode")
+        ud.set(StereoRestoreTaskType.stereoCard.rawValue, forKey: "VS.restoreTaskType")
+    }
+
+    override func tearDown() async throws {
+        let ud = UserDefaults.standard
+        for (key, value) in savedDefaults {
+            if let value {
+                ud.set(value, forKey: key)
+            } else {
+                ud.removeObject(forKey: key)
+            }
+        }
+        savedDefaults = [:]
+        if let parent = tempWorkspaceDir?.deletingLastPathComponent() {
+            try? FileManager.default.removeItem(at: parent)
+        }
+        tempWorkspaceDir = nil
+        tempLibraryDir = nil
+        try await super.tearDown()
+    }
+
+    // MARK: - Synthetic Image & Test Helpers
+
+    /// 決定論的な特徴点付きステレオペア（左画像・右画像）を SBS として合成する
+    private func makeSyntheticSBSStereoRGB(
+        eyeWidth w: Int = 180,
+        eyeHeight h: Int = 140,
+        disparityPx: Int = 6,
+        seed: Int = 1
+    ) -> (rgb: [UInt8], width: Int, height: Int) {
+        let fullW = w * 2
+        var rgb = [UInt8](repeating: 0, count: fullW * h * 3)
+
+        func sampleScene(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+            let cx = max(0, min(w - 1, x))
+            let cy = max(0, min(h - 1, y))
+            let bgR = Double(40 + (cx * 140) / max(1, w - 1))
+            let bgG = Double(55 + (cy * 120) / max(1, h - 1))
+            let bgB = Double(85 + ((cx + cy + seed * 17) % 90))
+            var r = bgR, g = bgG, b = bgB
+
+            // 高コントラストな幾何パターン（SIFT/特徴点対応を安定させるため）
+            let gx = (cx + seed * 7) % 24
+            let gy = (cy + seed * 11) % 24
+            if gx < 4 || gy < 4 {
+                r = min(255, r + 55)
+                g = max(0, g - 30)
+            }
+            if ((cx / 18) + (cy / 18) + seed) % 2 == 0, (cx % 18) > 5, (cy % 18) > 5, (cx % 18) < 13, (cy % 18) < 13 {
+                r = 220
+                g = 190
+                b = 60
+            }
+            let dx = cx - w / 2
+            let dy = cy - h / 2
+            if dx * dx + dy * dy < (min(w, h) / 4) * (min(w, h) / 4) {
+                r = Double((cx * 5 + cy * 3 + seed * 29) % 210 + 30)
+                g = Double((cx * 2 + cy * 7 + seed * 13) % 210 + 30)
+                b = Double((cx * 4 + cy * 4 + seed * 41) % 210 + 30)
+            }
+            return (UInt8(clamping: Int(r)), UInt8(clamping: Int(g)), UInt8(clamping: Int(b)))
+        }
+
+        for y in 0..<h {
+            for x in 0..<w {
+                let (lr, lg, lb) = sampleScene(x: x, y: y)
+                let (rr, rg, rb) = sampleScene(x: x + disparityPx, y: y)
+                let lOff = (y * fullW + x) * 3
+                let rOff = (y * fullW + (w + x)) * 3
+                rgb[lOff] = lr
+                rgb[lOff + 1] = lg
+                rgb[lOff + 2] = lb
+                rgb[rOff] = rr
+                rgb[rOff + 1] = rg
+                rgb[rOff + 2] = rb
+            }
+        }
+        return (rgb, fullW, h)
+    }
+
+    /// 合成 Stereo Realist スライド画像（480x194, アスペクト比 ~2.47, 黒マウント＋左右対称矩形窓）
+    private func makeSyntheticRealistSlideRGB(width w: Int = 480, height h: Int = 194) -> [UInt8] {
+        var rgb = [UInt8](repeating: 14, count: w * h * 3)
+        let lx0 = Int(Double(w) * 0.065), lx1 = Int(Double(w) * 0.285)
+        let rx0 = Int(Double(w) * 0.715), rx1 = Int(Double(w) * 0.935)
+        let y0 = Int(Double(h) * 0.14), y1 = Int(Double(h) * 0.86)
+
+        for y in y0..<y1 {
+            for x in lx0..<lx1 {
+                let off = (y * w + x) * 3
+                rgb[off] = UInt8(min(255, 80 + ((x - lx0) * 140) / max(1, lx1 - lx0)))
+                rgb[off + 1] = UInt8(min(255, 110 + ((y - y0) * 110) / max(1, y1 - y0)))
+                rgb[off + 2] = 175
+            }
+            for x in rx0..<rx1 {
+                let off = (y * w + x) * 3
+                rgb[off] = UInt8(min(255, 80 + ((x - rx0) * 140) / max(1, rx1 - rx0)))
+                rgb[off + 1] = UInt8(min(255, 110 + ((y - y0) * 110) / max(1, y1 - y0)))
+                rgb[off + 2] = 175
+            }
+        }
+        return rgb
+    }
+
+    private func writePNG(rgb: [UInt8], width w: Int, height h: Int, to url: URL) throws {
+        var rgba = [UInt8](repeating: 255, count: w * h * 4)
+        for i in 0..<(w * h) {
+            rgba[i * 4] = rgb[i * 3]
+            rgba[i * 4 + 1] = rgb[i * 3 + 1]
+            rgba[i * 4 + 2] = rgb[i * 3 + 2]
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let cg = CGImage(
+                width: w, height: h,
+                bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                space: cs,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "ViewStereoCoreRegressionTests", code: 1)
+        }
+        CGImageDestinationAddImage(dest, cg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+    }
+
+    private func encodeJPEG(rgb: [UInt8], width w: Int, height h: Int) throws -> Data {
+        var rgba = [UInt8](repeating: 255, count: w * h * 4)
+        for i in 0..<(w * h) {
+            rgba[i * 4] = rgb[i * 3]
+            rgba[i * 4 + 1] = rgb[i * 3 + 1]
+            rgba[i * 4 + 2] = rgb[i * 3 + 2]
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let outData = NSMutableData()
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let cg = CGImage(
+                width: w, height: h,
+                bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                space: cs,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ),
+              let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "ViewStereoCoreRegressionTests", code: 2)
+        }
+        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return outData as Data
+    }
+
+    /// 非同期ロード／処理完了を待機するヘルパー
+    private func waitUntil(timeoutSeconds: Double = 8.0, condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        return condition()
+    }
+
+    private func makeConfiguredViewModel(
+        cardMode: StereoCardMode = .off,
+        autoAlignOnLoad: Bool = false
+    ) -> ViewStereoViewModel {
+        let vm = ViewStereoViewModel()
+        vm.stereoCardMode = cardMode
+        vm.useCoreMLCardSegmentation = false
+        vm.autoAlignOnLoad = autoAlignOnLoad
+        vm.workspaceMode = .stereoRestore
+        vm.interactionMode = .edit
+        vm.batchInputFolder = tempWorkspaceDir
+        return vm
+    }
+
+    // MARK: - 1. カード切替時の状態リセット・非汚染テスト
+
+    func testItemSwitchResetsPerItemStateWithoutLeakage() async throws {
+        let urlA = tempWorkspaceDir.appendingPathComponent("card_A.png")
+        let urlB = tempWorkspaceDir.appendingPathComponent("card_B.png")
+        let sbsA = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 1)
+        let sbsB = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 8, seed: 2)
+        try writePNG(rgb: sbsA.rgb, width: sbsA.width, height: sbsA.height, to: urlA)
+        try writePNG(rgb: sbsB.rgb, width: sbsB.width, height: sbsB.height, to: urlB)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: urlA)
+        let loadedA = await waitUntil { !vm.isProcessing && vm.leftURL == urlA && vm.hasLoadedImages }
+        XCTAssertTrue(loadedA)
+
+        // アイテム A で固有パラメータを大幅に変更する
+        vm.isSwapped = true
+        vm.windowShiftX = -18.5
+        var dewarp = CardDewarpParams()
+        dewarp.isEnabled = true
+        dewarp.autoThetaMax = false
+        dewarp.thetaMaxDeg = 16.0
+        dewarp.topArch = 0.03
+        dewarp.bottomArch = 0.03
+        vm.cardDewarpParams = dewarp
+        vm.stereoReconstructionMode = .singleEyeDepth(.left)
+
+        // 未調整アイテム B へ切替
+        vm.loadSingleSBSImage(url: urlB)
+        let loadedB = await waitUntil { !vm.isProcessing && vm.leftURL == urlB && vm.hasLoadedImages }
+        XCTAssertTrue(loadedB)
+
+        // アイテム A の設定が B へ漏れていないことを検証
+        XCTAssertFalse(vm.isSwapped)
+        XCTAssertEqual(vm.windowShiftX, 0.0, accuracy: 1e-6)
+        XCTAssertTrue(vm.cardDewarpParams.isIdentity)
+        XCTAssertEqual(vm.stereoReconstructionMode, .trueStereo)
+    }
+
+    func testItemSwitchRestoresSavedPerItemSettings() async throws {
+        let urlA = tempWorkspaceDir.appendingPathComponent("saved_A.png")
+        let urlB = tempWorkspaceDir.appendingPathComponent("saved_B.png")
+        let sbsA = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 3)
+        let sbsB = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 6, seed: 4)
+        try writePNG(rgb: sbsA.rgb, width: sbsA.width, height: sbsA.height, to: urlA)
+        try writePNG(rgb: sbsB.rgb, width: sbsB.width, height: sbsB.height, to: urlB)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: urlA)
+        let loadedA = await waitUntil { !vm.isProcessing && vm.leftURL == urlA && vm.hasLoadedImages }
+        XCTAssertTrue(loadedA)
+
+        vm.isSwapped = true
+        vm.windowShiftX = -14.25
+        var dewarp = CardDewarpParams()
+        dewarp.isEnabled = true
+        dewarp.autoThetaMax = false
+        dewarp.thetaMaxDeg = 14.0
+        dewarp.topArch = 0.025
+        dewarp.bottomArch = 0.025
+        vm.cardDewarpParams = dewarp
+        vm.captureActiveItemSettingsToFolderMap(force: true)
+        vm.saveWorkspaceFolderSettings(silent: true)
+
+        // B へ切替 → A へ戻る
+        vm.loadSingleSBSImage(url: urlB)
+        let loadedB = await waitUntil { !vm.isProcessing && vm.leftURL == urlB }
+        XCTAssertTrue(loadedB)
+        XCTAssertFalse(vm.isSwapped)
+        XCTAssertTrue(vm.cardDewarpParams.isIdentity)
+
+        vm.loadSingleSBSImage(url: urlA)
+        let reloadedA = await waitUntil { !vm.isProcessing && vm.leftURL == urlA }
+        XCTAssertTrue(reloadedA)
+        XCTAssertTrue(vm.isSwapped)
+        XCTAssertEqual(vm.windowShiftX, -14.25, accuracy: 1e-4)
+        XCTAssertTrue(vm.cardDewarpParams.isActive)
+        XCTAssertEqual(vm.cardDewarpParams.thetaMaxDeg, 14.0, accuracy: 1e-4)
+    }
+
+    // MARK: - 2. モード遷移不変条件テスト
+
+    func testModeTransitionsAndEffectiveBrowserPairingMode() {
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+        vm.batchPairingMode = .auto
+
+        // Library モード中は workspaceMode に関わらず batchPairingMode を維持
+        vm.enterLibraryMode()
+        XCTAssertEqual(vm.interactionMode, .library)
+        vm.workspaceMode = .convert2DTo3D
+        XCTAssertEqual(vm.effectiveBrowserPairingMode, .auto)
+
+        // Edit + convert2DTo3D のときのみ .sbsOnly になる契約
+        vm.enterEditMode(targetWorkspaceMode: .convert2DTo3D)
+        XCTAssertEqual(vm.interactionMode, .edit)
+        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
+        XCTAssertEqual(vm.effectiveBrowserPairingMode, .sbsOnly)
+
+        // Stereo Restore へ戻すと .auto に復帰
+        vm.enterEditMode(targetWorkspaceMode: .stereoRestore)
+        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
+        XCTAssertEqual(vm.effectiveBrowserPairingMode, .auto)
+
+        // RestoreTaskType プリセット切替の連動契約
+        vm.applyRestoreTaskType(.chaCha)
+        XCTAssertEqual(vm.restoreTaskType, .chaCha)
+        XCTAssertEqual(vm.stereoCardMode, .off)
+        XCTAssertTrue(vm.usePersonMotionMask)
+
+        vm.applyRestoreTaskType(.stereoPhoto)
+        XCTAssertEqual(vm.restoreTaskType, .stereoPhoto)
+        XCTAssertEqual(vm.stereoCardMode, .off)
+
+        vm.applyRestoreTaskType(.stereoCard)
+        XCTAssertEqual(vm.restoreTaskType, .stereoCard)
+        XCTAssertNotEqual(vm.stereoCardMode, .off)
+    }
+
+    // MARK: - 3. 永続化後方互換 ＆ Recipe Undo/Redo テスト
+
+    func testLegacySidecarV1ConversionAndMerge() throws {
+        let imageURL = tempWorkspaceDir.appendingPathComponent("legacy_card.jpg")
+        let sidecarURL = tempWorkspaceDir.appendingPathComponent("legacy_card.jpg.vstereo")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 80, eyeHeight: 60)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: imageURL)
+
+        let v1JSON = """
+        {
+          "version": 1,
+          "updatedAt": "2026-11-25T12:00:00Z",
+          "sourceFilename": "legacy_card.jpg",
+          "isSwapped": true,
+          "windowShiftX": -22.5,
+          "stereoCardModeRaw": "Keep Arch (Black)",
+          "frameStyleRaw": "Arch",
+          "autoColorModeRaw": "Match to Left",
+          "keepOriginalAspectRatio": false,
+          "virtualDepthBasePercent": 4.2,
+          "depthGamma": 1.15,
+          "exportLayoutRaw": "Spatial Photo (HEIC)",
+          "exportImageFormatRaw": "PNG"
+        }
+        """
+        try Data(v1JSON.utf8).write(to: sidecarURL)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        let mergedCount = vm.importAndMergeSidecarFiles(urls: [sidecarURL])
+        XCTAssertEqual(mergedCount, 1)
+
+        let saved = try XCTUnwrap(vm.folderSettingsMap["legacy_card.jpg"])
+        XCTAssertTrue(saved.isSwapped)
+        XCTAssertEqual(saved.windowShiftX, -22.5, accuracy: 1e-6)
+        XCTAssertEqual(saved.stereoCardModeRaw, StereoCardMode.keepArchBlack.rawValue)
+        XCTAssertEqual(saved.frameStyleRaw, StereoFrameStyle.arch.rawValue)
+        XCTAssertEqual(saved.autoColorModeRaw, StereoAutoColorMode.left.rawValue)
+        XCTAssertFalse(saved.keepOriginalAspectRatio)
+        XCTAssertEqual(saved.virtualDepthBasePercent, 4.2, accuracy: 1e-6)
+        XCTAssertEqual(saved.depthGamma, 1.15, accuracy: 1e-6)
+        XCTAssertEqual(saved.exportLayoutRaw, StereoExportLayout.spatialPhoto.rawValue)
+        XCTAssertEqual(saved.exportImageFormatRaw, StereoExportImageFormat.png.rawValue)
+    }
+
+    func testFolderSettingsLegacyV2AndCentralLibraryV1Migration() throws {
+        // 1. 集中ライブラリ v1 混在レコード（settings + initialVerification 同居）を書き出し、load() が v2 分離マイグレーションすること
+        let lib = ViewStereoLibraryManager.shared
+        let itemsDir = lib.settingsItemsDirectory(for: tempWorkspaceDir)
+        let autoDir = lib.settingsAutoDirectory(for: tempWorkspaceDir)
+        try FileManager.default.createDirectory(at: itemsDir, withIntermediateDirectories: true)
+
+        let relKey = "migrated_card.png"
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+        var itemSettings = vm.snapshotCurrentItemSettings()
+        itemSettings.windowShiftX = -9.5
+        itemSettings.isSwapped = true
+        itemSettings.autoOptimalShiftX = -8.0
+
+        let ver = InitialStereoVerificationRecord(
+            verifiedAt: Date(timeIntervalSince1970: 1_765_000_000),
+            statusKind: "ok",
+            warningMessage: nil,
+            verticalRMSE: 0.25,
+            disparityRangePercent: 2.1,
+            isPseudoscopic: false,
+            isStereoMismatch: false,
+            autoWindowShiftX: -8.0,
+            autoIsSwapped: false,
+            autoMaskGuide: nil,
+            ocrBottomCaption: "Sample Archival Title"
+        )
+        let v1Record = LibraryItemRecord(
+            version: 1,
+            relKey: relKey,
+            updatedAt: Date(timeIntervalSince1970: 1_765_000_000),
+            settings: itemSettings,
+            initialVerification: ver,
+            fingerprint: nil
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let itemHash = lib.itemHash(for: relKey)
+        let itemFileURL = itemsDir.appendingPathComponent("\(itemHash).json")
+        try encoder.encode(v1Record).write(to: itemFileURL)
+
+        let loadedDoc = try XCTUnwrap(WorkspaceFolderSettingsStore.load(from: tempWorkspaceDir))
+        XCTAssertEqual(loadedDoc.items[relKey]?.windowShiftX ?? 0, -9.5, accuracy: 1e-6)
+        XCTAssertEqual(loadedDoc.items[relKey]?.isSwapped, true)
+        XCTAssertEqual(loadedDoc.initialVerifications?[relKey]?.ocrBottomCaption, "Sample Archival Title")
+
+        // マイグレーション後は auto/<hash>.json が生成されていること
+        let migratedAutoURL = autoDir.appendingPathComponent("\(itemHash).json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: migratedAutoURL.path))
+    }
+
+    func testRecipeUndoRedoStackRoundTrip() async throws {
+        let url = tempWorkspaceDir.appendingPathComponent("undo_test.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 120, eyeHeight: 90)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: url)
+        let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loaded)
+
+        let initialSnap = vm.snapshotCurrentItemSettings()
+        XCTAssertFalse(vm.canUndoRecipe)
+
+        // スナップショットを積んでレシピを変更
+        vm.pushRecipeUndoSnapshot(actionName: "Adjust Shift & Polarity")
+        vm.windowShiftX = -12.0
+        vm.isNegativeInverted = true
+        vm.cardMountPreset = .keystoneDark
+        let editedSnap = vm.snapshotCurrentItemSettings()
+        XCTAssertFalse(initialSnap.isSameValues(as: editedSnap))
+        XCTAssertTrue(vm.canUndoRecipe)
+
+        // Undo で完全復帰
+        vm.undoRecipe()
+        XCTAssertTrue(vm.snapshotCurrentItemSettings().isSameValues(as: initialSnap))
+        XCTAssertTrue(vm.canRedoRecipe)
+
+        // Redo で編集状態へ復帰
+        vm.redoRecipe()
+        XCTAssertTrue(vm.snapshotCurrentItemSettings().isSameValues(as: editedSnap))
+    }
+
+    // MARK: - 4. StereoPreviewCache 署名ゴールデンテスト
+
+    func testPreviewCacheRecipeSignatureGoldenCompatibility() {
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+        vm.useCoreMLCardSegmentation = false
+        vm.autoColorMode = .left
+        vm.keepOriginalAspectRatio = true
+        vm.usePersonMotionMask = true
+        vm.useAttentionSaliency = true
+        vm.removeUnilateralNoise = true
+        vm.stereoReconstructionMode = .trueStereo
+        vm.currentMaskGuideOverride = nil
+        vm.cardDewarpParams = CardDewarpParams()
+
+        let baseSig = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertEqual(
+            baseSig,
+            "Crop Inner|false|Match to Left|true|true|true|true|trueStereo|none"
+        )
+
+        // 水平 Dewarp のみ: 末尾に |v:... が付かない既存署名互換契約
+        var hDewarp = CardDewarpParams()
+        hDewarp.isEnabled = true
+        hDewarp.autoThetaMax = false
+        hDewarp.thetaMaxDeg = 16.0
+        hDewarp.topArch = 0.04
+        hDewarp.bottomArch = 0.03
+        vm.cardDewarpParams = hDewarp
+        let hSig = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertTrue(hSig.hasPrefix("\(baseSig)|dewarp:"))
+        XCTAssertFalse(hSig.contains("|v:"))
+
+        // 垂直 Dewarp 非ゼロ: 末尾に |v:... が付与される契約
+        var vDewarp = hDewarp
+        vDewarp.leftArch = 0.015
+        vDewarp.rightArch = -0.02
+        vDewarp.thetaYMaxDeg = 7.0
+        vm.cardDewarpParams = vDewarp
+        let vSig = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertTrue(vSig.contains("|v:0.0150,-0.0200,7.00"))
+
+        // Metadata.matches(...) の厳格判定
+        let meta = StereoPreviewCache.Metadata(
+            width: 320,
+            height: 240,
+            windowShiftX: -5.5,
+            isSwapped: false,
+            isNegativeInverted: false,
+            preservedArch: false,
+            verticalRMSE: 0.2,
+            disparityRangePercent: 2.0,
+            savedAt: Date(),
+            recipeSignature: vSig
+        )
+        XCTAssertTrue(meta.matches(expectedSignature: vSig, expectedWindowShiftX: -5.5, expectedIsSwapped: false, expectedIsNegativeInverted: false))
+        XCTAssertFalse(meta.matches(expectedSignature: hSig, expectedWindowShiftX: -5.5, expectedIsSwapped: false, expectedIsNegativeInverted: false))
+        XCTAssertFalse(meta.matches(expectedSignature: vSig, expectedWindowShiftX: -6.0, expectedIsSwapped: false, expectedIsNegativeInverted: false))
+        XCTAssertFalse(meta.matches(expectedSignature: vSig, expectedWindowShiftX: -5.5, expectedIsSwapped: true, expectedIsNegativeInverted: false))
+        XCTAssertFalse(meta.matches(expectedSignature: vSig, expectedWindowShiftX: -5.5, expectedIsSwapped: false, expectedIsNegativeInverted: true))
+    }
+
+    // MARK: - 5. メディアフォーマット別抽出＆バイパス経路テスト
+
+    func testViewMasterExtractedPathBypassesCardSegmentation() async throws {
+        let vmDir = tempWorkspaceDir
+            .appendingPathComponent("ViewMaster_Extracted", isDirectory: true)
+            .appendingPathComponent("SampleReel", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
+        let sceneURL = vmDir.appendingPathComponent("SampleReel_Scene01_SBS.png")
+
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: sceneURL)
+        XCTAssertTrue(ViewMasterReelProcessor.isViewMasterExtractedURL(sceneURL))
+
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: sceneURL)
+        let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loaded)
+
+        // カード検出を確実にバイパスして等分 SBS (160x120) として読み込まれること
+        XCTAssertNil(vm.currentMountContext)
+        XCTAssertFalse(vm.makeCardMountConfig().preservedArchFromAI)
+        XCTAssertEqual(vm.imageWidth, 160)
+        XCTAssertEqual(vm.imageHeight, 120)
+    }
+
+    func testStereoRealistSlideExtractedAsSquareWithoutArch() async throws {
+        let slideURL = tempWorkspaceDir.appendingPathComponent("realist_slide.png")
+        let slideRGB = makeSyntheticRealistSlideRGB(width: 480, height: 194)
+        try writePNG(rgb: slideRGB, width: 480, height: 194, to: slideURL)
+
+        let vm = makeConfiguredViewModel(cardMode: .keepArchBlack, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: slideURL)
+        let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loaded)
+
+        // Realist 専用検出が優先ヒットし、完全矩形・非アーチで抽出されること
+        XCTAssertFalse(vm.makeCardMountConfig().preservedArchFromAI)
+        let ctx = try XCTUnwrap(vm.currentMountContext)
+        XCTAssertEqual(ctx.archParams.topRyRatio, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(ctx.archParams.botRyRatio, 0.0, accuracy: 1e-6)
+        XCTAssertGreaterThan(vm.imageWidth, 80)
+        XCTAssertLessThan(vm.imageWidth, 130)
+    }
+
+    func testMPOContainerExtractionSeparatesLeftAndRightFrames() throws {
+        let w = 64, h = 48
+        var redRGB = [UInt8](repeating: 0, count: w * h * 3)
+        var blueRGB = [UInt8](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            redRGB[i * 3] = 230
+            redRGB[i * 3 + 1] = 20
+            redRGB[i * 3 + 2] = 20
+            blueRGB[i * 3] = 20
+            blueRGB[i * 3 + 1] = 30
+            blueRGB[i * 3 + 2] = 235
+        }
+        let jpegL = try encodeJPEG(rgb: redRGB, width: w, height: h)
+        let jpegR = try encodeJPEG(rgb: blueRGB, width: w, height: h)
+
+        var mpoData = Data()
+        mpoData.append(jpegL)
+        mpoData.append(jpegR)
+        let mpoURL = tempWorkspaceDir.appendingPathComponent("synthetic_pair.mpo")
+        try mpoData.write(to: mpoURL)
+
+        let pair = try XCTUnwrap(ViewStereoViewModel.loadStereoPairFromContainer(url: mpoURL))
+        XCTAssertEqual(pair.2, w)
+        XCTAssertEqual(pair.3, h)
+        let centerIdx = ((h / 2) * w + (w / 2)) * 3
+        XCTAssertGreaterThan(pair.0[centerIdx], 190)     // 左フレームは赤支配
+        XCTAssertLessThan(pair.0[centerIdx + 2], 60)
+        XCTAssertGreaterThan(pair.1[centerIdx + 2], 190) // 右フレームは青支配
+        XCTAssertLessThan(pair.1[centerIdx], 60)
+    }
+
+    func testDetectIs2DPhotoDistinguishesAsymmetric2DFromSBS() {
+        let w = 240, h = 160
+        // 左右非対称な 2D 写真（左は明るい水平帯、右は暗い垂直縞）
+        var asymmetric = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                let off = (y * w + x) * 3
+                if x < w / 2 {
+                    asymmetric[off] = UInt8(min(255, 190 + (y % 40)))
+                    asymmetric[off + 1] = 210
+                    asymmetric[off + 2] = 180
+                } else {
+                    let stripe: UInt8 = ((x / 8) % 2 == 0) ? 25 : 90
+                    asymmetric[off] = stripe
+                    asymmetric[off + 1] = stripe
+                    asymmetric[off + 2] = 140
+                }
+            }
+        }
+        XCTAssertTrue(ViewStereoViewModel.detectIs2DPhoto(rgb: asymmetric, width: w, height: h))
+
+        // 左右相関の高いステレオ SBS 画像は 2D 写真と誤認されないこと
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 5)
+        XCTAssertFalse(ViewStereoViewModel.detectIs2DPhoto(rgb: sbs.rgb, width: sbs.width, height: sbs.height))
+    }
+
+    // MARK: - 6. 単体読み込み vs バッチ検証整合 ＆ Static 合成ヘルパーテスト
+
+    func testSingleAlignmentAndBatchVerificationParity() async throws {
+        let sbsURL = tempWorkspaceDir.appendingPathComponent("parity_sbs.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 220, eyeHeight: 160, disparityPx: 6, seed: 9)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: sbsURL)
+
+        // 1. 単体読み込み＋自動整準
+        let vmSingle = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: true)
+        vmSingle.inputInterpretation = .forceStereo
+        vmSingle.loadSingleSBSImage(url: sbsURL)
+        let aligned = await waitUntil(timeoutSeconds: 12.0) { !vmSingle.isProcessing && vmSingle.isAligned }
+        XCTAssertTrue(aligned)
+        let singleW = vmSingle.croppedWidth
+        let singleH = vmSingle.croppedHeight
+        let singleRMSE = vmSingle.verticalRMSE
+        let singleShift = vmSingle.autoOptimalShiftX
+
+        // 2. 同一アイテムに対して独立 ViewModel でバッチ検証（verifyOnly: true）を実行
+        let vmBatch = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: true)
+        vmBatch.inputInterpretation = .forceStereo
+        let item = StereoBatchItem(
+            baseName: "parity_sbs",
+            displayLabel: "parity_sbs.png",
+            leftURL: sbsURL,
+            rightURL: nil
+        )
+        vmBatch.startBatchProcessing(
+            inputDir: tempWorkspaceDir,
+            itemsOverride: [item],
+            verifyOnly: true,
+            suppressCompletionUI: false
+        )
+        let batchDone = await waitUntil(timeoutSeconds: 12.0) { !vmBatch.isBatchRunning && vmBatch.batchCompletionSummary != nil }
+        XCTAssertTrue(batchDone)
+        XCTAssertEqual(vmBatch.batchCompletionSummary?.succeeded, 1)
+        XCTAssertEqual(vmBatch.batchCompletionSummary?.failed, 0)
+        XCTAssertEqual(vmBatch.batchCompletionSummary?.isVerifyOnly, true)
+
+        // 単体経路とバッチ経路で切り出し寸法・垂直誤差・最適ウィンドウシフトが一致すること
+        XCTAssertEqual(vmBatch.croppedWidth, singleW)
+        XCTAssertEqual(vmBatch.croppedHeight, singleH)
+        XCTAssertEqual(vmBatch.verticalRMSE, singleRMSE, accuracy: 0.15)
+        XCTAssertEqual(vmBatch.autoOptimalShiftX, singleShift, accuracy: 1.5)
+    }
+
+    func testStaticImageComposersAndNegativeInvert() {
+        let w = 24, h = 16
+        var left = [UInt8](repeating: 0, count: w * h * 3)
+        var right = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                let off = (y * w + x) * 3
+                left[off] = 200; left[off + 1] = 40; left[off + 2] = 60
+                right[off] = 30; right[off + 1] = 180; right[off + 2] = 220
+            }
+        }
+
+        // SBS / LRRL / Polarized / Anaglyph のサイズ・内容検証
+        let sbs = ViewStereoViewModel.combineSBS(left: left, right: right, width: w, height: h)
+        XCTAssertEqual(sbs.count, (w * 2) * h * 3)
+        XCTAssertEqual(sbs[0], 200)
+        XCTAssertEqual(sbs[w * 3], 30)
+
+        let lrrl = ViewStereoViewModel.combineLRRL(left: left, right: right, width: w, height: h)
+        XCTAssertEqual(lrrl.count, (w * 2) * (h * 2) * 3)
+
+        let pol = ViewStereoViewModel.makePolarized(left: left, right: right, width: w, height: h)
+        XCTAssertEqual(pol.count, w * h * 3)
+        // 偶数行は左、奇数行は右
+        XCTAssertEqual(pol[0], 200)
+        XCTAssertEqual(pol[w * 3], 30)
+
+        for anaType in [AnaglyphType.dubois, .color, .gray] {
+            let ana = ViewStereoViewModel.makeAnaglyph(left: left, right: right, width: w, height: h, type: anaType)
+            XCTAssertEqual(ana.count, w * h * 3)
+        }
+
+        // ネガポジ反転の対合性（2回適用で完全一致）
+        var inverted = left
+        ViewStereoViewModel.invertNegativeRGB(&inverted)
+        XCTAssertEqual(inverted[0], 55)
+        ViewStereoViewModel.invertNegativeRGB(&inverted)
+        XCTAssertEqual(inverted, left)
+
+        // 円筒展開: 恒等時は完全無変更、非ゼロ時はサイズ維持
+        XCTAssertEqual(ViewStereoViewModel.applyCylindricalDewarpRGB(left, width: w, height: h, curvature: 0.0, keystone: 0.0), left)
+        let warped = ViewStereoViewModel.applyCylindricalDewarpRGB(left, width: w, height: h, curvature: 0.25, keystone: 0.1)
+        XCTAssertEqual(warped.count, left.count)
+
+        // 縮小プレビュー（通常縮小と 16px 下限クランプ契約の両方を検証）
+        let largeRGB = [UInt8](repeating: 128, count: 64 * 48 * 3)
+        let (downNormal, dnw, dnh) = ViewStereoViewModel.downsampleForPreview(largeRGB, width: 64, height: 48, maxDim: 32)
+        XCTAssertEqual(dnw, 32)
+        XCTAssertEqual(dnh, 24)
+        XCTAssertEqual(downNormal.count, dnw * dnh * 3)
+
+        let (downClamped, dcw, dch) = ViewStereoViewModel.downsampleForPreview(left, width: w, height: h, maxDim: 12)
+        XCTAssertEqual(dcw, 16)
+        XCTAssertEqual(dch, 16)
+        XCTAssertEqual(downClamped.count, dcw * dch * 3)
+
+        // 黒縁トリミング（マスクなし時はフリンジ除去の 1px 内側インセットにより 30-2=28, 32-2=30）
+        var paddedL = [UInt8](repeating: 0, count: 40 * 40 * 3)
+        var paddedR = [UInt8](repeating: 0, count: 40 * 40 * 3)
+        var paddedMask = [UInt8](repeating: 0, count: 40 * 40)
+        for y in 4..<36 {
+            for x in 5..<35 {
+                let off = (y * 40 + x) * 3
+                paddedL[off] = 180; paddedL[off + 1] = 120; paddedL[off + 2] = 90
+                paddedR[off] = 170; paddedR[off + 1] = 130; paddedR[off + 2] = 100
+                paddedMask[y * 40 + x] = 255
+            }
+        }
+        let trimmed = ViewStereoViewModel.trimToTightBoundingBox(left: paddedL, right: paddedR, width: 40, height: 40)
+        XCTAssertEqual(trimmed.width, 28)
+        XCTAssertEqual(trimmed.height, 30)
+
+        // マスク指定時は厳密バウンディングボックス (30x32) を保持
+        let trimmedWithMask = ViewStereoViewModel.trimToTightBoundingBox(left: paddedL, right: paddedR, mask: paddedMask, width: 40, height: 40)
+        XCTAssertEqual(trimmedWithMask.width, 30)
+        XCTAssertEqual(trimmedWithMask.height, 32)
+    }
+}
