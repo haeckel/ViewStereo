@@ -67,7 +67,7 @@ enum StereoWindowEvalCLI {
                     sumMs += out.elapsedMs
                     if out.windowDecision.hasWindowViolationRisk { wvRiskCnt += 1 }
                     if out.windowDecision.requiresFloatingWindow { fwReqCnt += 1 }
-                    let saved = ViewStereoViewModel.saveBatchOutput(
+                    let saved = StereoExportCoordinator.saveBatchOutput(
                         out: out,
                         item: item,
                         srcWidth: loaded.width,

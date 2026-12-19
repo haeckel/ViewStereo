@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import ImageIO
+import StereoStudioCore
 import UniformTypeIdentifiers
 import XCTest
 @testable import ViewStereo
@@ -912,5 +913,99 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         vm.performUndo()
         XCTAssertEqual(vm.windowShiftX, 0.0, accuracy: 1e-6)
         XCTAssertTrue(vm.canRedoRecipe)
+    }
+
+    // MARK: - 8. Phase A-4a: Send to Studio ステージング・調整レポート・Spatial Delivery 検証
+
+    func testStudioHandoffStagingPackageAndDepthConventionMetadata() throws {
+        let stagingDir = tempWorkspaceDir.appendingPathComponent("HandoffStaging", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        let w = 48, h = 32
+        var rgb = [UInt8](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            rgb[i * 3] = 210; rgb[i * 3 + 1] = 140; rgb[i * 3 + 2] = 60
+        }
+
+        // StereoPair モード + windowShiftX = -15.0 → zeroDisparityPlane = 0.35
+        let writtenStereo = try StereoExportCoordinator.writeStudioHandoffPackage(
+            primaryRGB: rgb,
+            width: w,
+            height: h,
+            title: "ArchivalCard_001",
+            windowShiftX: -15.0,
+            isDepthSynthesized: false,
+            stagingRootURL: stagingDir
+        )
+        let readStereo = try StudioHandoffManager.readPackage(id: writtenStereo.id, stagingRootURL: stagingDir)
+        XCTAssertEqual(readStereo.payload.sourceApp, "ViewStereo")
+        XCTAssertEqual(readStereo.payload.sourceTitle, "ArchivalCard_001")
+        XCTAssertEqual(readStereo.payload.depthConvention, .disparityNearHigh)
+        XCTAssertEqual(readStereo.payload.zeroDisparityPlane ?? -1.0, 0.35, accuracy: 1e-6)
+        XCTAssertEqual(readStereo.payload.metadata?["mode"], "StereoPair")
+        XCTAssertEqual(readStereo.payload.imageWidth, w)
+        XCTAssertEqual(readStereo.payload.imageHeight, h)
+        XCTAssertEqual(readStereo.colorImage.width, w)
+
+        // 2D3D モード + 極端なシフト値の [0, 1] クランプ検証
+        let written2D3D = try StereoExportCoordinator.writeStudioHandoffPackage(
+            primaryRGB: rgb,
+            width: w,
+            height: h,
+            title: "Photo2D_002",
+            windowShiftX: 120.0,
+            isDepthSynthesized: true,
+            stagingRootURL: stagingDir
+        )
+        let read2D3D = try StudioHandoffManager.readPackage(id: written2D3D.id, stagingRootURL: stagingDir)
+        XCTAssertEqual(read2D3D.payload.zeroDisparityPlane ?? -1.0, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(read2D3D.payload.metadata?["mode"], "2D3D")
+    }
+
+    func testExportCoordinatorReportAndDeliveryCollection() throws {
+        let outDir = tempWorkspaceDir.appendingPathComponent("ExportOut", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let w = 32, h = 24
+        let left = [UInt8](repeating: 180, count: w * h * 3)
+        let right = [UInt8](repeating: 120, count: w * h * 3)
+        let srcURL = tempWorkspaceDir.appendingPathComponent("sample_card.png")
+        let item = StereoBatchItem(baseName: "sample_card", displayLabel: "sample_card.png", leftURL: srcURL, rightURL: nil)
+
+        // SBS + 調整レポート (_adj.txt) 書き出し
+        let saved = StereoExportCoordinator.saveBatchRGBPair(
+            left: left,
+            right: right,
+            width: w,
+            height: h,
+            baseName: "sample_card",
+            item: item,
+            srcWidth: w * 2,
+            srcHeight: h,
+            outDir: outDir,
+            layout: .sbs,
+            imageFormat: .jpeg,
+            isSwapped: false,
+            frameStyle: .off,
+            saveReport: true,
+            alignmentOutput: nil
+        )
+        XCTAssertTrue(saved)
+
+        let imgOutURL = outDir.appendingPathComponent("sample_card_SBS.jpg")
+        let reportURL = outDir.appendingPathComponent("sample_card_adj.txt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: imgOutURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reportURL.path))
+
+        let reportText = try String(contentsOf: reportURL, encoding: .utf8)
+        XCTAssertTrue(reportText.contains("ViewStereo Batch 2D-3D Conversion Report"))
+        XCTAssertTrue(reportText.contains("Output Size     : \(w) x \(h)"))
+
+        // collectDeliveryItems は _adj.txt を除外・削除し、画像のみを SpatialDeliveryItem として返すこと
+        let deliveryItems = try StereoExportCoordinator.collectDeliveryItems(in: outDir)
+        XCTAssertEqual(deliveryItems.count, 1)
+        XCTAssertEqual(deliveryItems.first?.url.lastPathComponent, "sample_card_SBS.jpg")
+        XCTAssertEqual(deliveryItems.first?.kind, .image)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reportURL.path))
     }
 }

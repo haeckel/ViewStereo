@@ -6984,7 +6984,8 @@ final class ViewStereoViewModel: ObservableObject {
 
         let swapped = isSwapped
         let title = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Handoff"
-        let zeroPlane = max(0.0, min(1.0, 0.5 + (windowShiftX / 100.0)))
+        let shiftX = windowShiftX
+        let isDepthSynth = stereoReconstructionMode.isDepthSynthesized
 
         isProcessing = true
         statusMessage = String(format: String(localized: "Preparing handoff to %@..."), target.displayName)
@@ -7001,26 +7002,18 @@ final class ViewStereoViewModel: ObservableObject {
             let primaryRGB = swapped ? rRaw : lRaw
             let w = activeWidth
             let h = activeHeight
-            let modeLabel = stereoReconstructionMode.isDepthSynthesized ? "2D3D" : "StereoPair"
 
-            let result: Result<(id: String, dir: URL), Error> = await Task.detached(priority: .userInitiated) {
-                guard let cgImage = Self.makeCGImage(from: primaryRGB, width: w, height: h) else {
-                    return .failure(StudioHandoffError.colorEncodingFailed)
-                }
+            let result: Result<(id: String, directoryURL: URL), Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    let written = try StudioHandoffManager.writePackage(
-                        sourceApp: "ViewStereo",
-                        sourceTitle: title,
-                        colorImage: cgImage,
-                        depthValues: nil,
-                        depthConvention: .disparityNearHigh,
-                        zeroDisparityPlane: zeroPlane,
-                        includeRGBDSideBySide: false,
-                        metadata: [
-                            "mode": modeLabel
-                        ]
+                    let written = try StereoExportCoordinator.writeStudioHandoffPackage(
+                        primaryRGB: primaryRGB,
+                        width: w,
+                        height: h,
+                        title: title,
+                        windowShiftX: shiftX,
+                        isDepthSynthesized: isDepthSynth
                     )
-                    return .success((written.id, written.directoryURL))
+                    return .success(written)
                 } catch {
                     return .failure(error)
                 }
@@ -7083,7 +7076,7 @@ final class ViewStereoViewModel: ObservableObject {
                     let w = activeWidth, h = activeHeight
                     let maskForSep = self.activeCardMask
                     let ok = await Task.detached(priority: .userInitiated) {
-                        Self.renderAndSaveSeparateLR(
+                        StereoExportCoordinator.renderAndSaveSeparateLR(
                             left: swapped ? rRaw : lRaw,
                             right: swapped ? lRaw : rRaw,
                             width: w, height: h,
@@ -7108,44 +7101,9 @@ final class ViewStereoViewModel: ObservableObject {
         let panel = NSSavePanel()
         let rawBase = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Output"
         let base = stereoReconstructionMode.isDepthSynthesized ? "\(rawBase)_2D3D" : rawBase
-        switch layout {
-        case .twoD:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_2D.\(ext)"
-        case .sbs:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_SBS.\(ext)"
-        case .lrrl:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_LRRL.\(ext)"
-        case .dubois:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_Dubois.\(ext)"
-        case .colorAnaglyph:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_ColorAnaglyph.\(ext)"
-        case .grayAnaglyph:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_GrayAnaglyph.\(ext)"
-        case .polarized:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_Polarized.\(ext)"
-        case .stereoviewCard:
-            panel.allowedContentTypes = [imgFormat.utType]
-            panel.nameFieldStringValue = "\(base)_Card.\(ext)"
-        case .spatialPhoto:
-            panel.allowedContentTypes = [.heic]
-            panel.nameFieldStringValue = "\(base)_Spatial.heic"
-        case .mpo:
-            if let mpoType = UTType(filenameExtension: "mpo") {
-                panel.allowedContentTypes = [mpoType]
-            } else {
-                panel.allowedContentTypes = [.jpeg]
-            }
-            panel.nameFieldStringValue = "\(base).mpo"
-        case .separateLR:
-            break
-        }
+        let spec = StereoExportCoordinator.singleFileSpec(layout: layout, imageFormat: imgFormat)
+        panel.allowedContentTypes = spec.allowedContentTypes
+        panel.nameFieldStringValue = "\(base)\(spec.suffix).\(spec.fileExtension)"
 
         if panel.runModal() == .OK, let url = panel.url {
             isProcessing = true
@@ -7163,7 +7121,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
                 let ok = await Task.detached(priority: .userInitiated) {
-                    Self.renderAndSaveSingleFile(
+                    StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,
                         style: style, layout: layout, imageFormat: imgFormat, isSwapped: swapped,
                         cardConfig: cardCfg, mountContext: resolvedMountCtx,
@@ -7183,24 +7141,22 @@ final class ViewStereoViewModel: ObservableObject {
 
     func exportAdjustmentReport() {
         guard let res = lastRectResult else { return }
-        let p = res.params
-        let report = """
-        ViewStereo Alignment Report
-        Left File       : \(leftURL?.path ?? "-")
-        Right File      : \(rightURL?.path ?? "-")
-        Original Size   : \(imageWidth) x \(imageHeight)
-        Cropped Size    : \(croppedWidth) x \(croppedHeight)
-        Matches / Inliers: \(matchCount) / \(inlierCount)
-        Vertical RMSE   : \(String(format: "%.4f px", verticalRMSE))
-        Window Shift X  : \(String(format: "%.3f px (Auto: %.3f px)", windowShiftX, autoOptimalShiftX))
-        Auto-Swap       : \(isSwapped ? "Applied (Left <-> Right swapped for pseudoscopic correction)" : "None")
-        Stereo Status   : \(stereoReportText)
-        Log Scale (u_s) : \(p.logScale)
-        Roll L / R (rad): \(p.rollL) / \(p.rollR)
-        Keystone H L/R  : \(p.keystoneXL) / \(p.keystoneXR)
-        Keystone V (k_y): \(p.keystoneY)
-        Shift V (t_y)   : \(p.shiftY)
-        """
+        let report = StereoExportCoordinator.formatSingleAlignmentReport(
+            leftPath: leftURL?.path ?? "-",
+            rightPath: rightURL?.path ?? "-",
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            croppedWidth: croppedWidth,
+            croppedHeight: croppedHeight,
+            matchCount: matchCount,
+            inlierCount: inlierCount,
+            verticalRMSE: verticalRMSE,
+            windowShiftX: windowShiftX,
+            autoOptimalShiftX: autoOptimalShiftX,
+            isSwapped: isSwapped,
+            stereoReportText: stereoReportText,
+            rectResult: res
+        )
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         let base = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo"
@@ -7276,7 +7232,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let outL = baseDir.appendingPathComponent("\(base)_L.\(ext)")
                 let outR = baseDir.appendingPathComponent("\(base)_R.\(ext)")
                 ok = await Task.detached(priority: .userInitiated) {
-                    Self.renderAndSaveSeparateLR(
+                    StereoExportCoordinator.renderAndSaveSeparateLR(
                         left: swapped ? rRaw : lRaw,
                         right: swapped ? lRaw : rRaw,
                         width: w, height: h,
@@ -7289,26 +7245,12 @@ final class ViewStereoViewModel: ObservableObject {
                     )
                 }.value
             } else {
-                let suffix: String
-                let targetExt: String
-                switch layout {
-                case .twoD: suffix = "_2D"; targetExt = ext
-                case .sbs: suffix = "_SBS"; targetExt = ext
-                case .lrrl: suffix = "_LRRL"; targetExt = ext
-                case .dubois: suffix = "_Dubois"; targetExt = ext
-                case .colorAnaglyph: suffix = "_ColorAnaglyph"; targetExt = ext
-                case .grayAnaglyph: suffix = "_GrayAnaglyph"; targetExt = ext
-                case .polarized: suffix = "_Polarized"; targetExt = ext
-                case .stereoviewCard: suffix = "_Card"; targetExt = ext
-                case .spatialPhoto: suffix = "_Spatial"; targetExt = "heic"
-                case .mpo: suffix = ""; targetExt = "mpo"
-                case .separateLR: suffix = ""; targetExt = ext
-                }
-                let outURL = baseDir.appendingPathComponent("\(base)\(suffix).\(targetExt)")
+                let spec = StereoExportCoordinator.singleFileSpec(layout: layout, imageFormat: imgFormat)
+                let outURL = baseDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")
                 let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
                 ok = await Task.detached(priority: .userInitiated) {
-                    Self.renderAndSaveSingleFile(
+                    StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,
                         style: style, layout: layout, imageFormat: imgFormat, isSwapped: swapped,
                         cardConfig: cardCfg, mountContext: resolvedMountCtx,
@@ -7355,37 +7297,13 @@ final class ViewStereoViewModel: ObservableObject {
             )
             await batchTask?.value
 
-            let fm = FileManager.default
-            let allURLs = (try? fm.contentsOfDirectory(
-                at: sessionDir,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            )) ?? []
-
-            let allowedExts: Set<String> = ["png", "jpg", "jpeg", "heic", "mpo"]
-            var deliveryItems: [SpatialDeliveryItem] = []
-            for fileURL in allURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                let fileExt = fileURL.pathExtension.lowercased()
-                if allowedExts.contains(fileExt) {
-                    let itemKind: SpatialDeliverableKind = (fileExt == "heic") ? .spatialPhoto : .image
-                    deliveryItems.append(SpatialDeliveryItem(url: fileURL, kind: itemKind, isTemporaryFile: true))
-                } else {
-                    try? fm.removeItem(at: fileURL)
-                }
-            }
-
-            if deliveryItems.isEmpty {
-                try? fm.removeItem(at: sessionDir)
-                throw SpatialDeliveryError.photoLibrarySaveFailed("No images were exported from selection.")
-            }
-            return deliveryItems
+            return try StereoExportCoordinator.collectDeliveryItems(in: sessionDir)
         }
 
         guard hasLoadedImages else { return [] }
 
         let layout = exportLayout
         let imgFormat = exportImageFormat
-        let ext = imgFormat.fileExtension
         let style = frameStyle
         let swapped = isSwapped
         let cardCfg = makeCardMountConfig()
@@ -7406,73 +7324,27 @@ final class ViewStereoViewModel: ObservableObject {
         }
         let w = activeWidth
         let h = activeHeight
-
-        if layout == .separateLR {
-            let outL = try SpatialDeliveryService.makeTemporaryDeliveryURL(filename: "\(base)_L", ext: ext)
-            let outR = try SpatialDeliveryService.makeTemporaryDeliveryURL(filename: "\(base)_R", ext: ext)
-            let ok = await Task.detached(priority: .userInitiated) {
-                Self.renderAndSaveSeparateLR(
-                    left: swapped ? rRaw : lRaw,
-                    right: swapped ? lRaw : rRaw,
-                    width: w, height: h,
-                    style: style, imageFormat: imgFormat,
-                    restorationOptions: restOpts,
-                    detailOptions: detailOpts,
-                    colorOptions: colorOpts,
-                    removeRedStamp: removeStamp,
-                    outL: outL, outR: outR
-                )
-            }.value
-            guard ok else {
-                try? FileManager.default.removeItem(at: outL)
-                try? FileManager.default.removeItem(at: outR)
-                throw SpatialDeliveryError.photoLibrarySaveFailed("Failed to encode L/R images.")
-            }
-            return [
-                SpatialDeliveryItem(url: outL, kind: .image, isTemporaryFile: true),
-                SpatialDeliveryItem(url: outR, kind: .image, isTemporaryFile: true)
-            ]
-        }
-
-        let suffix: String
-        let targetExt: String
-        let kind: SpatialDeliverableKind
-        switch layout {
-        case .twoD: suffix = "_2D"; targetExt = ext; kind = .image
-        case .sbs: suffix = "_SBS"; targetExt = ext; kind = .image
-        case .lrrl: suffix = "_LRRL"; targetExt = ext; kind = .image
-        case .dubois: suffix = "_Dubois"; targetExt = ext; kind = .image
-        case .colorAnaglyph: suffix = "_ColorAnaglyph"; targetExt = ext; kind = .image
-        case .grayAnaglyph: suffix = "_GrayAnaglyph"; targetExt = ext; kind = .image
-        case .polarized: suffix = "_Polarized"; targetExt = ext; kind = .image
-        case .stereoviewCard: suffix = "_Card"; targetExt = ext; kind = .image
-        case .spatialPhoto: suffix = "_Spatial"; targetExt = "heic"; kind = .spatialPhoto
-        case .mpo: suffix = ""; targetExt = "mpo"; kind = .image
-        case .separateLR: suffix = ""; targetExt = ext; kind = .image
-        }
-
-        let tempURL = try SpatialDeliveryService.makeTemporaryDeliveryURL(filename: "\(base)\(suffix)", ext: targetExt)
-        let maskForSave = (layout == .stereoviewCard) ? self.activeCardMask : nil
+        let maskForSave = self.activeCardMask
         let resolvedMountCtx = self.currentMountContext ?? mountCtx
-        let ok = await Task.detached(priority: .userInitiated) {
-            Self.renderAndSaveSingleFile(
-                left: lRaw, right: rRaw, width: w, height: h,
-                style: style, layout: layout, imageFormat: imgFormat, isSwapped: swapped,
-                cardConfig: cardCfg, mountContext: resolvedMountCtx,
-                cardAlphaMask: maskForSave,
-                restorationOptions: restOpts,
-                detailOptions: detailOpts,
-                colorOptions: colorOpts,
-                removeRedStamp: removeStamp,
-                to: tempURL
-            )
-        }.value
 
-        guard ok else {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw SpatialDeliveryError.photoLibrarySaveFailed("Failed to encode selected output.")
-        }
-        return [SpatialDeliveryItem(url: tempURL, kind: kind, isTemporaryFile: true)]
+        return try await StereoExportCoordinator.exportSingleDeliveryItems(
+            left: lRaw,
+            right: rRaw,
+            width: w,
+            height: h,
+            baseName: base,
+            style: style,
+            layout: layout,
+            imageFormat: imgFormat,
+            isSwapped: swapped,
+            cardConfig: cardCfg,
+            mountContext: resolvedMountCtx,
+            cardAlphaMask: maskForSave,
+            restorationOptions: restOpts,
+            detailOptions: detailOpts,
+            colorOptions: colorOpts,
+            removeRedStamp: removeStamp
+        )
     }
 
     // MARK: - Workspace File Browser Management
@@ -8714,7 +8586,7 @@ final class ViewStereoViewModel: ObservableObject {
                         if verifyOnly {
                             return .aiConverted2D3D(left: fullL, right: fullR, width: w, height: h, is2DSource: true, preservedArch: false, mountCtx: nil, cardCfg: itemCardCfg)
                         }
-                        let savedOK = Self.saveBatchRGBPair(
+                        let savedOK = StereoExportCoordinator.saveBatchRGBPair(
                             left: fullL, right: fullR, width: w, height: h,
                             baseName: "\(item.baseName)_2D3D",
                             item: item, srcWidth: w, srcHeight: h, outDir: outDir,
@@ -8780,7 +8652,7 @@ final class ViewStereoViewModel: ObservableObject {
                             targetDisparityPercent: targetDispPct, depthGamma: gamma,
                             focusRatio: winSetup.focusRatio
                         )
-                        let savedOK = Self.saveBatchRGBPair(
+                        let savedOK = StereoExportCoordinator.saveBatchRGBPair(
                             left: fullL, right: fullR, width: w, height: h,
                             baseName: "\(item.baseName)_2D3D",
                             item: item, srcWidth: w, srcHeight: h, outDir: outDir,
@@ -8883,7 +8755,7 @@ final class ViewStereoViewModel: ObservableObject {
 
                         // 通常 True Stereo 書き出し
                         let itemSwapped = (out.isPseudoscopicSuspected && autoSwapPseudo) ? true : swapped
-                        let savedOK = Self.saveBatchOutput(
+                        let savedOK = StereoExportCoordinator.saveBatchOutput(
                             out: out, item: item, srcWidth: w, srcHeight: h, outDir: outDir,
                             layout: layout, imageFormat: imgFormat, isSwapped: itemSwapped,
                             frameStyle: style, cardConfig: itemCardCfg, mountContext: mountCtx,
@@ -9120,371 +8992,6 @@ final class ViewStereoViewModel: ObservableObject {
             }
             return (l, r, w, fh, false, nil, false)
         }
-    }
-
-    nonisolated private static func renderAndSaveSeparateLR(
-        left: [UInt8],
-        right: [UInt8],
-        width: Int,
-        height: Int,
-        style: StereoFrameStyle,
-        imageFormat: StereoExportImageFormat,
-        cardAlphaMask: [UInt8]? = nil,
-        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
-        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
-        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
-        removeRedStamp: Bool = false,
-        isNegativeInverted: Bool = false,
-        outL: URL,
-        outR: URL
-    ) -> Bool {
-        var l = left
-        var r = right
-        if isNegativeInverted {
-            invertNegativeRGB(&l)
-            invertNegativeRGB(&r)
-        }
-        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
-            let restored = applyVintagePipeline(left: l, right: r, width: width, height: height, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
-            l = restored.left
-            r = restored.right
-        }
-        if let mask = cardAlphaMask, mask.count >= width * height {
-            StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
-            StereoCardSegmenter.applyAlphaMaskBlack(&r, alpha: mask, width: width, height: height)
-        }
-        applyFrameStyleIfNeeded(left: &l, right: &r, width: width, height: height, style: style)
-        let trimmed = trimToTightBoundingBox(left: l, right: r, width: width, height: height)
-        let tl = trimmed.left, tr = trimmed.right, tw = trimmed.width, th = trimmed.height
-        switch imageFormat {
-        case .jpeg:
-            return saveRGB(tl, width: tw, height: th, to: outL, type: .jpeg)
-                && saveRGB(tr, width: tw, height: th, to: outR, type: .jpeg)
-        case .png:
-            let rgbaL = convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-            let rgbaR = convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
-            return saveRGBABuffer(rgbaL, width: tw, height: th, to: outL, hasAlpha: true)
-                && saveRGBABuffer(rgbaR, width: tw, height: th, to: outR, hasAlpha: true)
-        }
-    }
-
-    nonisolated private static func renderAndSaveSingleFile(
-        left: [UInt8],
-        right: [UInt8],
-        width: Int,
-        height: Int,
-        style: StereoFrameStyle,
-        layout: StereoExportLayout,
-        imageFormat: StereoExportImageFormat,
-        isSwapped: Bool,
-        cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
-        mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
-        mountHint: StereoCardMountRenderer.MountAppearanceHint? = nil,
-        cardAlphaMask: [UInt8]? = nil,
-        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
-        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
-        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
-        removeRedStamp: Bool = false,
-        isNegativeInverted: Bool = false,
-        to url: URL
-    ) -> Bool {
-        var l = left
-        var r = right
-        if isNegativeInverted {
-            invertNegativeRGB(&l)
-            invertNegativeRGB(&r)
-        }
-        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
-            let restored = applyVintagePipeline(left: l, right: r, width: width, height: height, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
-            l = restored.left
-            r = restored.right
-        }
-        if layout != .stereoviewCard {
-            if let mask = cardAlphaMask, mask.count >= width * height {
-                StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
-                StereoCardSegmenter.applyAlphaMaskBlack(&r, alpha: mask, width: width, height: height)
-            }
-            applyFrameStyleIfNeeded(left: &l, right: &r, width: width, height: height, style: style)
-        }
-        let trimmed = trimToTightBoundingBox(
-            left: l, right: r,
-            mask: (layout == .stereoviewCard) ? cardAlphaMask : nil,
-            width: width, height: height
-        )
-        let tl = isSwapped ? trimmed.right : trimmed.left
-        let tr = isSwapped ? trimmed.left : trimmed.right
-        let tMask = trimmed.mask
-        let tw = trimmed.width, th = trimmed.height
-
-        switch layout {
-        case .twoD:
-            switch imageFormat {
-            case .jpeg:
-                return saveRGB(tl, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let rgba = convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-                return saveRGBABuffer(rgba, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .sbs:
-            switch imageFormat {
-            case .jpeg:
-                let combined = combineSBS(left: tl, right: tr, width: tw, height: th)
-                return saveRGB(combined, width: tw * 2, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let rgba1 = convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-                let rgba2 = convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
-                let combinedRGBA = combineSBSRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return saveRGBABuffer(combinedRGBA, width: tw * 2, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .lrrl:
-            switch imageFormat {
-            case .jpeg:
-                let grid = combineLRRL(left: tl, right: tr, width: tw, height: th)
-                return saveRGB(grid, width: tw * 2, height: th * 2, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let rgba1 = convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-                let rgba2 = convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
-                let gridRGBA = combineLRRLRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return saveRGBABuffer(gridRGBA, width: tw * 2, height: th * 2, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .dubois, .colorAnaglyph, .grayAnaglyph:
-            let type: AnaglyphType = (layout == .dubois) ? .dubois : (layout == .colorAnaglyph ? .color : .gray)
-            let ana = makeAnaglyph(left: tl, right: tr, width: tw, height: th, type: type)
-            switch imageFormat {
-            case .jpeg:
-                return saveRGB(ana, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let anaRGBA = convertToRGBA(from: ana, width: tw, height: th, transparentCorners: true)
-                return saveRGBABuffer(anaRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .polarized:
-            switch imageFormat {
-            case .jpeg:
-                let pol = makePolarized(left: tl, right: tr, width: tw, height: th)
-                return saveRGB(pol, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let rgba1 = convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-                let rgba2 = convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
-                let polRGBA = makePolarizedRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return saveRGBABuffer(polRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .stereoviewCard:
-            switch imageFormat {
-            case .jpeg:
-                let card = StereoCardMountRenderer.renderCardRGB(
-                    leftRGB: tl, rightRGB: tr, printWidth: tw, printHeight: th,
-                    config: cardConfig, mountContext: mountContext,
-                    printAlphaMask: tMask
-                )
-                return saveRGB(card.rgb, width: card.width, height: card.height, to: url, type: .jpeg, cardConfig: cardConfig)
-            case .png:
-                let cardRGBA = StereoCardMountRenderer.renderCardRGBA(
-                    leftRGB: tl, rightRGB: tr, printWidth: tw, printHeight: th,
-                    config: cardConfig, mountContext: mountContext, transparentOuterCorners: true,
-                    printAlphaMask: tMask
-                )
-                return saveRGBABuffer(cardRGBA.rgba, width: cardRGBA.width, height: cardRGBA.height, to: url, hasAlpha: true, cardConfig: cardConfig)
-            }
-        case .spatialPhoto:
-            return saveSpatialHEIC(left: tl, right: tr, width: tw, height: th, to: url)
-        case .mpo:
-            return saveMPO(left: tl, right: tr, width: tw, height: th, to: url, cardConfig: cardConfig)
-        case .separateLR:
-            return false
-        }
-    }
-
-    nonisolated static func saveBatchOutput(
-        out: AlignmentPipelineOutput,
-        item: StereoBatchItem,
-        srcWidth: Int,
-        srcHeight: Int,
-        outDir: URL,
-        layout: StereoExportLayout,
-        imageFormat: StereoExportImageFormat,
-        isSwapped: Bool,
-        frameStyle: StereoFrameStyle,
-        cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
-        mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
-        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
-        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
-        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
-        removeRedStamp: Bool = false,
-        saveReport: Bool
-    ) -> Bool {
-        saveBatchRGBPair(
-            left: out.warpedL,
-            right: out.warpedR,
-            width: out.cw,
-            height: out.ch,
-            baseName: item.baseName,
-            item: item,
-            srcWidth: srcWidth,
-            srcHeight: srcHeight,
-            outDir: outDir,
-            layout: layout,
-            imageFormat: imageFormat,
-            isSwapped: isSwapped,
-            frameStyle: frameStyle,
-            cardConfig: cardConfig,
-            mountContext: mountContext,
-            restorationOptions: restorationOptions,
-            detailOptions: detailOptions,
-            colorOptions: colorOptions,
-            removeRedStamp: removeRedStamp,
-            saveReport: saveReport,
-            alignmentOutput: out
-        )
-    }
-
-    nonisolated private static func saveBatchRGBPair(
-        left: [UInt8],
-        right: [UInt8],
-        width w: Int,
-        height h: Int,
-        baseName base: String,
-        item: StereoBatchItem,
-        srcWidth: Int,
-        srcHeight: Int,
-        outDir: URL,
-        layout: StereoExportLayout,
-        imageFormat: StereoExportImageFormat,
-        isSwapped: Bool,
-        frameStyle: StereoFrameStyle,
-        cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
-        mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
-        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
-        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
-        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
-        removeRedStamp: Bool = false,
-        saveReport: Bool,
-        alignmentOutput out: AlignmentPipelineOutput? = nil
-    ) -> Bool {
-        let ext = imageFormat.fileExtension
-        let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp)
-            ? (left: left, right: right)
-            : applyVintagePipeline(left: left, right: right, width: w, height: h, toneOptions: restorationOptions, detailOptions: detailOptions, colorOptions: colorOptions, removeRedStamp: removeRedStamp)
-        let wL = restored.left
-        let wR = restored.right
-        let ok: Bool
-
-        switch layout {
-        case .twoD:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .twoD, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_2D.\(ext)")
-            )
-        case .sbs:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .sbs, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_SBS.\(ext)")
-            )
-        case .lrrl:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .lrrl, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_LRRL.\(ext)")
-            )
-        case .dubois:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .dubois, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_Dubois.\(ext)")
-            )
-        case .colorAnaglyph:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .colorAnaglyph, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_ColorAnaglyph.\(ext)")
-            )
-        case .grayAnaglyph:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .grayAnaglyph, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_GrayAnaglyph.\(ext)")
-            )
-        case .polarized:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .polarized, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_Polarized.\(ext)")
-            )
-        case .stereoviewCard:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .stereoviewCard, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardConfig: cardConfig, mountContext: mountContext,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_Card.\(ext)")
-            )
-        case .spatialPhoto:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .spatialPhoto, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base)_Spatial.heic")
-            )
-        case .mpo:
-            ok = renderAndSaveSingleFile(
-                left: wL, right: wR, width: w, height: h,
-                style: frameStyle, layout: .mpo, imageFormat: imageFormat, isSwapped: isSwapped,
-                cardAlphaMask: out?.warpedCardMask,
-                to: outDir.appendingPathComponent("\(base).mpo")
-            )
-        case .separateLR:
-            ok = renderAndSaveSeparateLR(
-                left: isSwapped ? wR : wL,
-                right: isSwapped ? wL : wR,
-                width: w, height: h,
-                style: frameStyle, imageFormat: imageFormat,
-                cardAlphaMask: out?.warpedCardMask,
-                outL: outDir.appendingPathComponent("\(base)_L.\(ext)"),
-                outR: outDir.appendingPathComponent("\(base)_R.\(ext)")
-            )
-        }
-
-        if ok && saveReport {
-            let report: String
-            if let out {
-                let p = out.rectRes.params
-                report = """
-                ViewStereo Batch Alignment Report
-                Left File       : \(item.leftURL.path)
-                Right File      : \(item.rightURL?.path ?? item.leftURL.path)
-                Original Size   : \(srcWidth) x \(srcHeight)
-                Cropped Size    : \(w) x \(h)
-                Matches / Inliers: \(out.matches.count) / \(out.rectRes.inlierCount)
-                Vertical RMSE   : \(String(format: "%.4f px", out.rectRes.verticalRMSEPixels))
-                Window Shift X  : \(String(format: "%.3f px", out.windowDecision.optimalShiftX))
-                Auto-Swap       : \(isSwapped ? "Applied (Left <-> Right swapped for pseudoscopic correction)" : "None")
-                Stereo Status   : \(out.stereoReportText)
-                Log Scale (u_s) : \(p.logScale)
-                Roll L / R (rad): \(p.rollL) / \(p.rollR)
-                Keystone H L/R  : \(p.keystoneXL) / \(p.keystoneXR)
-                Keystone V (k_y): \(p.keystoneY)
-                Shift V (t_y)   : \(p.shiftY)
-                """
-            } else {
-                report = """
-                ViewStereo Batch 2D-3D Conversion Report
-                Source File     : \(item.leftURL.path)
-                Original Size   : \(srcWidth) x \(srcHeight)
-                Output Size     : \(w) x \(h)
-                Mode            : AI Depth 2D-to-3D Conversion (_2D3D)
-                """
-            }
-            try? report.write(to: outDir.appendingPathComponent("\(base)_adj.txt"), atomically: true, encoding: .utf8)
-        }
-        return ok
     }
 
     // MARK: - Extracted Static Helpers Forwarding (Phase A-2)
