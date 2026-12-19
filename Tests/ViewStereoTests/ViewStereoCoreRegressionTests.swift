@@ -789,4 +789,128 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(Int(warped1[centerIdx]), Int(grad[centerIdx]), accuracy: 2)
         XCTAssertLessThan(warped1[centerIdx + 1], grad[centerIdx + 1])
     }
+
+    // MARK: - 7. Phase A-3: .vstereo v1/v2 Peek デコード・ラウンドトリップ ＆ Undo トランザクション検証
+
+    func testSidecarV1PeekDecodeAndV2RoundTripAndMerge() throws {
+        // 1. v1 JSON の Peek デコード → .v1 判別 & FolderItemSettings 透過変換
+        let v1JSON = """
+        {
+          "version": 1,
+          "updatedAt": "2026-11-25T12:00:00Z",
+          "sourceFilename": "peek_v1.jpg",
+          "isSwapped": true,
+          "windowShiftX": -15.5,
+          "stereoCardModeRaw": "Crop Inner",
+          "frameStyleRaw": "Rounded",
+          "autoColorModeRaw": "Match to Right",
+          "keepOriginalAspectRatio": true,
+          "virtualDepthBasePercent": 3.4,
+          "depthGamma": 1.05,
+          "exportLayoutRaw": "SBS",
+          "exportImageFormatRaw": "JPEG"
+        }
+        """
+        let decodedV1 = try XCTUnwrap(StereoSidecarCodec.decode(from: Data(v1JSON.utf8)))
+        guard case .v1(let payloadV1) = decodedV1 else {
+            return XCTFail("Expected .v1 sidecar decode")
+        }
+        XCTAssertEqual(payloadV1.sourceFilename, "peek_v1.jpg")
+        let convertedFromV1 = decodedV1.toFolderItemSettings()
+        XCTAssertTrue(convertedFromV1.isSwapped)
+        XCTAssertEqual(convertedFromV1.windowShiftX, -15.5, accuracy: 1e-6)
+        XCTAssertEqual(convertedFromV1.stereoCardModeRaw, StereoCardMode.cropInner.rawValue)
+
+        // 2. v2 ドキュメントのエンコード → Peek デコード完全ラウンドトリップ（Dewarp・ネガ反転・赤スタンプ・キャプション保持）
+        let vm = makeConfiguredViewModel(cardMode: .keepArchBlack, autoAlignOnLoad: false)
+        vm.isSwapped = true
+        vm.isNegativeInverted = true
+        vm.removeRedStamp = true
+        vm.windowShiftX = -19.25
+        vm.cardBottomCaption = "1899 Full Moon Stereo Plate"
+        var dewarp = CardDewarpParams()
+        dewarp.isEnabled = true
+        dewarp.autoThetaMax = false
+        dewarp.thetaMaxDeg = 12.0
+        dewarp.leftArch = 0.015
+        dewarp.rightArch = -0.02
+        dewarp.thetaYMaxDeg = 7.0
+        vm.cardDewarpParams = dewarp
+
+        let fullSettings = vm.snapshotCurrentItemSettings()
+        let v2Doc = ViewStereoSidecarDocumentV2(
+            appVersion: "0.3.8",
+            updatedAt: Date(timeIntervalSince1970: 1_766_100_000),
+            sourceFilename: "glass_plate_v2.png",
+            settings: fullSettings
+        )
+        let encodedV2 = try StereoSidecarCodec.encodeV2(v2Doc)
+        let decodedV2 = try XCTUnwrap(StereoSidecarCodec.decode(from: encodedV2))
+        guard case .v2(let restoredV2) = decodedV2 else {
+            return XCTFail("Expected .v2 sidecar decode")
+        }
+        XCTAssertEqual(restoredV2.schemaVersion, ViewStereoSidecarDocumentV2.currentSchemaVersion)
+        XCTAssertEqual(restoredV2.appVersion, "0.3.8")
+        XCTAssertEqual(restoredV2.sourceFilename, "glass_plate_v2.png")
+        XCTAssertTrue(restoredV2.settings.isSameValues(as: fullSettings))
+
+        // 3. v2 .vstereo ファイルをフォルダ設定へマージし、拡張フィールドが欠損なく統合されること
+        let imgURL = tempWorkspaceDir.appendingPathComponent("glass_plate_v2.png")
+        let sidecarV2URL = tempWorkspaceDir.appendingPathComponent("glass_plate_v2.png.vstereo")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 80, eyeHeight: 60)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: imgURL)
+        try encodedV2.write(to: sidecarV2URL)
+
+        let vmImport = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        let merged = vmImport.importAndMergeSidecarFiles(urls: [sidecarV2URL])
+        XCTAssertEqual(merged, 1)
+        let imported = try XCTUnwrap(vmImport.folderSettingsMap["glass_plate_v2.png"])
+        XCTAssertEqual(imported.isNegativeInverted, true)
+        XCTAssertEqual(imported.removeRedStamp, true)
+        XCTAssertEqual(imported.cardBottomCaption, "1899 Full Moon Stereo Plate")
+        XCTAssertEqual(imported.cardDewarpParams?.thetaYMaxDeg ?? 0.0, 7.0, accuracy: 1e-4)
+    }
+
+    func testRecipeSliderUndoTransactionAndWorkbenchPriority() async throws {
+        let url = tempWorkspaceDir.appendingPathComponent("slider_undo.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 120, eyeHeight: 90)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.loadSingleSBSImage(url: url)
+        let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loaded)
+
+        // 1. 無変化スライダードラッグでは履歴が積まれないこと
+        vm.beginRecipeSliderUndo(actionName: "Window Shift")
+        vm.endRecipeSliderUndo()
+        XCTAssertFalse(vm.canUndoRecipe)
+
+        // 2. ドラッグ中の複数回変更が 1 手に束ねられ、メニュータイトルへ反映されること
+        vm.beginRecipeSliderUndo(actionName: "Window Shift")
+        vm.windowShiftX = -4.0
+        vm.windowShiftX = -9.5
+        vm.windowShiftX = -16.0
+        vm.endRecipeSliderUndo()
+        XCTAssertTrue(vm.canUndoRecipe)
+        XCTAssertTrue(vm.canPerformUndo)
+        XCTAssertEqual(vm.undoRecipeActionName, "Window Shift")
+        XCTAssertTrue(vm.undoMenuTitle.contains("Window Shift"))
+
+        // 3. isWorkbenchMode == true のときは StereoWorkbenchSession 側 Undo が優先され、メインレシピ履歴を消費しないこと
+        let session = StereoWorkbenchSession(vm: vm)
+        vm.activeWorkbenchSession = session
+        vm.isWorkbenchMode = true
+        XCTAssertFalse(vm.canPerformUndo) // セッション側の履歴が空なので false
+        vm.performUndo()
+        XCTAssertEqual(vm.windowShiftX, -16.0, accuracy: 1e-6) // メインレシピは未消費
+        XCTAssertTrue(vm.canUndoRecipe)
+
+        // 4. ワークベンチ終了後はメイン画面の 1 手 Undo で開始前 (0.0) へ完全復帰
+        vm.isWorkbenchMode = false
+        XCTAssertTrue(vm.canPerformUndo)
+        vm.performUndo()
+        XCTAssertEqual(vm.windowShiftX, 0.0, accuracy: 1e-6)
+        XCTAssertTrue(vm.canRedoRecipe)
+    }
 }

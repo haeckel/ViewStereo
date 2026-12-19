@@ -62,6 +62,8 @@
 		SW0100680000000000000001 /* StereoImageIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200680000000000000001 /* StereoImageIO.swift */; };
 		SW0100690000000000000001 /* StereoImageComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200690000000000000001 /* StereoImageComposer.swift */; };
 		SW0100700000000000000001 /* StereoWindowEvalCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200700000000000000001 /* StereoWindowEvalCLI.swift */; };
+		SW0100710000000000000001 /* StereoPersistenceCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200710000000000000001 /* StereoPersistenceCoordinator.swift */; };
+		SW0100720000000000000001 /* StereoRecipeUndoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200720000000000000001 /* StereoRecipeUndoController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -81,6 +83,8 @@
 		SW0200680000000000000001 /* StereoImageIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoImageIO.swift; sourceTree = "<group>"; };
 		SW0200690000000000000001 /* StereoImageComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoImageComposer.swift; sourceTree = "<group>"; };
 		SW0200700000000000000001 /* StereoWindowEvalCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWindowEvalCLI.swift; sourceTree = "<group>"; };
+		SW0200710000000000000001 /* StereoPersistenceCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoPersistenceCoordinator.swift; sourceTree = "<group>"; };
+		SW0200720000000000000001 /* StereoRecipeUndoController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRecipeUndoController.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -180,6 +184,8 @@
 				SW0200680000000000000001 /* StereoImageIO.swift */,
 				SW0200690000000000000001 /* StereoImageComposer.swift */,
 				SW0200700000000000000001 /* StereoWindowEvalCLI.swift */,
+				SW0200710000000000000001 /* StereoPersistenceCoordinator.swift */,
+				SW0200720000000000000001 /* StereoRecipeUndoController.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
 				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
 				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
@@ -368,6 +374,8 @@
 				SW0100680000000000000001 /* StereoImageIO.swift in Sources */,
 				SW0100690000000000000001 /* StereoImageComposer.swift in Sources */,
 				SW0100700000000000000001 /* StereoWindowEvalCLI.swift in Sources */,
+				SW0100710000000000000001 /* StereoPersistenceCoordinator.swift in Sources */,
+				SW0100720000000000000001 /* StereoRecipeUndoController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

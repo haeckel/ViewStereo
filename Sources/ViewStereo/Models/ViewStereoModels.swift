@@ -334,10 +334,7 @@ final class ViewStereoViewModel: ObservableObject {
     private var currentItemBaselineSettings: FolderItemSettings? = nil
 
     // MARK: - Recipe Undo / Redo
-    private let recipeHistory = StudioSnapshotUndoStack<FolderItemSettings>(maxDepth: 50)
-    private var pendingSliderUndoSnapshot: FolderItemSettings? = nil
-    private var pendingSliderUndoActionName: String? = nil
-    private var isApplyingRecipeUndoRedo: Bool = false
+    private let recipeUndoController = StereoRecipeUndoController(maxDepth: 50)
     @Published private(set) var canUndoRecipe: Bool = false
     @Published private(set) var canRedoRecipe: Bool = false
     @Published private(set) var undoRecipeActionName: String? = nil
@@ -6465,65 +6462,9 @@ final class ViewStereoViewModel: ObservableObject {
 
     // MARK: - .vstereo ハイブリッド・サイドカー非破壊保存 & ViewStereo_Settings.json 統合
 
-    struct ViewStereoSidecarPayload: Codable {
-        let version: Int
-        let updatedAt: Date
-        let sourceFilename: String
-        let isSwapped: Bool
-        let windowShiftX: Double
-        let stereoCardModeRaw: String
-        let frameStyleRaw: String
-        let autoColorModeRaw: String
-        let keepOriginalAspectRatio: Bool
-        let virtualDepthBasePercent: Double
-        let depthGamma: Double
-        let exportLayoutRaw: String
-        let exportImageFormatRaw: String
-    }
-
-    /// レガシーな .vstereo サイドカーから FolderItemSettings を復元・変換する
+    /// レガシーな .vstereo サイドカーから FolderItemSettings を復元・変換する（互換ラッパー）
     static func folderItemSettings(from sidecar: ViewStereoSidecarPayload, baseline: FolderItemSettings? = nil) -> FolderItemSettings {
-        FolderItemSettings(
-            updatedAt: sidecar.updatedAt,
-            stereoCardModeRaw: sidecar.stereoCardModeRaw,
-            useCoreMLCardSegmentation: baseline?.useCoreMLCardSegmentation ?? true,
-            frameStyleRaw: sidecar.frameStyleRaw,
-            autoAlignOnLoad: baseline?.autoAlignOnLoad ?? true,
-            autoColorModeRaw: sidecar.autoColorModeRaw,
-            keepOriginalAspectRatio: sidecar.keepOriginalAspectRatio,
-            usePersonMotionMask: baseline?.usePersonMotionMask ?? true,
-            useAttentionSaliency: baseline?.useAttentionSaliency ?? true,
-            removeUnilateralNoise: baseline?.removeUnilateralNoise ?? true,
-            isSwapped: sidecar.isSwapped,
-            windowShiftX: sidecar.windowShiftX,
-            maskGuideOverride: baseline?.maskGuideOverride,
-            autoOptimalShiftX: baseline?.autoOptimalShiftX,
-            autoMaskGuide: baseline?.autoMaskGuide,
-            cardMountPresetRaw: baseline?.cardMountPresetRaw ?? StereoCardMountPreset.autoSampleColor.rawValue,
-            cardSizeSpecRaw: baseline?.cardSizeSpecRaw ?? StereoCardSizeSpec.standard.rawValue,
-            cardPrintCutStyleRaw: baseline?.cardPrintCutStyleRaw ?? StereoCardPrintCutStyle.autoFromPreset.rawValue,
-            cardCenterGapStyleRaw: baseline?.cardCenterGapStyleRaw ?? StereoCardCenterGapStyle.autoFromPreset.rawValue,
-            cardTextModeRaw: baseline?.cardTextModeRaw ?? StereoCardTextMode.ocrAuto.rawValue,
-            cardBottomCaption: baseline?.cardBottomCaption ?? "",
-            cardTopCenterText: baseline?.cardTopCenterText ?? "",
-            cardLeftMarginText: baseline?.cardLeftMarginText ?? "",
-            cardRightMarginText: baseline?.cardRightMarginText ?? "",
-            cardUseFilenameAsCaption: baseline?.cardUseFilenameAsCaption ?? false,
-            cardUniformSlotFill: baseline?.cardUniformSlotFill,
-            isRestorationEnabled: baseline?.isRestorationEnabled ?? false,
-            restorationPrintToneRaw: baseline?.restorationPrintToneRaw ?? VintagePrintTone.original.rawValue,
-            restorationAutoLevel: baseline?.restorationAutoLevel ?? 0.0,
-            restorationLocalContrast: baseline?.restorationLocalContrast ?? 0.0,
-            restorationDeblurStrength: baseline?.restorationDeblurStrength ?? 0.0,
-            restorationTextureProtection: baseline?.restorationTextureProtection ?? 0.7,
-            restorationColorizationModeRaw: baseline?.restorationColorizationModeRaw ?? StereoColorizationMode.off.rawValue,
-            restorationColorStrength: baseline?.restorationColorStrength ?? 0.6,
-            restorationPaperWarmth: baseline?.restorationPaperWarmth ?? 0.0,
-            virtualDepthBasePercent: sidecar.virtualDepthBasePercent,
-            depthGamma: sidecar.depthGamma,
-            exportLayoutRaw: sidecar.exportLayoutRaw,
-            exportImageFormatRaw: sidecar.exportImageFormatRaw
-        )
+        StereoPersistenceCoordinator.folderItemSettings(from: sidecar, baseline: baseline)
     }
 
     /// 現在開いている画像の調整内容をフォルダ統合設定（ViewStereo_Settings.json）に保存する
@@ -6534,84 +6475,39 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func applySidecarIfPresent(for url: URL) {
-        guard let loaded = StudioSidecarStore.load(ViewStereoSidecarPayload.self, for: url) else {
+        guard let loaded = StereoSidecarCodec.load(for: url) else {
             return
         }
-        let s = loaded.payload
-        isSwapped = s.isSwapped
-        windowShiftX = s.windowShiftX
-        if let mode = StereoCardMode(rawValue: s.stereoCardModeRaw) { stereoCardMode = mode }
-        if let frame = StereoFrameStyle(rawValue: s.frameStyleRaw) { frameStyle = frame }
-        if let color = StereoAutoColorMode(rawValue: s.autoColorModeRaw) { autoColorMode = color }
-        keepOriginalAspectRatio = s.keepOriginalAspectRatio
-        virtualDepthBasePercent = s.virtualDepthBasePercent
-        depthGamma = s.depthGamma
-        if let el = StereoExportLayout(rawValue: s.exportLayoutRaw) { exportLayout = el }
-        if let ef = StereoExportImageFormat(rawValue: s.exportImageFormatRaw) { exportImageFormat = ef }
-        if let layout = StereoExportLayout(rawValue: s.exportLayoutRaw) { exportLayout = layout }
-        if let fmt = StereoExportImageFormat(rawValue: s.exportImageFormatRaw) { exportImageFormat = fmt }
+        switch loaded.sidecar {
+        case .v1(let s):
+            isSwapped = s.isSwapped
+            windowShiftX = s.windowShiftX
+            if let mode = StereoCardMode(rawValue: s.stereoCardModeRaw) { stereoCardMode = mode }
+            if let frame = StereoFrameStyle(rawValue: s.frameStyleRaw) { frameStyle = frame }
+            if let color = StereoAutoColorMode(rawValue: s.autoColorModeRaw) { autoColorMode = color }
+            keepOriginalAspectRatio = s.keepOriginalAspectRatio
+            virtualDepthBasePercent = s.virtualDepthBasePercent
+            depthGamma = s.depthGamma
+            if let el = StereoExportLayout(rawValue: s.exportLayoutRaw) { exportLayout = el }
+            if let ef = StereoExportImageFormat(rawValue: s.exportImageFormatRaw) { exportImageFormat = ef }
+        case .v2(let doc):
+            applyFolderItemSettingsFields(doc.settings, itemKey: url.lastPathComponent)
+        }
     }
 
-    /// 選択された .vstereo ファイル群を直接デコードし、現在の ViewStereo_Settings.json にマージ統合する
+    /// 選択された .vstereo ファイル群（v1 / v2 両対応）を直接デコードし、現在の ViewStereo_Settings.json にマージ統合する
     @discardableResult
     func importAndMergeSidecarFiles(urls: [URL]) -> Int {
         guard let folder = currentFolderRootURL() else { return 0 }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let fm = FileManager.default
-
-        var importedCount = 0
-        for fileURL in urls {
-            guard fileURL.pathExtension.lowercased() == "vstereo",
-                  let data = try? Data(contentsOf: fileURL),
-                  let payload = try? decoder.decode(ViewStereoSidecarPayload.self, from: data) else {
-                continue
-            }
-
-            let targetImageName = payload.sourceFilename.isEmpty
-                ? fileURL.deletingPathExtension().lastPathComponent
-                : payload.sourceFilename
-
-            let parentDir = fileURL.deletingLastPathComponent()
-            let candidateImageURL = parentDir.appendingPathComponent(targetImageName)
-            let resolvedImageURL: URL
-            if fm.fileExists(atPath: candidateImageURL.path) {
-                resolvedImageURL = candidateImageURL
-            } else if fm.fileExists(atPath: fileURL.deletingPathExtension().path) {
-                resolvedImageURL = fileURL.deletingPathExtension()
-            } else {
-                resolvedImageURL = candidateImageURL
-            }
-
-            let key: String
-            if let rel = WorkspaceFolderSettingsStore.relativeKey(for: resolvedImageURL, in: folder) {
-                key = rel
-            } else {
-                key = targetImageName
-            }
-
-            if var existing = folderSettingsMap[key] {
-                existing.applySidecarValues(
-                    updatedAt: payload.updatedAt,
-                    isSwapped: payload.isSwapped,
-                    windowShiftX: payload.windowShiftX,
-                    stereoCardModeRaw: payload.stereoCardModeRaw,
-                    frameStyleRaw: payload.frameStyleRaw,
-                    autoColorModeRaw: payload.autoColorModeRaw,
-                    keepOriginalAspectRatio: payload.keepOriginalAspectRatio,
-                    virtualDepthBasePercent: payload.virtualDepthBasePercent,
-                    depthGamma: payload.depthGamma,
-                    exportLayoutRaw: payload.exportLayoutRaw,
-                    exportImageFormatRaw: payload.exportImageFormatRaw
-                )
-                folderSettingsMap[key] = existing
-            } else {
-                folderSettingsMap[key] = Self.folderItemSettings(from: payload)
-            }
+        let importedKeys = StereoPersistenceCoordinator.mergeSidecarFiles(
+            urls: urls,
+            in: folder,
+            into: &folderSettingsMap
+        )
+        for key in importedKeys {
             browserStore.adjustedItemKeys.insert(key)
-            importedCount += 1
         }
-
+        let importedCount = importedKeys.count
         if importedCount > 0 {
             saveWorkspaceFolderSettings()
             statusMessage = String(
@@ -6631,20 +6527,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// フォルダ内のレガシーな .vstereo サイドカーファイルを検出し、ViewStereo_Settings.json へ自動統合移行する
     func migrateLegacySidecarsIntoFolderSettings(folder: URL) {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: folder,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { return }
-
-        var sidecarURLs: [URL] = []
-        for case let fileURL as URL in enumerator {
-            if fileURL.pathExtension.lowercased() == "vstereo" {
-                sidecarURLs.append(fileURL)
-            }
-        }
-
+        let sidecarURLs = StereoPersistenceCoordinator.collectSidecarURLs(in: folder)
         if !sidecarURLs.isEmpty {
             let count = importAndMergeSidecarFiles(urls: sidecarURLs)
             if count > 0 {
@@ -6667,24 +6550,7 @@ final class ViewStereoViewModel: ObservableObject {
 
         let handler: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .OK else { return }
-            var targetSidecarURLs: [URL] = []
-            for url in panel.urls {
-                var isDir: ObjCBool = false
-                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                    if let enumerator = FileManager.default.enumerator(
-                        at: url,
-                        includingPropertiesForKeys: [.isRegularFileKey],
-                        options: [.skipsHiddenFiles, .skipsPackageDescendants]
-                    ) {
-                        for case let sub as URL in enumerator where sub.pathExtension.lowercased() == "vstereo" {
-                            targetSidecarURLs.append(sub)
-                        }
-                    }
-                } else if url.pathExtension.lowercased() == "vstereo" {
-                    targetSidecarURLs.append(url)
-                }
-            }
-
+            let targetSidecarURLs = StereoPersistenceCoordinator.collectSidecarURLs(from: panel.urls)
             let count = self.importAndMergeSidecarFiles(urls: targetSidecarURLs)
             if count == 0 {
                 self.statusMessage = String(localized: "No valid .vstereo files were found to import.")
@@ -6702,16 +6568,12 @@ final class ViewStereoViewModel: ObservableObject {
     // MARK: - フォルダ単位の個別設定ファイル（ViewStereo_Settings.json）
 
     func currentFolderRootURL() -> URL? {
-        if let folder = batchInputFolder {
-            return folder.standardizedFileURL
-        }
-        if !browserStore.isVirtualSelection, let root = browserStore.rootFolder {
-            return root.standardizedFileURL
-        }
-        if let url = leftURL {
-            return url.deletingLastPathComponent().standardizedFileURL
-        }
-        return nil
+        StereoPersistenceCoordinator.resolveFolderRootURL(
+            batchInputFolder: batchInputFolder,
+            isVirtualSelection: browserStore.isVirtualSelection,
+            browserRootFolder: browserStore.rootFolder,
+            leftURL: leftURL
+        )
     }
 
     func currentFolderItemKey(for url: URL? = nil) -> String? {
@@ -6723,27 +6585,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func autoMaskGuideSnapshot() -> FolderMaskGuideOverride? {
-        guard let ctx = currentMountContext, ctx.cardWidth > 0, ctx.cardHeight > 0 else { return nil }
-        let w = Double(ctx.cardWidth)
-        let h = Double(ctx.cardHeight)
-        let boxL = InteractivePromptBox(
-            normMinX: Double(ctx.leftBox.x0) / w,
-            normMinY: Double(ctx.leftBox.y0) / h,
-            normMaxX: Double(ctx.leftBox.x1) / w,
-            normMaxY: Double(ctx.leftBox.y1) / h
-        )
-        let boxR = InteractivePromptBox(
-            normMinX: Double(ctx.rightBox.x0) / w,
-            normMinY: Double(ctx.rightBox.y0) / h,
-            normMaxX: Double(ctx.rightBox.x1) / w,
-            normMaxY: Double(ctx.rightBox.y1) / h
-        )
-        return FolderMaskGuideOverride(
-            boxL: boxL,
-            boxR: boxR,
-            topArchRatio: ctx.archParams.topRyRatio,
-            botRoundRatio: ctx.archParams.botRyRatio
-        )
+        StereoPersistenceCoordinator.autoMaskGuideSnapshot(from: currentMountContext)
     }
 
     func snapshotCurrentItemSettings() -> FolderItemSettings {
@@ -6819,61 +6661,56 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func clearRecipeUndoHistory() {
-        recipeHistory.clear()
-        pendingSliderUndoSnapshot = nil
-        pendingSliderUndoActionName = nil
-        updateRecipeUndoRedoFlags()
+        syncRecipeUndoFlags(from: recipeUndoController.clear())
     }
 
-    private func updateRecipeUndoRedoFlags() {
-        canUndoRecipe = recipeHistory.canUndo
-        canRedoRecipe = recipeHistory.canRedo
-        undoRecipeActionName = recipeHistory.undoActionName
-        redoRecipeActionName = recipeHistory.redoActionName
+    private func syncRecipeUndoFlags(from state: RecipeUndoState) {
+        canUndoRecipe = state.canUndo
+        canRedoRecipe = state.canRedo
+        undoRecipeActionName = state.undoActionName
+        redoRecipeActionName = state.redoActionName
     }
 
     func pushRecipeUndoSnapshot(_ snap: FolderItemSettings? = nil, actionName: String? = nil) {
-        guard !isApplyingRecipeUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
+        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
         let target = snap ?? snapshotCurrentItemSettings()
-        recipeHistory.push(target, actionName: actionName) { $0.isSameValues(as: $1) }
-        updateRecipeUndoRedoFlags()
+        syncRecipeUndoFlags(from: recipeUndoController.push(target, actionName: actionName))
     }
 
     func beginRecipeSliderUndo(actionName: String? = nil) {
-        guard !isApplyingRecipeUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
-        if pendingSliderUndoSnapshot == nil {
-            pendingSliderUndoSnapshot = snapshotCurrentItemSettings()
-            pendingSliderUndoActionName = actionName
-        }
+        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
+        recipeUndoController.beginSliderTransaction(
+            snapshotProvider: { self.snapshotCurrentItemSettings() },
+            actionName: actionName
+        )
     }
 
     func endRecipeSliderUndo() {
-        guard let startSnap = pendingSliderUndoSnapshot else { return }
-        let actionName = pendingSliderUndoActionName
-        pendingSliderUndoSnapshot = nil
-        pendingSliderUndoActionName = nil
-        let currentSnap = snapshotCurrentItemSettings()
-        if !startSnap.isSameValues(as: currentSnap) {
-            pushRecipeUndoSnapshot(startSnap, actionName: actionName)
+        guard hasLoadedImages, !isVideoLoaded else { return }
+        if let state = recipeUndoController.endSliderTransaction(currentSnapshot: snapshotCurrentItemSettings()) {
+            syncRecipeUndoFlags(from: state)
         }
     }
 
     func undoRecipe() {
-        guard let prev = recipeHistory.undo(currentSnapshot: snapshotCurrentItemSettings()) else { return }
-        applyRecipeSnapshot(prev)
-        updateRecipeUndoRedoFlags()
+        if let state = recipeUndoController.performUndo(
+            currentSnapshot: snapshotCurrentItemSettings(),
+            apply: { self.applyRecipeSnapshot($0) }
+        ) {
+            syncRecipeUndoFlags(from: state)
+        }
     }
 
     func redoRecipe() {
-        guard let next = recipeHistory.redo(currentSnapshot: snapshotCurrentItemSettings()) else { return }
-        applyRecipeSnapshot(next)
-        updateRecipeUndoRedoFlags()
+        if let state = recipeUndoController.performRedo(
+            currentSnapshot: snapshotCurrentItemSettings(),
+            apply: { self.applyRecipeSnapshot($0) }
+        ) {
+            syncRecipeUndoFlags(from: state)
+        }
     }
 
     private func applyRecipeSnapshot(_ snap: FolderItemSettings) {
-        isApplyingRecipeUndoRedo = true
-        defer { isApplyingRecipeUndoRedo = false }
-
         if let m = StereoCardMode(rawValue: snap.stereoCardModeRaw) { stereoCardMode = m }
         useCoreMLCardSegmentation = snap.useCoreMLCardSegmentation
         if let f = StereoFrameStyle(rawValue: snap.frameStyleRaw) { frameStyle = f }
@@ -6962,9 +6799,9 @@ final class ViewStereoViewModel: ObservableObject {
             return nil
         }
 
-        // もし folderSettingsMap にまだ入っていないが、レガシーな .vstereo が存在する場合は自動統合
-        if folderSettingsMap[key] == nil, let loaded = StudioSidecarStore.load(ViewStereoSidecarPayload.self, for: url) {
-            let converted = Self.folderItemSettings(from: loaded.payload)
+        // もし folderSettingsMap にまだ入っていないが、.vstereo（v1 / v2）が存在する場合は自動統合
+        if folderSettingsMap[key] == nil, let loaded = StereoSidecarCodec.load(for: url) {
+            let converted = loaded.sidecar.toFolderItemSettings()
             folderSettingsMap[key] = converted
             browserStore.adjustedItemKeys.insert(key)
             hasUnsavedFolderSettings = true
@@ -6977,6 +6814,11 @@ final class ViewStereoViewModel: ObservableObject {
             return nil
         }
 
+        applyFolderItemSettingsFields(s, itemKey: key)
+        return s
+    }
+
+    private func applyFolderItemSettingsFields(_ s: FolderItemSettings, itemKey key: String) {
         if let mode = StereoCardMode(rawValue: s.stereoCardModeRaw) { stereoCardMode = mode }
         useCoreMLCardSegmentation = s.useCoreMLCardSegmentation
         if let frame = StereoFrameStyle(rawValue: s.frameStyleRaw) { frameStyle = frame }
@@ -7045,7 +6887,6 @@ final class ViewStereoViewModel: ObservableObject {
             cardDewarpParams = CardDewarpParams()
             print("[DewarpPersist] restore(relKey=\(key), found=false, thetaMax=0.0)")
         }
-        return s
     }
 
     /// 指定した 1 アイテムの設定・初期検証レコードだけを O(1) で保存する（中央ライブラリ有効時）
@@ -7089,14 +6930,12 @@ final class ViewStereoViewModel: ObservableObject {
             saveWorkspaceFolderItem(relKey: relKey, in: folder, silent: true)
             return
         }
-        let doc = FolderSettingsDocument(
-            version: 2,
-            updatedAt: Date(),
-            items: folderSettingsMap,
-            initialVerifications: initialVerificationsMap.isEmpty ? nil : initialVerificationsMap
-        )
         do {
-            let savedURL = try WorkspaceFolderSettingsStore.save(doc, to: folder)
+            let savedURL = try StereoPersistenceCoordinator.saveFolderDocument(
+                items: folderSettingsMap,
+                initialVerifications: initialVerificationsMap,
+                to: folder
+            )
             if !silent {
                 hasUnsavedFolderSettings = false
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
