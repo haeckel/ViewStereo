@@ -2071,94 +2071,77 @@ final class ViewStereoViewModel: ObservableObject {
                 } else {
                     NSLog("[PreviewCache] NOT_FOUND: root=%@ key=%@", cacheRootFolder?.path ?? "nil", cacheRelKey ?? "nil")
                 }
-                // 1. MPO / Apple 空間写真 HEIC のマルチフレームステレオコンテナを優先判定
-                if interp != .force2D, let (lPair, rPair, pw0, ph0) = StereoImageIO.loadStereoPairFromContainer(url: url) {
-                    if Task.isCancelled { return nil }
-                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
-                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(rPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
-                    return LoadedSingleResult(
-                        left: lPair, right: rPair, width: pw0, height: ph0,
-                        prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: true, preservedArch: false, mountCtx: nil, is2DPhoto: false, cardMask: nil, cachedMeta: nil
+                // 統一メディア入口（StereoMediaIngestor）による 2 段階入力・アダプタ評価
+                guard let ingested = StereoMediaIngestor.shared.ingest(
+                    leftURL: url,
+                    rightURL: nil,
+                    cardMode: cardMode,
+                    useCoreML: useCoreML,
+                    interpretation: interp,
+                    overrides: StereoIngestionOverrides(
+                        maskGuideOverride: pendingMaskOverride,
+                        dewarpParams: activeDewarpForLoad
                     )
-                }
-
-                // 2. 通常の単一画像（2D写真判定 / ステレオカード処理 / SBS分割）
-                guard let (rgb, fw, fh) = StereoImageIO.loadNormalizedRGB(url: url), fw >= 64 else {
+                ) else {
                     return nil
                 }
-                if Task.isCancelled { return nil }
-
-                // 強制 2D モード
-                if interp == .force2D {
-                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
-                    return LoadedSingleResult(
-                        left: rgb, right: rgb, width: fw, height: fh,
-                        prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cardMask: nil, cachedMeta: nil
-                    )
-                }
-
-                // ステレオカード台紙検出（View-Master 抽出済み SBS は二重クロップ防止のためバイパス）
-                let isViewMasterSBS = ViewMasterReelProcessor.isViewMasterExtractedURL(url)
-                let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
-                if cardMode != .off,
-                   !isViewMasterSBS,
-                   var card = StereoBatchProcessor.extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
-                    let segReport = StereoCardSegmenter.shared.latestGateReport
+                if let segReport = ingested.segGateReport {
                     Task { @MainActor in
                         self.latestCardSegReport = segReport
                     }
-                    if Task.isCancelled { return nil }
-                    var mountCtx = StereoCardSegmenter.shared.currentMountContext
-                    if let baseCtx = mountCtx, (activeDewarpForLoad != nil || pendingMaskOverride != nil) {
-                        if let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
-                            baseContext: baseCtx,
-                            dewarpParams: activeDewarpForLoad,
-                            maskGuideOverride: pendingMaskOverride,
-                            mode: extMode
-                        ) {
-                            card = resDew.cropResult
-                            mountCtx = resDew.preservedBaseContext
-                        }
-                    }
-                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(card.leftRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
-                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(card.rightRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
-                    return LoadedSingleResult(
-                        left: card.leftRGB, right: card.rightRGB, width: card.width, height: card.height,
-                        prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: card.preservedArch, mountCtx: mountCtx, is2DPhoto: false, cardMask: nil, cachedMeta: nil
-                    )
                 }
-
                 if Task.isCancelled { return nil }
-                // 自動判定モード時は、SBS か通常の 2D 写真かを判定する
-                if interp == .auto && Self.detectIs2DPhoto(rgb: rgb, width: fw, height: fh) {
-                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
+                if ingested.is2DPhoto {
+                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(
+                        ingested.leftRGB,
+                        width: ingested.width,
+                        height: ingested.height,
+                        maxDim: Self.previewMaxDimension
+                    )
                     return LoadedSingleResult(
-                        left: rgb, right: rgb, width: fw, height: fh,
-                        prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
-                        isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: true, cardMask: nil, cachedMeta: nil
+                        left: ingested.leftRGB,
+                        right: ingested.rightRGB,
+                        width: ingested.width,
+                        height: ingested.height,
+                        prevL: p2D,
+                        prevR: p2D,
+                        prevW: pw,
+                        prevH: ph,
+                        isContainerStereo: false,
+                        preservedArch: false,
+                        mountCtx: nil,
+                        is2DPhoto: true,
+                        cardMask: nil,
+                        cachedMeta: nil
                     )
                 }
-
-                // SBS 分割
-                let w = fw / 2
-                let h = fh
-                var tmpL = [UInt8](repeating: 0, count: w * fh * 3)
-                var tmpR = [UInt8](repeating: 0, count: w * fh * 3)
-                for y in 0..<fh {
-                    let srcRow = y * fw * 3
-                    let dstRow = y * w * 3
-                    tmpL[dstRow..<(dstRow + w * 3)] = rgb[srcRow..<(srcRow + w * 3)]
-                    tmpR[dstRow..<(dstRow + w * 3)] = rgb[(srcRow + w * 3)..<(srcRow + w * 6)]
-                }
-                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(tmpL, width: w, height: h, maxDim: Self.previewMaxDimension)
-                let (pR, _, _) = StereoImageComposer.downsampleForPreview(tmpR, width: w, height: h, maxDim: Self.previewMaxDimension)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(
+                    ingested.leftRGB,
+                    width: ingested.width,
+                    height: ingested.height,
+                    maxDim: Self.previewMaxDimension
+                )
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(
+                    ingested.rightRGB,
+                    width: ingested.width,
+                    height: ingested.height,
+                    maxDim: Self.previewMaxDimension
+                )
                 return LoadedSingleResult(
-                    left: tmpL, right: tmpR, width: w, height: h,
-                    prevL: pL, prevR: pR, prevW: pw, prevH: ph,
-                    isContainerStereo: false, preservedArch: false, mountCtx: nil, is2DPhoto: false, cardMask: nil, cachedMeta: nil
+                    left: ingested.leftRGB,
+                    right: ingested.rightRGB,
+                    width: ingested.width,
+                    height: ingested.height,
+                    prevL: pL,
+                    prevR: pR,
+                    prevW: pw,
+                    prevH: ph,
+                    isContainerStereo: ingested.isContainerStereo,
+                    preservedArch: ingested.preservedArch,
+                    mountCtx: ingested.mountContext,
+                    is2DPhoto: false,
+                    cardMask: nil,
+                    cachedMeta: nil
                 )
             }.value
 
@@ -2363,15 +2346,19 @@ final class ViewStereoViewModel: ObservableObject {
         currentImageLoadTask = Task {
             let loaded = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], Int, Int, [UInt8], [UInt8], Int, Int)? in
                 if Task.isCancelled { return nil }
-                guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
-                      let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: right) else {
+                guard let ingested = StereoMediaIngestor.shared.ingest(
+                    leftURL: left,
+                    rightURL: right,
+                    cardMode: .off,
+                    useCoreML: false,
+                    interpretation: .forceStereo
+                ) else {
                     return nil
                 }
                 if Task.isCancelled { return nil }
-                let rRGB = (lw == rw && lh == rh) ? rRGBRaw : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
-                let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
-                return (lRGB, rRGB, lw, lh, pL, pR, pw, ph)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(ingested.leftRGB, width: ingested.width, height: ingested.height, maxDim: Self.previewMaxDimension)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(ingested.rightRGB, width: ingested.width, height: ingested.height, maxDim: Self.previewMaxDimension)
+                return (ingested.leftRGB, ingested.rightRGB, ingested.width, ingested.height, pL, pR, pw, ph)
             }.value
 
             guard !Task.isCancelled, self.imageLoadGeneration == gen else { return }

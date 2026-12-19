@@ -70,6 +70,7 @@
 		SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */; };
 		SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200770000000000000001 /* StereoAlignmentEngine.swift */; };
 		SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200780000000000000001 /* StereoWindowOptimizer.swift */; };
+		SW0100790000000000000001 /* StereoMediaIngestor.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200790000000000000001 /* StereoMediaIngestor.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -97,6 +98,7 @@
 		SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoVintageRestorationEngine.swift; sourceTree = "<group>"; };
 		SW0200770000000000000001 /* StereoAlignmentEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoAlignmentEngine.swift; sourceTree = "<group>"; };
 		SW0200780000000000000001 /* StereoWindowOptimizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWindowOptimizer.swift; sourceTree = "<group>"; };
+		SW0200790000000000000001 /* StereoMediaIngestor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoMediaIngestor.swift; sourceTree = "<group>"; };
 		SW0200100000000000000001 /* StereoCardSeg.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoCardSeg.mlmodelc; sourceTree = "<group>"; };
 		SW0200130000000000000001 /* SAM2_1TinyImageEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyImageEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
 		SW0200140000000000000001 /* SAM2_1TinyPromptEncoderFLOAT16.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SAM2_1TinyPromptEncoderFLOAT16.mlmodelc; sourceTree = "<group>"; };
@@ -204,6 +206,7 @@
 				SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */,
 				SW0200770000000000000001 /* StereoAlignmentEngine.swift */,
 				SW0200780000000000000001 /* StereoWindowOptimizer.swift */,
+				SW0200790000000000000001 /* StereoMediaIngestor.swift */,
 				SW0200090000000000000001 /* StereoCardSegmenter.swift */,
 				SW0200510000000000000001 /* StereoCardSegmenter+Heuristic.swift */,
 				SW0200520000000000000001 /* StereoCardSegmenter+SAM.swift */,
@@ -400,6 +403,7 @@
 				SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */,
 				SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */,
 				SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */,
+				SW0100790000000000000001 /* StereoMediaIngestor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1741,4 +1741,282 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(depthSetup.hasWindowViolationRisk)
         XCTAssertGreaterThanOrEqual(depthSetup.focusRatio, 0.55)
     }
+
+    // MARK: - 15. Phase B-1: StereoMediaIngestor 遅延デコード・アダプタ優先順・拡張差し込みテスト
+
+    private func makeSyntheticStereoviewCardRGB(width: Int = 600, height: Int = 340) -> [UInt8] {
+        // クリーム色台紙 (230, 215, 185) の上に左右 2 枚のコントラスト豊かな写真領域を配置
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = (y * width + x) * 3
+                rgb[idx] = 230; rgb[idx + 1] = 215; rgb[idx + 2] = 185
+            }
+        }
+        let lBox = (x0: 42, x1: 288, y0: 36, y1: 304)
+        let rBox = (x0: 312, x1: 558, y0: 36, y1: 304)
+        for box in [lBox, rBox] {
+            for y in box.y0..<box.y1 {
+                for x in box.x0..<box.x1 {
+                    let idx = (y * width + x) * 3
+                    let rx = x - box.x0
+                    let ry = y - box.y0
+                    let v = UInt8(35 + ((rx * 3 + ry * 5) % 85))
+                    rgb[idx] = v
+                    rgb[idx + 1] = UInt8(max(20, Int(v) - 8))
+                    rgb[idx + 2] = UInt8(max(15, Int(v) - 16))
+                }
+            }
+        }
+        return rgb
+    }
+
+    func testMediaIngestorLazyDecodeSkipsSingleFrameForSeparateLRAndContainer() throws {
+        let w = 80, h = 60
+        let leftRGB = [UInt8](repeating: 210, count: w * h * 3)
+        let rightRGB = [UInt8](repeating: 90, count: w * h * 3)
+
+        let leftURL = tempWorkspaceDir.appendingPathComponent("pair_L.png")
+        let rightURL = tempWorkspaceDir.appendingPathComponent("pair_R.png")
+        try writePNG(rgb: leftRGB, width: w, height: h, to: leftURL)
+        try writePNG(rgb: rightRGB, width: w, height: h, to: rightURL)
+
+        // 1. SeparateLRPair 経路：単一フレーム RGB デコード回数は 0 回
+        let sepCtx = StereoIngestionContext(
+            leftURL: leftURL,
+            rightURL: rightURL,
+            interpretation: .auto
+        )
+        let sepMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            context: sepCtx,
+            cardMode: .keepArchBlack,
+            useCoreML: false
+        ))
+        XCTAssertEqual(sepMedia.detectedKind, .separateLRPair)
+        XCTAssertEqual(sepCtx.singleFrameDecodeCount, 0)
+        XCTAssertEqual(sepCtx.separatePairDecodeCount, 1)
+        XCTAssertEqual(sepMedia.width, w)
+        XCTAssertEqual(sepMedia.height, h)
+        XCTAssertFalse(sepMedia.is2DPhoto)
+
+        // 2. StereoContainer (MPO) 経路：単一フレーム RGB デコード回数は 0 回
+        let jpegL = try encodeJPEG(rgb: leftRGB, width: w, height: h)
+        let jpegR = try encodeJPEG(rgb: rightRGB, width: w, height: h)
+        var mpoData = Data()
+        mpoData.append(jpegL)
+        mpoData.append(jpegR)
+        let mpoURL = tempWorkspaceDir.appendingPathComponent("lazy_test.mpo")
+        try mpoData.write(to: mpoURL)
+
+        let containerCtx = StereoIngestionContext(
+            leftURL: mpoURL,
+            rightURL: nil,
+            interpretation: .auto
+        )
+        let containerMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            context: containerCtx,
+            cardMode: .keepArchBlack,
+            useCoreML: false
+        ))
+        XCTAssertEqual(containerMedia.detectedKind, .stereoContainer)
+        XCTAssertTrue(containerMedia.isContainerStereo)
+        XCTAssertEqual(containerCtx.singleFrameDecodeCount, 0)
+        XCTAssertEqual(containerCtx.containerDecodeCount, 1)
+        XCTAssertEqual(containerMedia.width, w)
+        XCTAssertEqual(containerMedia.height, h)
+    }
+
+    func testMediaIngestorAdapterPriorityAndRawMountContextPreservation() throws {
+        // 1. Force2D は明示的 .force2D 時のみ発火し、StereoContainer / Realist / Card より優先されること
+        let w = 80, h = 60
+        let dummyRGB = [UInt8](repeating: 200, count: w * h * 3)
+        let dummyURL = tempWorkspaceDir.appendingPathComponent("priority_force2d.heic")
+
+        let force2DCtx = StereoIngestionContext(
+            leftURL: dummyURL,
+            rightURL: nil,
+            isViewMasterScene: false,
+            interpretation: .force2D,
+            singleRGBDecoder: { _ in (dummyRGB, w, h) },
+            containerPairDecoder: { _ in (dummyRGB, dummyRGB, w, h) }
+        )
+        let force2DMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            context: force2DCtx,
+            cardMode: .keepArchBlack,
+            useCoreML: false
+        ))
+        XCTAssertEqual(force2DMedia.detectedKind, .monocular2DPhoto)
+        XCTAssertTrue(force2DMedia.is2DPhoto)
+        XCTAssertFalse(force2DMedia.isContainerStereo)
+        XCTAssertEqual(force2DCtx.containerDecodeCount, 0)
+        XCTAssertEqual(force2DCtx.singleFrameDecodeCount, 1)
+
+        // 同じ入力でも .auto 指定時は Force2D が発火せず StereoContainerAdapter が優先されること
+        let autoContainerCtx = StereoIngestionContext(
+            leftURL: dummyURL,
+            rightURL: nil,
+            isViewMasterScene: false,
+            interpretation: .auto,
+            singleRGBDecoder: { _ in (dummyRGB, w, h) },
+            containerPairDecoder: { _ in (dummyRGB, dummyRGB, w, h) }
+        )
+        let autoContainerMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            context: autoContainerCtx,
+            cardMode: .keepArchBlack,
+            useCoreML: false
+        ))
+        XCTAssertEqual(autoContainerMedia.detectedKind, .stereoContainer)
+        XCTAssertEqual(autoContainerCtx.singleFrameDecodeCount, 0)
+        XCTAssertEqual(autoContainerCtx.containerDecodeCount, 1)
+
+        // 2. ViewMaster 抽出済みパスはカード検出を確実にバイパスすること
+        let vmDir = tempWorkspaceDir
+            .appendingPathComponent("ViewMaster_Extracted", isDirectory: true)
+            .appendingPathComponent("PriorityReel", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
+        let vmURL = vmDir.appendingPathComponent("PriorityReel_Scene02_SBS.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 41)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: vmURL)
+
+        let vmMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            leftURL: vmURL,
+            cardMode: .keepArchBlack,
+            useCoreML: false,
+            interpretation: .auto
+        ))
+        XCTAssertEqual(vmMedia.detectedKind, .viewMasterScene)
+        XCTAssertFalse(vmMedia.preservedArch)
+        XCTAssertNil(vmMedia.rawMountContext)
+        XCTAssertNil(vmMedia.mountContext)
+        XCTAssertEqual(vmMedia.width, 160)
+
+        // 3. StereoRealist は preservedArch == false かつ専用種別で抽出されること
+        let realistURL = tempWorkspaceDir.appendingPathComponent("priority_realist.png")
+        let realistRGB = makeSyntheticRealistSlideRGB(width: 480, height: 194)
+        try writePNG(rgb: realistRGB, width: 480, height: 194, to: realistURL)
+
+        let realistMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            leftURL: realistURL,
+            cardMode: .keepArchBlack,
+            useCoreML: false,
+            interpretation: .auto
+        ))
+        XCTAssertEqual(realistMedia.detectedKind, .stereoRealistSlide)
+        XCTAssertFalse(realistMedia.preservedArch)
+        XCTAssertNotNil(realistMedia.rawMountContext)
+
+        // 4. StereoviewCard + Dewarp 指定時：Stage 0 無加工 rawMountContext と実効抽出ペアが分離保持されること
+        let cardURL = tempWorkspaceDir.appendingPathComponent("priority_card.png")
+        let cardRGB = makeSyntheticStereoviewCardRGB(width: 600, height: 340)
+        try writePNG(rgb: cardRGB, width: 600, height: 340, to: cardURL)
+
+        var dewarp = CardDewarpParams()
+        dewarp.isEnabled = true
+        dewarp.autoThetaMax = false
+        dewarp.thetaMaxDeg = 14.0
+        dewarp.topArch = 0.02
+        dewarp.bottomArch = 0.02
+        let cardMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
+            leftURL: cardURL,
+            cardMode: .keepArchBlack,
+            useCoreML: false,
+            interpretation: .auto,
+            overrides: StereoIngestionOverrides(maskGuideOverride: nil, dewarpParams: dewarp)
+        ))
+        XCTAssertEqual(cardMedia.detectedKind, .stereoviewCard)
+        XCTAssertTrue(cardMedia.didApplyDewarpOrOverride)
+        let rawCtx = try XCTUnwrap(cardMedia.rawMountContext)
+        let effCtx = try XCTUnwrap(cardMedia.mountContext)
+        // 無加工 cardRGB と rawSegMask は Dewarp 適用後も改変されず保持されていること
+        XCTAssertEqual(rawCtx.cardWidth, 600)
+        XCTAssertEqual(rawCtx.cardHeight, 340)
+        XCTAssertEqual(rawCtx.cardRGB, effCtx.cardRGB)
+        XCTAssertEqual(rawCtx.rawSegMaskL, effCtx.rawSegMaskL)
+        XCTAssertEqual(rawCtx.rawSegMaskR, effCtx.rawSegMaskR)
+        XCTAssertGreaterThan(cardMedia.width, 100)
+        XCTAssertGreaterThan(cardMedia.height, 100)
+    }
+
+    func testMediaIngestorPluggableVerascopeAdapterWithPolarityHint() throws {
+        // 次期トラック③ Vérascope ガラス乾板アダプタの差し込み実証（既存アダプタ無改修）
+        struct DummyVerascopeAdapter: StereoPairExtractorAdapter {
+            let kind: StereoDetectedMediaKind = .verascopeGlassPlate
+
+            func tryExtract(
+                context: StereoIngestionContext,
+                cardMode: StereoCardMode,
+                useCoreML: Bool,
+                overrides: StereoIngestionOverrides?
+            ) -> StereoIngestedMedia? {
+                guard context.rightURL == nil,
+                      context.interpretation != .force2D,
+                      context.leftURL.lastPathComponent.lowercased().contains("verascope") else {
+                    return nil
+                }
+                guard let decoded = context.decodedSingleRGB() else { return nil }
+                let split = StereoMediaIngestor.splitSideBySideHalf(
+                    rgb: decoded.rgb,
+                    width: decoded.width,
+                    height: decoded.height
+                )
+                return StereoIngestedMedia(
+                    detectedKind: .verascopeGlassPlate,
+                    leftRGB: split.left,
+                    rightRGB: split.right,
+                    width: split.width,
+                    height: split.height,
+                    preservedArch: false,
+                    rawMountContext: nil,
+                    mountContext: nil,
+                    is2DPhoto: false,
+                    isContainerStereo: false,
+                    polarityHint: StereoPolarityHint(
+                        isNegativeSuspected: true,
+                        isPseudoscopicSuspected: true,
+                        isPerEyeMirroredSuspected: true
+                    ),
+                    segGateReport: nil,
+                    didApplyDewarpOrOverride: false
+                )
+            }
+        }
+
+        let customIngestor = StereoMediaIngestor(
+            adapters: StereoMediaIngestor.defaultAdapters(insertingBeforeStereoviewCard: [DummyVerascopeAdapter()])
+        )
+
+        let veraURL = tempWorkspaceDir.appendingPathComponent("verascope_45x107_neg.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 140, eyeHeight: 100, disparityPx: 4, seed: 55)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: veraURL)
+
+        let veraMedia = try XCTUnwrap(customIngestor.ingest(
+            leftURL: veraURL,
+            cardMode: .keepArchBlack,
+            useCoreML: false,
+            interpretation: .auto
+        ))
+        XCTAssertEqual(veraMedia.detectedKind, .verascopeGlassPlate)
+        XCTAssertEqual(
+            veraMedia.polarityHint,
+            StereoPolarityHint(
+                isNegativeSuspected: true,
+                isPseudoscopicSuspected: true,
+                isPerEyeMirroredSuspected: true
+            )
+        )
+        XCTAssertEqual(veraMedia.width, 140)
+        XCTAssertEqual(veraMedia.height, 100)
+
+        // 非該当ファイルはダミーアダプタを通り抜け、既存のフォールバックチェーンで正常動作すること
+        let normalURL = tempWorkspaceDir.appendingPathComponent("regular_sbs_scene.png")
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: normalURL)
+        let normalMedia = try XCTUnwrap(customIngestor.ingest(
+            leftURL: normalURL,
+            cardMode: .off,
+            useCoreML: false,
+            interpretation: .forceStereo
+        ))
+        XCTAssertEqual(normalMedia.detectedKind, .rawSideBySide)
+        XCTAssertEqual(normalMedia.polarityHint, StereoPolarityHint())
+    }
 }

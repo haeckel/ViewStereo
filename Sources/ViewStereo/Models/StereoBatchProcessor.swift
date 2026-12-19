@@ -102,32 +102,10 @@ enum StereoBatchProcessor {
         }
     }
 
-    // MARK: - Batch Pair Discovery & Loading (Phase B-1 で StereoMediaIngestor へ統合予定)
+    // MARK: - Batch Pair Discovery & Loading (StereoMediaIngestor へ統一済み: Phase B-1)
 
     static func discoverBatchItems(in dir: URL, mode: StereoBatchPairingMode) -> [StereoBatchItem] {
         WorkspaceScanner.scanDirectory(dir, pairingMode: mode, customOutputFolder: nil).compactMap(\.item)
-    }
-
-    static func extractCardPhotoPair(
-        from rgb: [UInt8],
-        width fw: Int,
-        height fh: Int,
-        mode: StereoCardCropper.ExtractionMode,
-        useCoreML: Bool
-    ) -> StereoCardCropper.CropResult? {
-        StereoCardSegmenter.shared.clearCurrentContext()
-        if let realistRes = StereoCardSegmenter.shared.extractRealistSlidePair(from: rgb, width: fw, height: fh, mode: mode) {
-            return realistRes
-        }
-        if useCoreML,
-           let res = StereoCardSegmenter.shared.extractPhotoPair(from: rgb, width: fw, height: fh, mode: mode) {
-            return res
-        }
-        if let res = StereoCardSegmenter.shared.extractPhotoPairHeuristic(from: rgb, width: fw, height: fh, mode: mode) {
-            return res
-        }
-        StereoCardSegmenter.shared.clearCurrentContext()
-        return StereoCardCropper.extractPhotoPair(from: rgb, width: fw, height: fh, mode: mode)
     }
 
     static func loadBatchPair(
@@ -138,59 +116,25 @@ enum StereoBatchProcessor {
         maskGuideOverride: FolderMaskGuideOverride? = nil,
         dewarpParams: CardDewarpParams? = nil
     ) -> (left: [UInt8], right: [UInt8], width: Int, height: Int, preservedArch: Bool, mountContext: StereoCardSegmenter.OriginalCardMountContext?, is2DPhoto: Bool)? {
-        if let rURL = item.rightURL {
-            guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: item.leftURL),
-                  let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: rURL) else {
-                return nil
-            }
-            let rRGB = (lw == rw && lh == rh)
-                ? rRGBRaw
-                : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-            return (lRGB, rRGB, lw, lh, false, nil, false)
-        } else {
-            if interpretation != .force2D, let pair = StereoImageIO.loadStereoPairFromContainer(url: item.leftURL) {
-                return (pair.0, pair.1, pair.2, pair.3, false, nil, false)
-            }
-            guard let (rgb, fw, fh) = StereoImageIO.loadNormalizedRGB(url: item.leftURL), fw >= 64 else {
-                return nil
-            }
-            if interpretation == .force2D {
-                return (rgb, rgb, fw, fh, false, nil, true)
-            }
-            let isViewMasterSBS = item.isViewMasterScene
-            let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
-            if cardMode != .off,
-               !isViewMasterSBS,
-               var card = extractCardPhotoPair(from: rgb, width: fw, height: fh, mode: extMode, useCoreML: useCoreML) {
-                var mountCtx = StereoCardSegmenter.shared.currentMountContext
-                let activeDewarp = dewarpParams?.normalizedForPersistence
-                if let baseCtx = mountCtx, (activeDewarp != nil || maskGuideOverride != nil) {
-                    if let resDew = StereoCardSegmenter.shared.applyDewarpAndFinalizePair(
-                        baseContext: baseCtx,
-                        dewarpParams: activeDewarp,
-                        maskGuideOverride: maskGuideOverride,
-                        mode: extMode
-                    ) {
-                        card = resDew.cropResult
-                        mountCtx = resDew.preservedBaseContext
-                    }
-                }
-                return (card.leftRGB, card.rightRGB, card.width, card.height, card.preservedArch, mountCtx, false)
-            }
-            if interpretation == .auto && ViewStereoViewModel.detectIs2DPhoto(rgb: rgb, width: fw, height: fh) {
-                return (rgb, rgb, fw, fh, false, nil, true)
-            }
-            let w = fw / 2
-            var l = [UInt8](repeating: 0, count: w * fh * 3)
-            var r = [UInt8](repeating: 0, count: w * fh * 3)
-            for y in 0..<fh {
-                let srcRow = y * fw * 3
-                let dstRow = y * w * 3
-                l[dstRow..<(dstRow + w * 3)] = rgb[srcRow..<(srcRow + w * 3)]
-                r[dstRow..<(dstRow + w * 3)] = rgb[(srcRow + w * 3)..<(srcRow + w * 6)]
-            }
-            return (l, r, w, fh, false, nil, false)
+        guard let ingested = StereoMediaIngestor.shared.ingest(
+            item: item,
+            cardMode: cardMode,
+            useCoreML: useCoreML,
+            interpretation: interpretation,
+            maskGuideOverride: maskGuideOverride,
+            dewarpParams: dewarpParams
+        ) else {
+            return nil
         }
+        return (
+            ingested.leftRGB,
+            ingested.rightRGB,
+            ingested.width,
+            ingested.height,
+            ingested.preservedArch,
+            ingested.mountContext,
+            ingested.is2DPhoto
+        )
     }
 
     // MARK: - Folder Batch Auto-Alignment
