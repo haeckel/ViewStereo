@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import ImageIO
+import StereoCore
 import StereoStudioCore
 import UniformTypeIdentifiers
 import XCTest
@@ -1416,5 +1417,89 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertNotNil(vm.displayImage)
 
         vm.clearVideoState()
+    }
+
+    // MARK: - 12. Phase A-6a: StereoVintageRestorationEngine 決定論性テスト
+
+    func testVintageRestorationEngineToneAndContrastDeterminism() {
+        let w = 48
+        let h = 36
+        var left = [UInt8](repeating: 0, count: w * h * 3)
+        var right = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                let idx = (y * w + x) * 3
+                // 退色した低コントラストのセピア調合成画像
+                let v = UInt8(85 + (x * 60) / max(1, w - 1) + (y * 25) / max(1, h - 1))
+                left[idx] = v
+                left[idx + 1] = UInt8(max(0, Int(v) - 10))
+                left[idx + 2] = UInt8(max(0, Int(v) - 22))
+                right[idx] = UInt8(min(255, Int(v) + 2))
+                right[idx + 1] = UInt8(max(0, Int(v) - 8))
+                right[idx + 2] = UInt8(max(0, Int(v) - 20))
+            }
+        }
+
+        // 1. 恒等オプション時は入力と完全一致
+        let identity = StereoVintageRestorationEngine.applyVintagePipeline(
+            left: left,
+            right: right,
+            width: w,
+            height: h,
+            toneOptions: VintageRestorationOptions(),
+            detailOptions: StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60),
+            colorOptions: StereoColorizationOptions(),
+            removeRedStamp: false
+        )
+        XCTAssertEqual(identity.left, left)
+        XCTAssertEqual(identity.right, right)
+
+        // 2. Auto-Level + 局所コントラスト + Albumen Sepia トーン復元の決定論性（Core ML 非依存）
+        let toneOpts = VintageRestorationOptions(
+            autoLevelStrength: 0.75,
+            localContrastStrength: 0.45,
+            printTone: .albumenSepia
+        )
+        let detailOpts = StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
+
+        final class ProgressBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var stages: [String] = []
+            var lastProgress: Double = 0.0
+            func recordStage(_ s: String) { lock.lock(); stages.append(s); lock.unlock() }
+            func recordProgress(_ p: Double) { lock.lock(); lastProgress = p; lock.unlock() }
+        }
+        let box = ProgressBox()
+
+        let run1 = StereoVintageRestorationEngine.applyVintagePipeline(
+            left: left,
+            right: right,
+            width: w,
+            height: h,
+            toneOptions: toneOpts,
+            detailOptions: detailOpts,
+            colorOptions: StereoColorizationOptions(),
+            removeRedStamp: false,
+            stageChanged: { box.recordStage($0) },
+            progress: { box.recordProgress($0) }
+        )
+        let run2 = StereoVintageRestorationEngine.applyVintagePipeline(
+            left: left,
+            right: right,
+            width: w,
+            height: h,
+            toneOptions: toneOpts,
+            detailOptions: detailOpts,
+            colorOptions: StereoColorizationOptions(),
+            removeRedStamp: false
+        )
+
+        XCTAssertEqual(run1.left.count, left.count)
+        XCTAssertEqual(run1.right.count, right.count)
+        XCTAssertEqual(run1.left, run2.left)
+        XCTAssertEqual(run1.right, run2.right)
+        XCTAssertNotEqual(run1.left, left)
+        XCTAssertFalse(box.stages.isEmpty)
+        XCTAssertEqual(box.lastProgress, 1.0, accuracy: 1e-6)
     }
 }

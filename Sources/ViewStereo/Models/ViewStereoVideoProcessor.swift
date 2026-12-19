@@ -448,7 +448,7 @@ public final class ViewStereoVideoProcessor: @unchecked Sendable {
                     )
                     let restoredPair: (left: [UInt8], right: [UInt8])
                     if !toneOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity {
-                        restoredPair = ViewStereoViewModel.applyVintagePipeline(
+                        restoredPair = StereoVintageRestorationEngine.applyVintagePipeline(
                             left: rawSynthL,
                             right: rawSynthR,
                             width: w,

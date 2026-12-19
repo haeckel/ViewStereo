@@ -303,7 +303,7 @@ enum StereoExportCoordinator {
             StereoImageComposer.invertNegativeRGB(&r)
         }
         if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
-            let restored = ViewStereoViewModel.applyVintagePipeline(
+            let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                 left: l,
                 right: r,
                 width: width,
@@ -362,7 +362,7 @@ enum StereoExportCoordinator {
             StereoImageComposer.invertNegativeRGB(&r)
         }
         if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
-            let restored = ViewStereoViewModel.applyVintagePipeline(
+            let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                 left: l,
                 right: r,
                 width: width,
@@ -550,7 +550,7 @@ enum StereoExportCoordinator {
         let ext = imageFormat.fileExtension
         let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp)
             ? (left: left, right: right)
-            : ViewStereoViewModel.applyVintagePipeline(
+            : StereoVintageRestorationEngine.applyVintagePipeline(
                 left: left,
                 right: right,
                 width: w,

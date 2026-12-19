@@ -50,7 +50,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ViewStereoTests",
-            dependencies: ["ViewStereo", "StereoStudioCore"],
+            dependencies: ["ViewStereo", "StereoStudioCore", "StereoCore"],
             path: "Tests/ViewStereoTests"
         )
     ]

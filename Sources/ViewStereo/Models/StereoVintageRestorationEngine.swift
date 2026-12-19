@@ -1,0 +1,137 @@
+import Foundation
+import StereoCore
+
+/// 19 世紀ステレオ写真の退色・階調復元、赤スタンプ除去、AI 鮮鋭化（NAFNetDeblur）、
+/// AI 彩色（StereoColorizer）を統合実行するステートレスな計算エンジン（Phase A-6a）。
+enum StereoVintageRestorationEngine {
+
+    static var isCoreMLDeblurAvailable: Bool {
+        resolveDeblurModelURL() != nil
+    }
+
+    static var isCoreMLColorizerAvailable: Bool {
+        resolveColorizerModelURL() != nil
+    }
+
+    static func resolveDeblurModelURL() -> URL? {
+        if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }
+        #if SWIFT_PACKAGE
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }
+        #endif
+        return nil
+    }
+
+    static func resolveColorizerModelURL() -> URL? {
+        if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
+        #if SWIFT_PACKAGE
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
+        #endif
+        return nil
+    }
+
+    /// 赤スタンプ除去 → 鮮鋭化（NAFNetDeblur / フォールバック）→ 退色・階調・プリントトーン復元 → 彩色（StereoColorizer / フォールバック）
+    static func applyVintagePipeline(
+        left: [UInt8],
+        right: [UInt8],
+        width: Int,
+        height: Int,
+        toneOptions: VintageRestorationOptions,
+        detailOptions: StereoDetailRestorationOptions,
+        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
+        removeRedStamp: Bool = false,
+        stageChanged: (@Sendable (String) -> Void)? = nil,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) -> (left: [UInt8], right: [UInt8]) {
+        var curL = left
+        var curR = right
+        let hasColor = !colorOptions.isIdentity
+        // カラー化が有効な場合は、先に Auto-Level / CLAHE で輝度階調を正規化し、プリントトーンによる上書きは抑止する
+        var effectiveTone = toneOptions
+        if hasColor {
+            effectiveTone.printTone = .original
+        }
+        let hasDetail = !detailOptions.isIdentity
+        let hasTone = !effectiveTone.isIdentity
+        let totalSteps = (removeRedStamp ? 1 : 0) + (hasDetail ? 1 : 0) + (hasTone ? 1 : 0) + (hasColor ? 1 : 0)
+        var currentStep = 0
+        let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        func nextStageLabel(_ ja: String, _ en: String) -> String {
+            currentStep += 1
+            let prefix = totalSteps > 1 ? "[\(currentStep)/\(totalSteps)] " : ""
+            return prefix + (isJa ? ja : en)
+        }
+
+        if removeRedStamp {
+            stageChanged?(nextStageLabel("赤いスタンプを自動除去中...", "Removing red stamps..."))
+            let cleaned = StereoRedStampRemover.removeRedStamp(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height
+            )
+            curL = cleaned.left
+            curR = cleaned.right
+        }
+        let detailWeight = (toneOptions.isIdentity && !hasColor) ? 1.0 : (hasColor ? 0.55 : 0.85)
+
+        if hasDetail {
+            let deblurURL = resolveDeblurModelURL()
+            if deblurURL != nil {
+                stageChanged?(nextStageLabel("鮮鋭感・ぼけを AI 復元中...", "Restoring sharpness with AI..."))
+            } else {
+                stageChanged?(nextStageLabel("鮮鋭感を補正中...", "Enhancing sharpness..."))
+            }
+            let detailed = StereoDetailRestorer.restorePair(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height,
+                options: detailOptions,
+                modelURL: deblurURL,
+                progress: { p in
+                    progress?(p * detailWeight)
+                }
+            )
+            curL = detailed.left
+            curR = detailed.right
+        }
+        if hasTone {
+            stageChanged?(nextStageLabel("退色・階調を復元中...", "Restoring tone & fading..."))
+            let toned = VintageToneRestorer.restorePair(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height,
+                options: effectiveTone
+            )
+            curL = toned.left
+            curR = toned.right
+            if !hasColor {
+                progress?(1.0)
+            }
+        }
+        if hasColor {
+            stageChanged?(nextStageLabel("AI でカラー化（彩色）中...", "Colorizing with AI..."))
+            let baseProg = detailOptions.isIdentity ? 0.15 : 0.60
+            let colored = StereoColorizer.colorizePair(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height,
+                options: colorOptions,
+                modelURL: resolveColorizerModelURL(),
+                progress: { p in
+                    progress?(baseProg + p * (1.0 - baseProg))
+                }
+            )
+            curL = colored.left
+            curR = colored.right
+            progress?(1.0)
+        }
+        return (curL, curR)
+    }
+}
