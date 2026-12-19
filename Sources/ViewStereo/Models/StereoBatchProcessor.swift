@@ -506,7 +506,7 @@ enum StereoBatchProcessor {
                let cgImg = ViewStereoDepthSynthesizer.createCGImage(from: lRGB, width: w, height: h) {
                 salMap = try? VisionAnalyzer.extractAttentionSaliency(from: cgImg)
             }
-            let winSetup = ViewStereoViewModel.computeDepthWindowSetup(
+            let winSetup = StereoWindowOptimizer.computeDepthWindowSetup(
                 disparityMap: depthRes.disparity,
                 depthW: depthRes.width,
                 depthH: depthRes.height,
@@ -584,7 +584,7 @@ enum StereoBatchProcessor {
                let cgImg = ViewStereoDepthSynthesizer.createCGImage(from: baseRGB, width: w, height: h) {
                 salMap = try? VisionAnalyzer.extractAttentionSaliency(from: cgImg)
             }
-            let winSetup = ViewStereoViewModel.computeDepthWindowSetup(
+            let winSetup = StereoWindowOptimizer.computeDepthWindowSetup(
                 disparityMap: dispMap,
                 depthW: depthRes.width,
                 depthH: depthRes.height,

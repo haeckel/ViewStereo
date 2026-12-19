@@ -499,8 +499,8 @@ final class ViewStereoViewModel: ObservableObject {
             ) else {
                 return nil
             }
-            let prevL = Self.downsampleForPreview(finalized.cropResult.leftRGB, width: finalized.cropResult.width, height: finalized.cropResult.height, maxDim: Self.previewMaxDimension)
-            let prevR = Self.downsampleForPreview(finalized.cropResult.rightRGB, width: finalized.cropResult.width, height: finalized.cropResult.height, maxDim: Self.previewMaxDimension)
+            let prevL = StereoImageComposer.downsampleForPreview(finalized.cropResult.leftRGB, width: finalized.cropResult.width, height: finalized.cropResult.height, maxDim: Self.previewMaxDimension)
+            let prevR = StereoImageComposer.downsampleForPreview(finalized.cropResult.rightRGB, width: finalized.cropResult.width, height: finalized.cropResult.height, maxDim: Self.previewMaxDimension)
 
             var exported: StereoCardDatasetExportResult? = nil
             if exportTrainingData {
@@ -2072,10 +2072,10 @@ final class ViewStereoViewModel: ObservableObject {
                     NSLog("[PreviewCache] NOT_FOUND: root=%@ key=%@", cacheRootFolder?.path ?? "nil", cacheRelKey ?? "nil")
                 }
                 // 1. MPO / Apple 空間写真 HEIC のマルチフレームステレオコンテナを優先判定
-                if interp != .force2D, let (lPair, rPair, pw0, ph0) = Self.loadStereoPairFromContainer(url: url) {
+                if interp != .force2D, let (lPair, rPair, pw0, ph0) = StereoImageIO.loadStereoPairFromContainer(url: url) {
                     if Task.isCancelled { return nil }
-                    let (pL, pw, ph) = Self.downsampleForPreview(lPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
-                    let (pR, _, _) = Self.downsampleForPreview(rPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
+                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
+                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(rPair, width: pw0, height: ph0, maxDim: Self.previewMaxDimension)
                     return LoadedSingleResult(
                         left: lPair, right: rPair, width: pw0, height: ph0,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
@@ -2084,14 +2084,14 @@ final class ViewStereoViewModel: ObservableObject {
                 }
 
                 // 2. 通常の単一画像（2D写真判定 / ステレオカード処理 / SBS分割）
-                guard let (rgb, fw, fh) = Self.loadNormalizedRGB(url: url), fw >= 64 else {
+                guard let (rgb, fw, fh) = StereoImageIO.loadNormalizedRGB(url: url), fw >= 64 else {
                     return nil
                 }
                 if Task.isCancelled { return nil }
 
                 // 強制 2D モード
                 if interp == .force2D {
-                    let (p2D, pw, ph) = Self.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
+                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
@@ -2122,8 +2122,8 @@ final class ViewStereoViewModel: ObservableObject {
                             mountCtx = resDew.preservedBaseContext
                         }
                     }
-                    let (pL, pw, ph) = Self.downsampleForPreview(card.leftRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
-                    let (pR, _, _) = Self.downsampleForPreview(card.rightRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
+                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(card.leftRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
+                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(card.rightRGB, width: card.width, height: card.height, maxDim: Self.previewMaxDimension)
                     return LoadedSingleResult(
                         left: card.leftRGB, right: card.rightRGB, width: card.width, height: card.height,
                         prevL: pL, prevR: pR, prevW: pw, prevH: ph,
@@ -2134,7 +2134,7 @@ final class ViewStereoViewModel: ObservableObject {
                 if Task.isCancelled { return nil }
                 // 自動判定モード時は、SBS か通常の 2D 写真かを判定する
                 if interp == .auto && Self.detectIs2DPhoto(rgb: rgb, width: fw, height: fh) {
-                    let (p2D, pw, ph) = Self.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
+                    let (p2D, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: fw, height: fh, maxDim: Self.previewMaxDimension)
                     return LoadedSingleResult(
                         left: rgb, right: rgb, width: fw, height: fh,
                         prevL: p2D, prevR: p2D, prevW: pw, prevH: ph,
@@ -2153,8 +2153,8 @@ final class ViewStereoViewModel: ObservableObject {
                     tmpL[dstRow..<(dstRow + w * 3)] = rgb[srcRow..<(srcRow + w * 3)]
                     tmpR[dstRow..<(dstRow + w * 3)] = rgb[(srcRow + w * 3)..<(srcRow + w * 6)]
                 }
-                let (pL, pw, ph) = Self.downsampleForPreview(tmpL, width: w, height: h, maxDim: Self.previewMaxDimension)
-                let (pR, _, _) = Self.downsampleForPreview(tmpR, width: w, height: h, maxDim: Self.previewMaxDimension)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(tmpL, width: w, height: h, maxDim: Self.previewMaxDimension)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(tmpR, width: w, height: h, maxDim: Self.previewMaxDimension)
                 return LoadedSingleResult(
                     left: tmpL, right: tmpR, width: w, height: h,
                     prevL: pL, prevR: pR, prevW: pw, prevH: ph,
@@ -2363,14 +2363,14 @@ final class ViewStereoViewModel: ObservableObject {
         currentImageLoadTask = Task {
             let loaded = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], Int, Int, [UInt8], [UInt8], Int, Int)? in
                 if Task.isCancelled { return nil }
-                guard let (lRGB, lw, lh) = Self.loadNormalizedRGB(url: left),
-                      let (rRGBRaw, rw, rh) = Self.loadNormalizedRGB(url: right) else {
+                guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
+                      let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: right) else {
                     return nil
                 }
                 if Task.isCancelled { return nil }
-                let rRGB = (lw == rw && lh == rh) ? rRGBRaw : Self.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-                let (pL, pw, ph) = Self.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
-                let (pR, _, _) = Self.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
+                let rRGB = (lw == rw && lh == rh) ? rRGBRaw : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension)
                 return (lRGB, rRGB, lw, lh, pL, pR, pw, ph)
             }.value
 
@@ -2649,8 +2649,8 @@ final class ViewStereoViewModel: ObservableObject {
                 return nil
             }
             let crop = resDew.cropResult
-            let prevL = Self.downsampleForPreview(crop.leftRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
-            let prevR = Self.downsampleForPreview(crop.rightRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
+            let prevL = StereoImageComposer.downsampleForPreview(crop.leftRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
+            let prevR = StereoImageComposer.downsampleForPreview(crop.rightRGB, width: crop.width, height: crop.height, maxDim: Self.previewMaxDimension)
             let alignRes = StereoAlignmentEngine.executeAlignmentPipeline(
                 lRGB: crop.leftRGB,
                 rRGB: crop.rightRGB,
@@ -2898,12 +2898,12 @@ final class ViewStereoViewModel: ObservableObject {
         }
         lastDisparitySamples = updatedSamples + lastDenseEdgeSamples
         let isCardSource = hasPreservedArch || (currentMountContext != nil)
-        let winOpts = Self.makeWindowOptimizationOptions(preserveArch: hasPreservedArch || isCardSource)
+        let winOpts = StereoWindowOptimizer.makeWindowOptimizationOptions(preserveArch: hasPreservedArch || isCardSource)
         // スワップ中はユーザーが見る視差が符号反転 (-p) になるため、反転視差で最適化し、実シフトは符号を戻す
         let solveSamples = isSwapped
             ? lastDisparitySamples.map { DisparitySample(x: $0.x, y: $0.y, parallax: -$0.parallax, saliency: $0.saliency, foregroundWeight: $0.foregroundWeight) }
             : lastDisparitySamples
-        let solved = Self.resolveWindowDecision(samples: solveSamples, width: w, height: h, preserveArch: hasPreservedArch, isCardSource: isCardSource, options: winOpts)
+        let solved = StereoWindowOptimizer.resolveWindowDecision(samples: solveSamples, width: w, height: h, preserveArch: hasPreservedArch, isCardSource: isCardSource, options: winOpts)
         let optTx = isSwapped ? -solved.optimalShiftX : solved.optimalShiftX
         hasWindowViolationRisk = solved.hasWindowViolationRisk
         requiresFloatingWindow = solved.requiresFloatingWindow
@@ -3009,7 +3009,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
 
             // ステレオウィンドウ自動最適化（エッジ飛び出し防止）
-            let winSetup = Self.computeDepthWindowSetup(
+            let winSetup = StereoWindowOptimizer.computeDepthWindowSetup(
                 disparityMap: dispMap,
                 depthW: depthRes.width,
                 depthH: depthRes.height,
@@ -3127,7 +3127,7 @@ final class ViewStereoViewModel: ObservableObject {
                 salMap = try? VisionAnalyzer.extractAttentionSaliency(from: cgImg)
             }
 
-            let winSetup = Self.computeDepthWindowSetup(
+            let winSetup = StereoWindowOptimizer.computeDepthWindowSetup(
                 disparityMap: depthRes.disparity,
                 depthW: depthRes.width,
                 depthH: depthRes.height,
@@ -3245,8 +3245,8 @@ final class ViewStereoViewModel: ObservableObject {
         }
 
         // 1. 左右半分の低解像度 SIFT 特徴点一致を評価（SBS / ハーフSBS なら水平一致が多数発生）
-        let (sL, sw, sh) = downsampleForPreview(leftHalf, width: halfW, height: fh, maxDim: 320)
-        let (sR, _, _) = downsampleForPreview(rightHalf, width: halfW, height: fh, maxDim: 320)
+        let (sL, sw, sh) = StereoImageComposer.downsampleForPreview(leftHalf, width: halfW, height: fh, maxDim: 320)
+        let (sR, _, _) = StereoImageComposer.downsampleForPreview(rightHalf, width: halfW, height: fh, maxDim: 320)
         let matches = SiftFeatureMatcher.detectAndMatch(leftRGB: sL, rightRGB: sR, width: sw, height: sh)
         let dyTol = max(12.0, Double(sh) * 0.08)
         let dxTol = max(24.0, Double(sw) * 0.28)
@@ -3332,7 +3332,7 @@ final class ViewStereoViewModel: ObservableObject {
         let salMap = lastRawSaliencyMap
 
         Task {
-            let winSetup = Self.computeDepthWindowSetup(
+            let winSetup = StereoWindowOptimizer.computeDepthWindowSetup(
                 disparityMap: dispMap,
                 depthW: depthW,
                 depthH: depthH,
@@ -3779,526 +3779,6 @@ final class ViewStereoViewModel: ObservableObject {
         videoPlaybackCoordinator.cancelExport()
     }
 
-    /// 平行化済み低解像度ペアの左右端・上下端で NCC＋ピーク一意性に基づく密エッジ視差を計測し、
-    /// SIFT スパース特徴点が乗らない手前エッジ（ガラスケース・柵・床・額縁等）の視差を補強する
-    nonisolated static func probeDenseEdgeDisparitySamples(
-        rectLeftRGB: [UInt8],
-        rectRightRGB: [UInt8],
-        alphaL: [UInt8]?,
-        alphaR: [UInt8]?,
-        rectW: Int,
-        rectH: Int,
-        fullW: Int,
-        fullH: Int,
-        medianParallaxFull: Double,
-        isCardSource: Bool
-    ) -> [DisparitySample] {
-        guard rectW >= 64, rectH >= 48, fullW >= 64, fullH >= 48,
-              rectLeftRGB.count >= rectW * rectH * 3,
-              rectRightRGB.count >= rectW * rectH * 3 else {
-            return []
-        }
-
-        let targetMax = 360
-        let scale = Double(targetMax) / Double(max(rectW, rectH))
-        let dw = (scale < 1.0) ? max(64, Int((Double(rectW) * scale).rounded())) : rectW
-        let dh = (scale < 1.0) ? max(48, Int((Double(rectH) * scale).rounded())) : rectH
-        let dCount = dw * dh
-
-        var gL = [Float](repeating: 0, count: dCount)
-        var gR = [Float](repeating: 0, count: dCount)
-        var validL = [Bool](repeating: false, count: dCount)
-        var validR = [Bool](repeating: false, count: dCount)
-        var isRedStampR = [Bool](repeating: false, count: dCount)
-
-        let hasAlphaL = (alphaL?.count ?? 0) >= rectW * rectH
-        let hasAlphaR = (alphaR?.count ?? 0) >= rectW * rectH
-
-        for dy in 0..<dh {
-            let sy = min(rectH - 1, (dy * rectH) / dh)
-            let sRow = sy * rectW
-            let dRow = dy * dw
-            for dx in 0..<dw {
-                let sx = min(rectW - 1, (dx * rectW) / dw)
-                let si = sRow + sx
-                let sp = si * 3
-                let di = dRow + dx
-
-                let rL = Float(rectLeftRGB[sp]), grL = Float(rectLeftRGB[sp + 1]), bL = Float(rectLeftRGB[sp + 2])
-                let lumaL = 0.299 * rL + 0.587 * grL + 0.114 * bL
-                gL[di] = lumaL
-                let aOKL = !hasAlphaL || alphaL![si] >= 220
-                validL[di] = aOKL && (lumaL >= 8.0)
-
-                let rR = Float(rectRightRGB[sp]), grR = Float(rectRightRGB[sp + 1]), bR = Float(rectRightRGB[sp + 2])
-                let lumaR = 0.299 * rR + 0.587 * grR + 0.114 * bR
-                gR[di] = lumaR
-                let aOKR = !hasAlphaR || alphaR![si] >= 220
-                validR[di] = aOKR && (lumaR >= 8.0)
-
-                if isCardSource && rR >= 125.0 && (rR - max(grR, bR)) >= 35.0 {
-                    isRedStampR[di] = true
-                }
-            }
-        }
-
-        let pw = max(24, Int((Double(dw) * 0.12).rounded()))
-        let ph = max(24, Int((Double(dh) * 0.14).rounded()))
-        guard dw > pw + 8, dh > ph + 8 else { return [] }
-
-        let centerS = Int((medianParallaxFull * Double(dw) / Double(fullW)).rounded())
-        let searchR = max(16, Int((Double(dw) * 0.10).rounded()))
-        let sMin = centerS - searchR
-        let sMax = centerS + searchR
-
-        var patchCoords: [(x0: Int, y0: Int)] = []
-        patchCoords.reserveCapacity(40)
-
-        // 左端帯 (xRatio in [0.02, 0.10] x y 6段)
-        for yr in [0.14, 0.27, 0.40, 0.53, 0.66, 0.79] {
-            let y0 = max(2, min(dh - ph - 2, Int((Double(dh) * yr).rounded())))
-            for xr in [0.02, 0.10] {
-                patchCoords.append((max(2, min(dw - pw - 2, Int((Double(dw) * xr).rounded()))), y0))
-            }
-        }
-        // 右端帯 (xRatio in [0.78, 0.86] x y 6段)
-        for yr in [0.14, 0.27, 0.40, 0.53, 0.66, 0.79] {
-            let y0 = max(2, min(dh - ph - 2, Int((Double(dh) * yr).rounded())))
-            for xr in [0.78, 0.86] {
-                patchCoords.append((max(2, min(dw - pw - 2, Int((Double(dw) * xr).rounded()))), y0))
-            }
-        }
-        // 下端帯 (yRatio = 0.83 x 7列)
-        let botY0 = max(2, min(dh - ph - 2, Int((Double(dh) * 0.83).rounded())))
-        for k in 0..<7 {
-            let xr = 0.04 + 0.80 * Double(k) / 6.0
-            patchCoords.append((max(2, min(dw - pw - 2, Int((Double(dw) * xr).rounded()))), botY0))
-        }
-        // 上端帯 (yRatio = 0.12 x 5列)
-        let topY0 = max(2, min(dh - ph - 2, Int((Double(dh) * 0.12).rounded())))
-        for k in 0..<5 {
-            let xr = 0.14 + 0.60 * Double(k) / 4.0
-            patchCoords.append((max(2, min(dw - pw - 2, Int((Double(dw) * xr).rounded()))), topY0))
-        }
-
-        let maxAllowedDev = Double(fullW) * 0.075
-        let scaleFullX = Double(fullW) / Double(dw)
-        let scaleFullY = Double(fullH) / Double(dh)
-        let nTotal = pw * ph
-        let minValidCount = Int(Double(nTotal) * 0.96)
-        var corrs = [Double](repeating: -1.0, count: max(1, sMax - sMin + 1))
-        var outSamples: [DisparitySample] = []
-        outSamples.reserveCapacity(patchCoords.count)
-
-        for (x0, y0) in patchCoords {
-            guard validL[y0 * dw + x0],
-                  validL[y0 * dw + (x0 + pw - 1)],
-                  validL[(y0 + ph - 1) * dw + x0],
-                  validL[(y0 + ph - 1) * dw + (x0 + pw - 1)] else { continue }
-
-            var sumA = 0.0, sumA2 = 0.0, validCntL = 0
-            for y in y0..<(y0 + ph) {
-                let row = y * dw
-                for x in x0..<(x0 + pw) {
-                    let idx = row + x
-                    if validL[idx] { validCntL += 1 }
-                    let v = Double(gL[idx])
-                    sumA += v
-                    sumA2 += v * v
-                }
-            }
-            guard validCntL >= minValidCount else { continue }
-            let meanA = sumA / Double(nTotal)
-            let varA = sumA2 - meanA * sumA
-            guard varA > 0 else { continue }
-            let stdA = sqrt(varA / Double(nTotal))
-            guard stdA >= 12.0 else { continue }
-            let normA = sqrt(varA)
-
-            let inBottomRightStampZone = isCardSource && (Double(x0 + pw) >= Double(dw) * 0.72) && (Double(y0 + ph) >= Double(dh) * 0.72)
-            var bestIdx = -1
-            var bestCorr = -1.0
-
-            for sIdx in 0..<(sMax - sMin + 1) {
-                let s = sMin + sIdx
-                let rx0 = x0 + s
-                if rx0 < 0 || rx0 + pw > dw {
-                    corrs[sIdx] = -1.0
-                    continue
-                }
-                guard validR[y0 * dw + rx0],
-                      validR[y0 * dw + (rx0 + pw - 1)],
-                      validR[(y0 + ph - 1) * dw + rx0],
-                      validR[(y0 + ph - 1) * dw + (rx0 + pw - 1)] else {
-                    corrs[sIdx] = -1.0
-                    continue
-                }
-                var sumB = 0.0, sumB2 = 0.0, sumAB = 0.0
-                var validCntR = 0, redCntR = 0
-                for y in y0..<(y0 + ph) {
-                    let row = y * dw
-                    for dx in 0..<pw {
-                        let li = row + (x0 + dx)
-                        let ri = row + (rx0 + dx)
-                        if validR[ri] { validCntR += 1 }
-                        if inBottomRightStampZone && isRedStampR[ri] { redCntR += 1 }
-                        let a = Double(gL[li])
-                        let b = Double(gR[ri])
-                        sumB += b
-                        sumB2 += b * b
-                        sumAB += a * b
-                    }
-                }
-                if validCntR < minValidCount || (inBottomRightStampZone && Double(redCntR) >= Double(nTotal) * 0.15) {
-                    corrs[sIdx] = -1.0
-                    continue
-                }
-                let meanB = sumB / Double(nTotal)
-                let varB = sumB2 - meanB * sumB
-                guard varB > 1e-3 else {
-                    corrs[sIdx] = -1.0
-                    continue
-                }
-                let num = sumAB - meanA * sumB
-                let c = num / (normA * sqrt(varB))
-                corrs[sIdx] = c
-                if c > bestCorr {
-                    bestCorr = c
-                    bestIdx = sIdx
-                }
-            }
-
-            guard bestIdx >= 0, bestCorr >= 0.82 else { continue }
-
-            // ピーク一意性チェック（|s - bestS| >= 5 の第2ピークとの差が >= 0.06）
-            var secondCorr = -1.0
-            for sIdx in 0..<(sMax - sMin + 1) where abs(sIdx - bestIdx) >= 5 {
-                if corrs[sIdx] > secondCorr {
-                    secondCorr = corrs[sIdx]
-                }
-            }
-            guard (bestCorr - secondCorr) >= 0.06 else { continue }
-
-            var subOffset = 0.0
-            if bestIdx > 0 && bestIdx + 1 < corrs.count {
-                let c0 = corrs[bestIdx - 1]
-                let c1 = corrs[bestIdx]
-                let c2 = corrs[bestIdx + 1]
-                if c0 > -0.5 && c2 > -0.5 {
-                    let denom = 2.0 * (c0 - 2.0 * c1 + c2)
-                    if abs(denom) > 1e-6 {
-                        subOffset = max(-0.5, min(0.5, (c0 - c2) / denom))
-                    }
-                }
-            }
-            let subS = Double(sMin + bestIdx) + subOffset
-            let fullP = subS * scaleFullX
-            guard abs(fullP - medianParallaxFull) <= maxAllowedDev else { continue }
-
-            let fullX = (Double(x0) + Double(pw) * 0.5) * scaleFullX
-            let fullY = (Double(y0) + Double(ph) * 0.5) * scaleFullY
-            outSamples.append(DisparitySample(x: fullX, y: fullY, parallax: fullP, saliency: 0.25, foregroundWeight: 1.0))
-        }
-
-        return outSamples
-    }
-
-    /// 視差サンプルからパーセンタイル基準フェンスと端の孤立スパイクを除去したロバスト集合を返す。
-    nonisolated static func filterRobustDisparityOutliers(_ samples: [DisparitySample], imageWidth w: Double) -> [DisparitySample] {
-        guard samples.count >= 8, w > 1 else { return samples }
-        let sortedP = samples.map { $0.parallax }.sorted()
-        func q(_ r: Double) -> Double {
-            sortedP[min(sortedP.count - 1, max(0, Int(Double(sortedP.count - 1) * r)))]
-        }
-        let q05 = q(0.05), q10 = q(0.10), med = q(0.50), q90 = q(0.90), q95 = q(0.95)
-        let spreadLow = max(0.010 * w, med - q10, 0.70 * (med - q05))
-        let spreadHigh = max(0.010 * w, q90 - med, 0.70 * (q95 - med))
-        let lowFence = med - min(0.055 * w, max(0.025 * w, 2.2 * spreadLow))
-        let highFence = med + min(0.055 * w, max(0.025 * w, 2.2 * spreadHigh))
-
-        let fenceFiltered = samples.filter { $0.parallax >= lowFence && $0.parallax <= highFence }
-        let base = (fenceFiltered.count >= 6) ? fenceFiltered : samples
-        guard base.count >= 16 else { return base }
-
-        let baseP = base.map { $0.parallax }.sorted()
-        var minKeepP = baseP.first!
-        for i in 0..<2 where (i + 1) < baseP.count {
-            if (baseP[i + 1] - baseP[i]) > 0.012 * w {
-                minKeepP = baseP[i + 1]
-            }
-        }
-        var maxKeepP = baseP.last!
-        let lastIdx = baseP.count - 1
-        for k in 0..<2 where (lastIdx - k - 1) >= 0 {
-            let hiIdx = lastIdx - k
-            if (baseP[hiIdx] - baseP[hiIdx - 1]) > 0.015 * w {
-                maxKeepP = baseP[hiIdx - 1]
-            }
-        }
-        let spikeFiltered = base.filter { $0.parallax >= minKeepP && $0.parallax <= maxKeepP }
-        return spikeFiltered.count >= 6 ? spikeFiltered : base
-    }
-
-    /// ウィンドウ最適シフトを解き、ステレオカード向けロバストDC基準クランプ後に
-    /// シフト後フレーム座標での 2-pass 再評価と快適上限内の端バイオレーション仕上げ補正を実施する。
-    nonisolated static func resolveWindowDecision(
-        samples: [DisparitySample],
-        width w: Double,
-        height h: Double,
-        preserveArch: Bool,
-        isCardSource: Bool = false,
-        options: WindowOptimizationOptions
-    ) -> StereoWindowDecision {
-        guard !samples.isEmpty, w > 1 else {
-            return StereoWindowDecision(optimalShiftX: 0, minShiftedParallax: 0, farShiftedParallax: 0, hasWindowViolationRisk: false, requiresFloatingWindow: false)
-        }
-
-        let cleanSamples = filterRobustDisparityOutliers(samples, imageWidth: w)
-        let sortedAll = cleanSamples.map { $0.parallax }.sorted()
-        let medP = sortedAll[sortedAll.count / 2]
-
-        let minAllowedTx: Double
-        let maxAllowedTx: Double
-        if preserveArch || isCardSource {
-            if cleanSamples.count >= 12 {
-                let q10 = sortedAll[min(sortedAll.count - 1, max(0, Int(Double(sortedAll.count - 1) * 0.10)))]
-                let q90 = sortedAll[min(sortedAll.count - 1, max(0, Int(Double(sortedAll.count - 1) * 0.90)))]
-                let absMax = (cleanSamples.count >= 20 && (q90 - q10) <= w * 0.08) ? (w * 0.28) : (w * 0.20)
-                let relLo = -medP - w * 0.12
-                let relHi = -medP + w * 0.12
-                let lo = max(-absMax, relLo)
-                let hi = min(absMax, relHi)
-                if lo <= hi {
-                    minAllowedTx = lo
-                    maxAllowedTx = hi
-                } else {
-                    let clampedEdge = max(-absMax, min(absMax, -medP))
-                    minAllowedTx = clampedEdge
-                    maxAllowedTx = clampedEdge
-                }
-            } else {
-                let absMax = w * 0.12
-                minAllowedTx = -absMax
-                maxAllowedTx = absMax
-            }
-        } else {
-            let absMax = w * 0.25
-            minAllowedTx = -absMax
-            maxAllowedTx = absMax
-        }
-
-        func clampSafe(_ tx: Double) -> Double {
-            min(maxAllowedTx, max(minAllowedTx, tx))
-        }
-
-        func mapVisibleSamples(txVal: Double) -> (mapped: [DisparitySample], effW: Double) {
-            let effMinX = 0.5 * abs(txVal)
-            let effMaxX = w - 0.5 * abs(txVal)
-            let effW = max(16.0, effMaxX - effMinX)
-            var out: [DisparitySample] = []
-            out.reserveCapacity(cleanSamples.count)
-            for s in cleanSamples {
-                let xLNew = (s.x - 0.5 * txVal) - effMinX
-                let xRNew = (s.x + s.parallax + 0.5 * txVal) - effMinX
-                if max(xLNew, xRNew) >= 0.0 && min(xLNew, xRNew) <= effW {
-                    let sx = min(effW, max(0.0, 0.5 * (xLNew + xRNew)))
-                    out.append(DisparitySample(x: sx, y: s.y, parallax: s.parallax + txVal, saliency: s.saliency, foregroundWeight: s.foregroundWeight))
-                }
-            }
-            return (out, effW)
-        }
-
-        func evalShiftedSet(txVal: Double) -> (set: [DisparitySample], evalW: Double) {
-            let (vis, effW) = mapVisibleSamples(txVal: txVal)
-            if !vis.isEmpty {
-                return (vis, effW)
-            }
-            return (cleanSamples.map { DisparitySample(x: $0.x, y: $0.y, parallax: $0.parallax + txVal, saliency: $0.saliency, foregroundWeight: $0.foregroundWeight) }, w)
-        }
-
-        // Pass 1
-        let solved1 = IntelligentStereoWindow.solveOptimalHorizontalShift(samples: cleanSamples, imageWidth: w, imageHeight: h, options: options)
-        var tx = clampSafe(solved1.optimalShiftX)
-
-        // Pass 2: シフト後の実有効フレーム座標へ写像して再最適化
-        let (vis1, effW1) = mapVisibleSamples(txVal: tx)
-        if vis1.count >= 6 {
-            let solved2 = IntelligentStereoWindow.solveOptimalHorizontalShift(samples: vis1, imageWidth: effW1, imageHeight: h, options: options)
-            tx = clampSafe(tx + solved2.optimalShiftX)
-        }
-
-        // 仕上げ: 遠景が快適上限 (maxComfortRatio) を超えない範囲で、シフト後端のバイオレーションをゼロ化
-        let (evalSet1, evalW1) = evalShiftedSet(txVal: tx)
-        let leftEdge = evalW1 * options.edgeBandRatio
-        let rightEdge = evalW1 * (1.0 - options.edgeBandRatio)
-        let topEdge = h * options.edgeBandRatio
-        let bottomEdge = h * (1.0 - options.edgeBandRatio)
-        let edgeP = evalSet1
-            .filter { $0.x <= leftEdge || $0.x >= rightEdge || $0.y <= topEdge || $0.y >= bottomEdge }
-            .map { $0.parallax }
-            .sorted()
-
-        let sortedVisP1 = evalSet1.map { $0.parallax }.sorted()
-        if !sortedVisP1.isEmpty && !edgeP.isEmpty {
-            let farIdx = min(sortedVisP1.count - 1, max(0, Int(Double(sortedVisP1.count - 1) * 0.98)))
-            let farShifted = sortedVisP1[farIdx]
-            let worstEdgeP = (edgeP.count >= 4 && (edgeP[1] - edgeP[0]) > 0.025 * evalW1) ? edgeP[1] : edgeP[0]
-            if worstEdgeP < -0.5 {
-                let needed = -worstEdgeP + 0.5
-                let farHeadroom = max(0.0, options.maxComfortRatio * evalW1 - farShifted)
-                let extra = min(needed, farHeadroom)
-                if extra > 0.0 {
-                    tx = clampSafe(tx + extra)
-                }
-            }
-        }
-
-        // 遠景ハード上限引き戻しガード（深い立体視画像や外れ値残存による過剰二重像の抑止）
-        let (evalSet2, evalW2) = evalShiftedSet(txVal: tx)
-        let sortedVisP2 = evalSet2.map { $0.parallax }.sorted()
-        if !sortedVisP2.isEmpty {
-            let farIdx2 = min(sortedVisP2.count - 1, max(0, Int(Double(sortedVisP2.count - 1) * 0.98)))
-            let farShifted2 = sortedVisP2[farIdx2]
-            let hardMaxFar = ((preserveArch || isCardSource) ? 0.045 : 0.050) * evalW2
-            if farShifted2 > hardMaxFar {
-                tx = clampSafe(tx - (farShifted2 - hardMaxFar))
-            }
-        }
-
-        // 最終座標での評価値算出
-        let (finalSet, finalEvalW) = evalShiftedSet(txVal: tx)
-        let finalSorted = finalSet.map { $0.parallax }.sorted()
-        let finalMin = finalSorted.first ?? 0.0
-        let finalFarIdx = min(finalSorted.count - 1, max(0, Int(Double(finalSorted.count - 1) * 0.98)))
-        let finalFar = finalSorted.isEmpty ? 0.0 : finalSorted[finalFarIdx]
-
-        let fLeftEdge = finalEvalW * options.edgeBandRatio
-        let fRightEdge = finalEvalW * (1.0 - options.edgeBandRatio)
-        let fTopEdge = h * options.edgeBandRatio
-        let fBotEdge = h * (1.0 - options.edgeBandRatio)
-        let violation = finalSet.contains {
-            ($0.x <= fLeftEdge || $0.x >= fRightEdge || $0.y <= fTopEdge || $0.y >= fBotEdge) && ($0.parallax < -0.5)
-        }
-        let exceedsComfort = finalFar > options.maxComfortRatio * finalEvalW + 0.5
-
-        return StereoWindowDecision(
-            optimalShiftX: tx,
-            minShiftedParallax: finalMin,
-            farShiftedParallax: finalFar,
-            hasWindowViolationRisk: violation,
-            requiresFloatingWindow: violation || exceedsComfort
-        )
-    }
-
-    nonisolated static func makeWindowOptimizationOptions(preserveArch: Bool) -> WindowOptimizationOptions {
-        var opts = WindowOptimizationOptions()
-        opts.edgeBandRatio = preserveArch ? 0.11 : 0.09
-        opts.lambdaWindowViolation = 180.0
-        opts.lambdaSaliency = 0.5
-        opts.maxComfortRatio = preserveArch ? 0.040 : 0.045
-        opts.lambdaNear = 120.0
-        opts.lambdaFar = 120.0
-        return opts
-    }
-
-    /// 2D→3D 深度マップから視差サンプルを抽出し、ステレオウィンドウ違反を防ぐ最適 focusRatio を算出する
-    nonisolated static func computeDepthWindowSetup(
-        disparityMap: [Float],
-        depthW: Int,
-        depthH: Int,
-        imageWidth w: Int,
-        imageHeight h: Int,
-        targetDisparityPercent: Double,
-        depthGamma: Double,
-        saliencyMap: NormalizedFloatMap?,
-        useSaliency: Bool,
-        preserveArch: Bool
-    ) -> (focusRatio: Double, samples: [DisparitySample], hasWindowViolationRisk: Bool, requiresFloatingWindow: Bool, dispRangePct: Double, nearPct: Double, farPct: Double) {
-        guard w > 0, h > 0, depthW > 0, depthH > 0, disparityMap.count >= depthW * depthH else {
-            return (0.75, [], false, false, targetDisparityPercent, -targetDisparityPercent * 0.75, targetDisparityPercent * 0.25)
-        }
-
-        let maxBaselinePx = Double(w) * max(0.2, min(8.0, targetDisparityPercent)) / 100.0
-        let baseFocus = 0.5
-        let cols = 32
-        let rows = 24
-        var gridPoints: [(x: Double, y: Double, d: Double, sal: Double)] = []
-        gridPoints.reserveCapacity(cols * rows)
-
-        for gy in 0..<rows {
-            let v = 0.01 + 0.98 * Double(gy) / Double(rows - 1)
-            let py = v * Double(h)
-            for gx in 0..<cols {
-                let u = 0.01 + 0.98 * Double(gx) / Double(cols - 1)
-                let px = u * Double(w)
-                let d = Double(ViewStereoDepthSynthesizer.sampleNormalizedDisparity(
-                    disparityMap: disparityMap,
-                    depthW: depthW,
-                    depthH: depthH,
-                    u: Float(u),
-                    v: Float(v),
-                    depthGamma: depthGamma
-                ))
-                let rawSal = saliencyMap?.sample(atPixelX: px, pixelY: py, imageWidth: Double(w), imageHeight: Double(h)) ?? 0.5
-                let sal = useSaliency ? max(0.05, rawSal) : 0.5
-                gridPoints.append((px, py, d, sal))
-            }
-        }
-
-        let baseSamples = gridPoints.map { pt in
-            DisparitySample(
-                x: pt.x,
-                y: pt.y,
-                parallax: -(pt.d - baseFocus) * maxBaselinePx,
-                saliency: pt.sal,
-                foregroundWeight: 0.7
-            )
-        }
-
-        let winOpts = makeWindowOptimizationOptions(preserveArch: preserveArch)
-        let solved = resolveWindowDecision(
-            samples: baseSamples,
-            width: Double(w),
-            height: Double(h),
-            preserveArch: preserveArch,
-            options: winOpts
-        )
-
-        var optFocus = min(1.0, max(0.0, baseFocus + solved.optimalShiftX / max(1.0, maxBaselinePx)))
-
-        // 端帯域（edgeBandRatio）でウィンドウ飛び出しが残る場合は安全側（最大1.0=飛び出しゼロ）へ補正
-        let edgeRatio = winOpts.edgeBandRatio
-        let leftEdge = Double(w) * edgeRatio
-        let rightEdge = Double(w) * (1.0 - edgeRatio)
-        let topEdge = Double(h) * edgeRatio
-        let bottomEdge = Double(h) * (1.0 - edgeRatio)
-        let safeTol = 0.5 / max(1.0, maxBaselinePx)
-        for pt in gridPoints where (pt.x <= leftEdge || pt.x >= rightEdge || pt.y <= topEdge || pt.y >= bottomEdge) {
-            if pt.d - optFocus > safeTol {
-                optFocus = min(1.0, max(optFocus, pt.d))
-            }
-        }
-
-        let finalSamples = gridPoints.map { pt in
-            DisparitySample(
-                x: pt.x,
-                y: pt.y,
-                parallax: -(pt.d - optFocus) * maxBaselinePx,
-                saliency: pt.sal,
-                foregroundWeight: 0.7
-            )
-        }
-
-        let erg = evaluateWindowErgonomics(
-            samples: finalSamples,
-            shiftX: 0.0,
-            imageWidth: Double(w),
-            imageHeight: Double(h),
-            cropWidth: w
-        )
-        return (optFocus, finalSamples, erg.hasWindowViolationRisk, erg.requiresFloatingWindow, erg.dispRangePct, erg.nearPct, erg.farPct)
-    }
-
     /// スライダードラッグ中のゼロレイテンシ追従プレビュー（Metal 呼び出しなし・1パス RGBA 合成）
     func updateRealtimeDragPreview() {
         guard isAligned,
@@ -4310,150 +3790,42 @@ final class ViewStereoViewModel: ObservableObject {
             return
         }
 
-        let rw = rectifiedPreviewWidth
-        let rh = rectifiedPreviewHeight
         let tx = windowShiftX
         let baseW = (stereoReconstructionMode.isDepthSynthesized && cachedBaseW > 0) ? cachedBaseW : imageWidth
-        let sx = Double(rw) / Double(baseW)
-        let dxL = Int((-0.5 * tx * sx).rounded())
-        let dxR = Int((+0.5 * tx * sx).rounded())
+        guard let result = StereoWindowOptimizer.renderFastDragPreview(
+            rectLeftRGB: rL,
+            rectRightRGB: rR,
+            rectAlphaL: rectifiedPreviewAlphaL,
+            rectAlphaR: rectifiedPreviewAlphaR,
+            rectWidth: rectifiedPreviewWidth,
+            rectHeight: rectifiedPreviewHeight,
+            baseWidth: baseW,
+            fullImageWidth: imageWidth,
+            fullImageHeight: imageHeight,
+            shiftX: tx,
+            displayMode: displayMode,
+            frameStyle: frameStyle,
+            isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
+            cardConfig: appliedCardMountConfig,
+            mountContext: currentMountContext,
+            mountHint: cachedMountHint,
+            restorationOptions: makeVintageRestorationOptions(),
+            disparitySamples: lastDisparitySamples
+        ) else {
+            return
+        }
 
-        let startX = max(0, max(dxL, dxR))
-        let endX = min(rw, min(rw + dxL, rw + dxR))
-        let cropW = endX - startX
-        guard cropW >= 16 else { return }
-
-        let srcXL = startX - dxL
-        let srcXR = startX - dxR
-        let mode = displayMode
-        let style = frameStyle
-        let swapped = isSwapped
-        let negInverted = isNegativeInverted
-        let cardCfg = appliedCardMountConfig
-        let mountCtx = currentMountContext
-        let mountHint = cachedMountHint
-        let restOpts = makeVintageRestorationOptions()
-
-        var sl = Self.cropHorizontalSlice(rL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
-        var sr = Self.cropHorizontalSlice(rR, srcW: rw, height: rh, srcX: srcXR, cropW: cropW)
-        if negInverted {
-            Self.invertNegativeRGB(&sl)
-            Self.invertNegativeRGB(&sr)
-        }
-        var dragMask: [UInt8]? = nil
-        if let aL = rectifiedPreviewAlphaL, let aR = rectifiedPreviewAlphaR,
-           aL.count >= rw * rh, aR.count >= rw * rh {
-            let slicedAL = Self.cropHorizontalSlice1Ch(aL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
-            let slicedAR = Self.cropHorizontalSlice1Ch(aR, srcW: rw, height: rh, srcX: srcXR, cropW: cropW)
-            dragMask = StereoAlignmentEngine.buildIntersectionMask(alphaL: slicedAL, alphaR: slicedAR, width: cropW, height: rh).mask
-        }
-        if !restOpts.isIdentity {
-            let restored = VintageToneRestorer.restorePair(leftRGB: sl, rightRGB: sr, width: cropW, height: rh, options: restOpts)
-            sl = restored.left
-            sr = restored.right
-        }
-        if style != .off && mode != .stereoviewCard {
-            Self.applyFrameStyleIfNeeded(left: &sl, right: &sr, width: cropW, height: rh, style: style)
-        }
-        let img = Self.renderPreviewNSImage(
-            left: sl, right: sr, width: cropW, height: rh,
-            mode: mode,
-            isSwapped: swapped,
-            transparentCorners: (style != .off),
-            cardConfig: cardCfg,
-            mountContext: mountCtx,
-            mountHint: mountHint,
-            cardAlphaMask: dragMask
-        )
-        if let img {
+        if let img = result.image {
             displayImage = img
         }
-
-        let estFullCropW = max(16, Int(Double(cropW) / sx))
-        let erg = Self.evaluateWindowErgonomics(samples: lastDisparitySamples, shiftX: tx, imageWidth: Double(imageWidth), imageHeight: Double(imageHeight), cropWidth: estFullCropW)
+        let erg = result.ergonomics
         hasWindowViolationRisk = erg.hasWindowViolationRisk
         requiresFloatingWindow = erg.requiresFloatingWindow
         maxDisparityPercent = erg.dispRangePct
         nearParallaxPercent = erg.nearPct
         farParallaxPercent = erg.farPct
         statusMessage = String(format: "Window Shift: %.1f px | Disparity: %.2f%%", tx, erg.dispRangePct)
-    }
-
-    nonisolated private static func makeShiftedAnaglyphNSImage(
-        left: [UInt8], right: [UInt8], srcW: Int, height: Int, srcXL: Int, srcXR: Int, cropW: Int
-    ) -> NSImage? {
-        var rgba = [UInt8](repeating: 255, count: cropW * height * 4)
-        left.withUnsafeBufferPointer { lPtr in
-            right.withUnsafeBufferPointer { rPtr in
-                rgba.withUnsafeMutableBufferPointer { dPtr in
-                    guard let lBase = lPtr.baseAddress, let rBase = rPtr.baseAddress, let dBase = dPtr.baseAddress else { return }
-                    for y in 0..<height {
-                        let lRow = (y * srcW + srcXL) * 3
-                        let rRow = (y * srcW + srcXR) * 3
-                        let dRow = y * cropW * 4
-                        for x in 0..<cropW {
-                            let li = lRow + x * 3
-                            let ri = rRow + x * 3
-                            let di = dRow + x * 4
-                            let lGray = (77 * Int(lBase[li]) + 150 * Int(lBase[li + 1]) + 29 * Int(lBase[li + 2])) >> 8
-                            let rGray = (77 * Int(rBase[ri]) + 150 * Int(rBase[ri + 1]) + 29 * Int(rBase[ri + 2])) >> 8
-                            dBase[di] = UInt8(lGray)
-                            dBase[di + 1] = UInt8(rGray)
-                            dBase[di + 2] = UInt8(rGray)
-                        }
-                    }
-                }
-            }
-        }
-        return makeNSImageFromRGBA(rgba, width: cropW, height: height)
-    }
-
-    nonisolated private static func makeShiftedSBSNSImage(
-        left: [UInt8], right: [UInt8], srcW: Int, height: Int, srcXL: Int, srcXR: Int, cropW: Int
-    ) -> NSImage? {
-        let outW = cropW * 2
-        var rgba = [UInt8](repeating: 255, count: outW * height * 4)
-        left.withUnsafeBufferPointer { lPtr in
-            right.withUnsafeBufferPointer { rPtr in
-                rgba.withUnsafeMutableBufferPointer { dPtr in
-                    guard let lBase = lPtr.baseAddress, let rBase = rPtr.baseAddress, let dBase = dPtr.baseAddress else { return }
-                    for y in 0..<height {
-                        let lRow = (y * srcW + srcXL) * 3
-                        let rRow = (y * srcW + srcXR) * 3
-                        let dRowL = y * outW * 4
-                        let dRowR = dRowL + cropW * 4
-                        for x in 0..<cropW {
-                            let li = lRow + x * 3
-                            let ri = rRow + x * 3
-                            let dli = dRowL + x * 4
-                            let dri = dRowR + x * 4
-                            dBase[dli] = lBase[li]; dBase[dli + 1] = lBase[li + 1]; dBase[dli + 2] = lBase[li + 2]
-                            dBase[dri] = rBase[ri]; dBase[dri + 1] = rBase[ri + 1]; dBase[dri + 2] = rBase[ri + 2]
-                        }
-                    }
-                }
-            }
-        }
-        return makeNSImageFromRGBA(rgba, width: outW, height: height)
-    }
-
-    nonisolated private static func makeNSImageFromRGBA(_ rgba: [UInt8], width: Int, height: Int) -> NSImage? {
-        guard let cfData = CFDataCreate(kCFAllocatorDefault, rgba, rgba.count),
-              let provider = CGDataProvider(data: cfData),
-              let cg = CGImage(
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: false,
-                intent: .defaultIntent
-              ) else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
     }
 
     /// スライダードラッグ終了後などの精密プレビュー更新（軽量バッファ＋Metal Lanczos-3）
@@ -4491,8 +3863,8 @@ final class ViewStereoViewModel: ObservableObject {
 
             let srcXL = startX - dxL
             let srcXR = startX - dxR
-            let sl = Self.cropHorizontalSlice(rL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
-            let sr = Self.cropHorizontalSlice(rR, srcW: rw, height: rh, srcX: srcXR, cropW: cropW)
+            let sl = StereoImageComposer.cropHorizontalSlice(rL, srcW: rw, height: rh, srcX: srcXL, cropW: cropW)
+            let sr = StereoImageComposer.cropHorizontalSlice(rR, srcW: rw, height: rh, srcX: srcXR, cropW: cropW)
 
             let fullDxL = Int((-0.5 * tx).rounded())
             let fullDxR = Int((+0.5 * tx).rounded())
@@ -4508,7 +3880,7 @@ final class ViewStereoViewModel: ObservableObject {
             croppedHeight = cachedBaseH
 
             if !lastDisparitySamples.isEmpty {
-                let erg = Self.evaluateWindowErgonomics(
+                let erg = StereoWindowOptimizer.evaluateWindowErgonomics(
                     samples: lastDisparitySamples,
                     shiftX: tx,
                     imageWidth: Double(cachedBaseW),
@@ -4640,8 +4012,8 @@ final class ViewStereoViewModel: ObservableObject {
                    let mctx = mountCtx,
                    mctx.unmaskedWidth == w, mctx.unmaskedHeight == h,
                    mctx.unmaskedLeftRGB.count == w * h * 3, mctx.unmaskedRightRGB.count == w * h * 3 {
-                    let (ul, ulw, ulh) = Self.downsampleForPreview(mctx.unmaskedLeftRGB, width: w, height: h, maxDim: Self.previewMaxDimension)
-                    let (ur, _, _) = Self.downsampleForPreview(mctx.unmaskedRightRGB, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    let (ul, ulw, ulh) = StereoImageComposer.downsampleForPreview(mctx.unmaskedLeftRGB, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    let (ur, _, _) = StereoImageComposer.downsampleForPreview(mctx.unmaskedRightRGB, width: w, height: h, maxDim: Self.previewMaxDimension)
                     prevSrcL = ul
                     prevSrcR = ur
                     prevSrcW = ulw
@@ -4666,15 +4038,15 @@ final class ViewStereoViewModel: ObservableObject {
                 var prevAlphaL: [UInt8]? = nil
                 var prevAlphaR: [UInt8]? = nil
                 if hasAlphaPair, let mctx = mountCtx {
-                    let mL = Self.downsampleMaskForPreview(mctx.unmaskedAlphaL, srcW: w, srcH: h, dstW: prevSrcW, dstH: prevSrcH)
-                    let mR = Self.downsampleMaskForPreview(mctx.unmaskedAlphaR, srcW: w, srcH: h, dstW: prevSrcW, dstH: prevSrcH)
+                    let mL = StereoImageComposer.downsampleMaskForPreview(mctx.unmaskedAlphaL, srcW: w, srcH: h, dstW: prevSrcW, dstH: prevSrcH)
+                    let mR = StereoImageComposer.downsampleMaskForPreview(mctx.unmaskedAlphaR, srcW: w, srcH: h, dstW: prevSrcW, dstH: prevSrcH)
                     prevAlphaL = try? renderer.warpMask8(maskData: mL, srcWidth: prevSrcW, srcHeight: prevSrcH, forwardHomography: prevShiftL, cropOrigin: prevOrigin, dstWidth: rawPrevCW, dstHeight: rawPrevCH)
                     prevAlphaR = try? renderer.warpMask8(maskData: mR, srcWidth: prevSrcW, srcHeight: prevSrcH, forwardHomography: prevShiftR, cropOrigin: prevOrigin, dstWidth: rawPrevCW, dstHeight: rawPrevCH)
                 }
 
                 var (warpedPL, warpedPR, prevCW, prevCH) = preserveArch
                     ? (rawWarpedPL, rawWarpedPR, rawPrevCW, rawPrevCH)
-                    : Self.trimEdgeColorFringe(left: rawWarpedPL, right: rawWarpedPR, alphaL: &prevAlphaL, alphaR: &prevAlphaR, width: rawPrevCW, height: rawPrevCH)
+                    : StereoImageComposer.trimEdgeColorFringe(left: rawWarpedPL, right: rawWarpedPR, alphaL: &prevAlphaL, alphaR: &prevAlphaR, width: rawPrevCW, height: rawPrevCH)
 
                 let prevCardMask: [UInt8]? = {
                     guard let aL = prevAlphaL, let aR = prevAlphaR else { return nil }
@@ -4691,7 +4063,7 @@ final class ViewStereoViewModel: ObservableObject {
                     warpedPL = HistogramColorMatcher.matchHistogram(referenceRGB: warpedPR, targetRGB: warpedPL, pixelCount: prevPixelCount)
                 }
 
-                let erg = Self.evaluateWindowErgonomics(samples: samples, shiftX: tx, imageWidth: Double(w), imageHeight: Double(h), cropWidth: fullCW)
+                let erg = StereoWindowOptimizer.evaluateWindowErgonomics(samples: samples, shiftX: tx, imageWidth: Double(w), imageHeight: Double(h), cropWidth: fullCW)
                 if removeNoise {
                     await MainActor.run {
                         if self.previewRenderGeneration == gen {
@@ -4720,8 +4092,8 @@ final class ViewStereoViewModel: ObservableObject {
                 var dispL = warpedPL
                 var dispR = warpedPR
                 if negInverted {
-                    Self.invertNegativeRGB(&dispL)
-                    Self.invertNegativeRGB(&dispR)
+                    StereoImageComposer.invertNegativeRGB(&dispL)
+                    StereoImageComposer.invertNegativeRGB(&dispR)
                 }
                 if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
                     let restored = StereoVintageRestorationEngine.applyVintagePipeline(
@@ -4752,16 +4124,16 @@ final class ViewStereoViewModel: ObservableObject {
                     dispR = restored.right
                 }
                 if mode != .stereoviewCard {
-                    Self.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: prevCW, height: prevCH, style: style)
+                    StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: prevCW, height: prevCH, style: style)
                 }
-                let trimmed = Self.trimToTightBoundingBox(
+                let trimmed = StereoImageComposer.trimToTightBoundingBox(
                     left: dispL, right: dispR,
                     mask: (mode == .stereoviewCard || preserveArch) ? prevCardMask : nil,
                     width: prevCW, height: prevCH
                 )
                 let tl = trimmed.left, tr = trimmed.right, tMask = trimmed.mask, tw = trimmed.width, th = trimmed.height
 
-                let previewImg = Self.renderPreviewNSImage(
+                let previewImg = StereoImageComposer.renderPreviewNSImage(
                     left: tl, right: tr, width: tw, height: th,
                     mode: mode, isSwapped: swapped, transparentCorners: true,
                     cardConfig: cardCfg, mountContext: mountCtx, mountHint: mountHint,
@@ -4900,8 +4272,8 @@ final class ViewStereoViewModel: ObservableObject {
             }.value
 
             if let hydrated {
-                let (hPrevL, hPrevW, hPrevH) = Self.downsampleForPreview(hydrated.loaded.left, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
-                let (hPrevR, _, _) = Self.downsampleForPreview(hydrated.loaded.right, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
+                let (hPrevL, hPrevW, hPrevH) = StereoImageComposer.downsampleForPreview(hydrated.loaded.left, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
+                let (hPrevR, _, _) = StereoImageComposer.downsampleForPreview(hydrated.loaded.right, width: hydrated.loaded.width, height: hydrated.loaded.height, maxDim: Self.previewMaxDimension)
                 rawLeftRGB = hydrated.loaded.left
                 rawRightRGB = hydrated.loaded.right
                 imageWidth = hydrated.loaded.width
@@ -5014,8 +4386,8 @@ final class ViewStereoViewModel: ObservableObject {
                 let srcXR = startX - dxR
                 let (sl, sr) = await Task.detached(priority: .userInitiated) {
                     (
-                        Self.cropHorizontalSlice(fullL, srcW: w, height: h, srcX: srcXL, cropW: cropW),
-                        Self.cropHorizontalSlice(fullR, srcW: w, height: h, srcX: srcXR, cropW: cropW)
+                        StereoImageComposer.cropHorizontalSlice(fullL, srcW: w, height: h, srcX: srcXL, cropW: cropW),
+                        StereoImageComposer.cropHorizontalSlice(fullR, srcW: w, height: h, srcX: srcXR, cropW: cropW)
                     )
                 }.value
                 alignedLeftRGB = sl
@@ -5105,7 +4477,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
             var (warpedL, warpedR, cw, ch) = preserveArch
                 ? (rawWarpedL, rawWarpedR, rawCW, rawCH)
-                : Self.trimEdgeColorFringe(left: rawWarpedL, right: rawWarpedR, alphaL: &rawAlphaL, alphaR: &rawAlphaR, width: rawCW, height: rawCH)
+                : StereoImageComposer.trimEdgeColorFringe(left: rawWarpedL, right: rawWarpedR, alphaL: &rawAlphaL, alphaR: &rawAlphaR, width: rawCW, height: rawCH)
             let syncedMask: [UInt8]? = {
                 guard let aL = rawAlphaL, let aR = rawAlphaR else { return nil }
                 return StereoAlignmentEngine.buildIntersectionMask(alphaL: aL, alphaR: aR, width: cw, height: ch).mask
@@ -5142,41 +4514,6 @@ final class ViewStereoViewModel: ObservableObject {
         return true
     }
 
-    nonisolated private static func evaluateWindowErgonomics(
-        samples: [DisparitySample],
-        shiftX tx: Double,
-        imageWidth: Double,
-        imageHeight: Double,
-        cropWidth: Int
-    ) -> (hasWindowViolationRisk: Bool, requiresFloatingWindow: Bool, dispRangePct: Double, nearPct: Double, farPct: Double) {
-        guard !samples.isEmpty, imageWidth > 1, imageHeight > 1, cropWidth > 0 else {
-            return (false, false, 0.0, 0.0, 0.0)
-        }
-        let sortedP = samples.map { $0.parallax }.sorted()
-        let pMin = sortedP.first!
-        let farIdx = min(sortedP.count - 1, max(0, Int(Double(sortedP.count - 1) * 0.98)))
-        let pFar = sortedP[farIdx]
-
-        let minShifted = pMin + tx
-        let farShifted = pFar + tx
-        let leftEdge = imageWidth * 0.08
-        let rightEdge = imageWidth * 0.92
-        let topEdge = imageHeight * 0.08
-        let bottomEdge = imageHeight * 0.92
-        let pMaxLimit = 0.04 * imageWidth
-
-        let edgeViolation = samples.contains { s in
-            let onEdge = (s.x <= leftEdge || s.x >= rightEdge || s.y <= topEdge || s.y >= bottomEdge)
-            return onEdge && (s.parallax + tx < -0.5)
-        }
-        let exceedsComfort = farShifted > pMaxLimit + 0.5
-        let cw = Double(cropWidth)
-        let nearPct = minShifted / cw * 100.0
-        let farPct = farShifted / cw * 100.0
-        let dispRangePct = max(0.0, (farShifted - minShifted) / cw * 100.0)
-        return (edgeViolation, edgeViolation || exceedsComfort, dispRangePct, nearPct, farPct)
-    }
-
     // MARK: - Auto Color Matching
 
     func applyAutoColor(leftReference: Bool) {
@@ -5208,8 +4545,8 @@ final class ViewStereoViewModel: ObservableObject {
                     resL = HistogramColorMatcher.matchHistogram(referenceRGB: r, targetRGB: l, pixelCount: count)
                     resR = r
                 }
-                let (pL, pw, ph) = Self.downsampleForPreview(resL, width: w, height: h, maxDim: Self.previewMaxDimension)
-                let (pR, _, _) = Self.downsampleForPreview(resR, width: w, height: h, maxDim: Self.previewMaxDimension)
+                let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(resL, width: w, height: h, maxDim: Self.previewMaxDimension)
+                let (pR, _, _) = StereoImageComposer.downsampleForPreview(resR, width: w, height: h, maxDim: Self.previewMaxDimension)
 
                 var outRectL: [UInt8]? = rPrevL
                 var outRectR: [UInt8]? = rPrevR
@@ -5257,8 +4594,8 @@ final class ViewStereoViewModel: ObservableObject {
         let curvature = mountCurvature
         let keystone = mountKeystone
         if abs(curvature) > 0.001 || abs(keystone) > 0.001 {
-            l = Self.applyCylindricalDewarpRGB(l, width: w, height: h, curvature: curvature, keystone: keystone)
-            r = Self.applyCylindricalDewarpRGB(r, width: w, height: h, curvature: curvature, keystone: keystone)
+            l = StereoImageComposer.applyCylindricalDewarpRGB(l, width: w, height: h, curvature: curvature, keystone: keystone)
+            r = StereoImageComposer.applyCylindricalDewarpRGB(r, width: w, height: h, curvature: curvature, keystone: keystone)
         }
         let mode = displayMode
         let style = frameStyle
@@ -5288,8 +4625,8 @@ final class ViewStereoViewModel: ObservableObject {
                 var dispL = l
                 var dispR = r
                 if negInverted {
-                    Self.invertNegativeRGB(&dispL)
-                    Self.invertNegativeRGB(&dispR)
+                    StereoImageComposer.invertNegativeRGB(&dispL)
+                    StereoImageComposer.invertNegativeRGB(&dispR)
                 }
                 if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
                     let restored = StereoVintageRestorationEngine.applyVintagePipeline(
@@ -5320,16 +4657,16 @@ final class ViewStereoViewModel: ObservableObject {
                     dispR = restored.right
                 }
                 if mode != .stereoviewCard {
-                    Self.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: w, height: h, style: style)
+                    StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: w, height: h, style: style)
                 }
-                let trimmed = Self.trimToTightBoundingBox(
+                let trimmed = StereoImageComposer.trimToTightBoundingBox(
                     left: dispL, right: dispR,
                     mask: (mode == .stereoviewCard || preserveArch) ? prevMask : nil,
                     width: w, height: h
                 )
                 let tl = trimmed.left, tr = trimmed.right, tMask = trimmed.mask, tw = trimmed.width, th = trimmed.height
 
-                return Self.renderPreviewNSImage(
+                return StereoImageComposer.renderPreviewNSImage(
                     left: tl, right: tr, width: tw, height: th,
                     mode: mode, isSwapped: swapped, transparentCorners: true,
                     cardConfig: cardCfg, mountContext: mountCtx, mountHint: mountHint,
@@ -6737,24 +6074,24 @@ final class ViewStereoViewModel: ObservableObject {
                 }
 
                 if let r = right, r != left {
-                    guard let (lRGB, lw, lh) = Self.loadNormalizedRGB(url: left),
-                          let (rRGBRaw, rw, rh) = Self.loadNormalizedRGB(url: r) else {
+                    guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
+                          let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: r) else {
                         return nil
                     }
                     if Task.isCancelled { return nil }
-                    let rRGB = (lw == rw && lh == rh) ? rRGBRaw : Self.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-                    let (pL, pw, ph) = Self.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
-                    let (pR, _, _) = Self.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
-                    let combined = Self.combineSBS(left: pL, right: pR, width: pw, height: ph)
-                    let img = Self.makeNSImage(from: combined, width: pw * 2, height: ph)
+                    let rRGB = (lw == rw && lh == rh) ? rRGBRaw : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
+                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                    let combined = StereoImageComposer.combineSBS(left: pL, right: pR, width: pw, height: ph)
+                    let img = StereoImageIO.makeNSImage(from: combined, width: pw * 2, height: ph)
                     return (img, "L/R Pair · \(lw)×\(lh)")
                 } else {
-                    guard let (rgb, w, h) = Self.loadNormalizedRGB(url: left) else {
+                    guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: left) else {
                         return nil
                     }
                     if Task.isCancelled { return nil }
-                    let (pRGB, pw, ph) = Self.downsampleForPreview(rgb, width: w, height: h, maxDim: Self.previewMaxDimension)
-                    let img = Self.makeNSImage(from: pRGB, width: pw, height: ph)
+                    let (pRGB, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: w, height: h, maxDim: Self.previewMaxDimension)
+                    let img = StereoImageIO.makeNSImage(from: pRGB, width: pw, height: ph)
                     return (img, "\(w)×\(h)")
                 }
             }.value
@@ -7310,154 +6647,5 @@ final class ViewStereoViewModel: ObservableObject {
                 statusMessage = "Batch finished: \(successCnt) succeeded, \(failCnt) failed → \(config.outDir.lastPathComponent)/"
             }
         }
-    }
-
-    // MARK: - Extracted Static Helpers Forwarding (Phase A-2)
-
-    nonisolated static func invertNegativeRGB(_ buffer: inout [UInt8]) {
-        StereoImageComposer.invertNegativeRGB(&buffer)
-    }
-
-    nonisolated static func applyCylindricalDewarpRGB(_ rgb: [UInt8], width: Int, height: Int, curvature: Double, keystone: Double = 0.0) -> [UInt8] {
-        StereoImageComposer.applyCylindricalDewarpRGB(rgb, width: width, height: height, curvature: curvature, keystone: keystone)
-    }
-
-    nonisolated static func loadStereoPairFromContainer(url: URL) -> ([UInt8], [UInt8], Int, Int)? {
-        StereoImageIO.loadStereoPairFromContainer(url: url)
-    }
-
-    nonisolated static func loadNormalizedRGB(url: URL) -> ([UInt8], Int, Int)? {
-        StereoImageIO.loadNormalizedRGB(url: url)
-    }
-
-    nonisolated private static func trimEdgeColorFringe(left: [UInt8], right: [UInt8], width: Int, height: Int) -> ([UInt8], [UInt8], Int, Int) {
-        StereoImageComposer.trimEdgeColorFringe(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated private static func trimEdgeColorFringe(left: [UInt8], right: [UInt8], alphaL: inout [UInt8]?, alphaR: inout [UInt8]?, width: Int, height: Int) -> ([UInt8], [UInt8], Int, Int) {
-        StereoImageComposer.trimEdgeColorFringe(left: left, right: right, alphaL: &alphaL, alphaR: &alphaR, width: width, height: height)
-    }
-
-    nonisolated static func applyFrameStyleIfNeeded(left: inout [UInt8], right: inout [UInt8], width: Int, height: Int, style: StereoFrameStyle) {
-        StereoImageComposer.applyFrameStyleIfNeeded(left: &left, right: &right, width: width, height: height, style: style)
-    }
-
-    nonisolated private static func cropHorizontalSlice(_ src: [UInt8], srcW: Int, height: Int, srcX: Int, cropW: Int) -> [UInt8] {
-        StereoImageComposer.cropHorizontalSlice(src, srcW: srcW, height: height, srcX: srcX, cropW: cropW)
-    }
-
-    nonisolated private static func cropHorizontalSlice1Ch(_ src: [UInt8], srcW: Int, height: Int, srcX: Int, cropW: Int) -> [UInt8] {
-        StereoImageComposer.cropHorizontalSlice1Ch(src, srcW: srcW, height: height, srcX: srcX, cropW: cropW)
-    }
-
-    nonisolated private static func downsampleMaskForPreview(_ src: [UInt8], srcW: Int, srcH: Int, dstW: Int, dstH: Int) -> [UInt8] {
-        StereoImageComposer.downsampleMaskForPreview(src, srcW: srcW, srcH: srcH, dstW: dstW, dstH: dstH)
-    }
-
-    nonisolated static func downsampleForPreview(_ src: [UInt8], width: Int, height: Int, maxDim: Int) -> ([UInt8], Int, Int) {
-        StereoImageComposer.downsampleForPreview(src, width: width, height: height, maxDim: maxDim)
-    }
-
-    nonisolated private static func resizeBilinearRGB(_ src: [UInt8], sw: Int, sh: Int, dw: Int, dh: Int) -> [UInt8] {
-        StereoImageComposer.resizeBilinearRGB(src, sw: sw, sh: sh, dw: dw, dh: dh)
-    }
-
-    nonisolated static func combineSBS(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.combineSBS(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated private static func combineSBSRGBA(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.combineSBSRGBA(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated static func combineLRRL(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.combineLRRL(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated private static func combineLRRLRGBA(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.combineLRRLRGBA(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated static func makePolarized(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.makePolarized(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated private static func makePolarizedRGBA(left: [UInt8], right: [UInt8], width: Int, height: Int) -> [UInt8] {
-        StereoImageComposer.makePolarizedRGBA(left: left, right: right, width: width, height: height)
-    }
-
-    nonisolated static func makeAnaglyph(left: [UInt8], right: [UInt8], width: Int, height: Int, type: AnaglyphType = .gray) -> [UInt8] {
-        StereoImageComposer.makeAnaglyph(left: left, right: right, width: width, height: height, type: type)
-    }
-
-    nonisolated static func renderPreviewNSImage(
-        left: [UInt8],
-        right: [UInt8],
-        width: Int,
-        height: Int,
-        mode: StereoDisplayMode,
-        isSwapped: Bool,
-        transparentCorners: Bool,
-        cardConfig: StereoCardMountConfig = StereoCardMountConfig(),
-        mountContext: StereoCardSegmenter.OriginalCardMountContext? = nil,
-        mountHint: StereoCardMountRenderer.MountAppearanceHint? = nil,
-        cardAlphaMask: [UInt8]? = nil
-    ) -> NSImage? {
-        StereoImageComposer.renderPreviewNSImage(
-            left: left, right: right, width: width, height: height,
-            mode: mode, isSwapped: isSwapped, transparentCorners: transparentCorners,
-            cardConfig: cardConfig, mountContext: mountContext, mountHint: mountHint, cardAlphaMask: cardAlphaMask
-        )
-    }
-
-    nonisolated private static func drawMatchesOverlay(left: [UInt8], right: [UInt8], width: Int, height: Int, matches: [StereoMatchPoint]) -> [UInt8] {
-        StereoImageComposer.drawMatchesOverlay(left: left, right: right, width: width, height: height, matches: matches)
-    }
-
-    nonisolated private static func makeCGImage(from rgb: [UInt8], width: Int, height: Int) -> CGImage? {
-        StereoImageIO.makeCGImage(from: rgb, width: width, height: height)
-    }
-
-    nonisolated static func makeNSImage(from rgb: [UInt8], width: Int, height: Int) -> NSImage? {
-        StereoImageIO.makeNSImage(from: rgb, width: width, height: height)
-    }
-
-    nonisolated private static func convertToRGBA(from rgb: [UInt8], width: Int, height: Int, transparentCorners: Bool, isSBS: Bool = false) -> [UInt8] {
-        StereoImageComposer.convertToRGBA(from: rgb, width: width, height: height, transparentCorners: transparentCorners, isSBS: isSBS)
-    }
-
-    nonisolated private static func makeCGImageFromRGBA(_ rgba: [UInt8], width: Int, height: Int, hasAlpha: Bool) -> CGImage? {
-        StereoImageIO.makeCGImageFromRGBA(rgba, width: width, height: height, hasAlpha: hasAlpha)
-    }
-
-    nonisolated private static func makeNSImageFromRGBA(_ rgba: [UInt8], width: Int, height: Int, hasAlpha: Bool) -> NSImage? {
-        StereoImageIO.makeNSImageFromRGBA(rgba, width: width, height: height, hasAlpha: hasAlpha)
-    }
-
-    @discardableResult
-    nonisolated private static func saveRGBABuffer(_ rgba: [UInt8], width: Int, height: Int, to url: URL, hasAlpha: Bool, cardConfig: StereoCardMountConfig? = nil) -> Bool {
-        StereoImageIO.saveRGBABuffer(rgba, width: width, height: height, to: url, hasAlpha: hasAlpha, cardConfig: cardConfig)
-    }
-
-    @discardableResult
-    nonisolated private static func saveRGBA(_ rgb: [UInt8], width: Int, height: Int, to url: URL, transparentCorners: Bool, isSBS: Bool = false) -> Bool {
-        StereoImageIO.saveRGBA(rgb, width: width, height: height, to: url, transparentCorners: transparentCorners, isSBS: isSBS)
-    }
-
-    nonisolated static func trimToTightBoundingBox(left: [UInt8], right: [UInt8], mask: [UInt8]? = nil, width: Int, height: Int) -> (left: [UInt8], right: [UInt8], mask: [UInt8]?, width: Int, height: Int) {
-        StereoImageComposer.trimToTightBoundingBox(left: left, right: right, mask: mask, width: width, height: height)
-    }
-
-    @discardableResult
-    nonisolated private static func saveRGB(_ rgb: [UInt8], width: Int, height: Int, to url: URL, type: UTType, cardConfig: StereoCardMountConfig? = nil) -> Bool {
-        StereoImageIO.saveRGB(rgb, width: width, height: height, to: url, type: type, cardConfig: cardConfig)
-    }
-
-    nonisolated private static func saveSpatialHEIC(left: [UInt8], right: [UInt8], width: Int, height: Int, to url: URL) -> Bool {
-        StereoImageIO.saveSpatialHEIC(left: left, right: right, width: width, height: height, to: url)
-    }
-
-    nonisolated private static func saveMPO(left: [UInt8], right: [UInt8], width: Int, height: Int, to url: URL, cardConfig: StereoCardMountConfig? = nil) -> Bool {
-        StereoImageIO.saveMPO(left: left, right: right, width: width, height: height, to: url, cardConfig: cardConfig)
     }
 }

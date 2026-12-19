@@ -1646,4 +1646,99 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(dmg.damagedSide, .left)
         XCTAssertGreaterThan(dmg.leftDefect, dmg.rightDefect)
     }
+
+    // MARK: - 14. Phase A-6c: StereoWindowOptimizer ウィンドウ最適化 ＆ エルゴノミクス診断テスト
+
+    func testWindowOptimizerDecisionErgonomicsAndOutlierFiltering() {
+        // 1. 外れ値フィルタが孤立スパイク（-180px / +210px）を除去し正常帯域を保つこと
+        var noisySamples: [DisparitySample] = []
+        for i in 0..<24 {
+            let x = 100.0 + Double(i % 6) * 140.0
+            let y = 100.0 + Double(i / 6) * 120.0
+            let p = -8.0 + Double(i % 5) * 3.0 // [-8, +4]
+            noisySamples.append(DisparitySample(x: x, y: y, parallax: p, saliency: 0.5, foregroundWeight: 0.7))
+        }
+        noisySamples.append(DisparitySample(x: 400, y: 300, parallax: -180.0, saliency: 0.2, foregroundWeight: 0.7))
+        noisySamples.append(DisparitySample(x: 420, y: 310, parallax: 210.0, saliency: 0.2, foregroundWeight: 0.7))
+
+        let filtered = StereoWindowOptimizer.filterRobustDisparityOutliers(noisySamples, imageWidth: 1000.0)
+        XCTAssertTrue(filtered.allSatisfy { $0.parallax >= -40.0 && $0.parallax <= 40.0 })
+        XCTAssertGreaterThanOrEqual(filtered.count, 20)
+
+        // 2. resolveWindowDecision が端帯域の飛び出し（ウィンドウ違反）を自動シフトで解消すること
+        var edgeViolationSamples: [DisparitySample] = []
+        for row in 0..<4 {
+            for col in 0..<6 {
+                let x = 40.0 + Double(col) * 180.0
+                let y = 60.0 + Double(row) * 160.0
+                // 左端 (x=40) に -10px の飛び出し、全体レンジは 16px（快適範囲内）
+                let p = (col == 0) ? -10.0 : (-4.0 + Double(col) * 2.0)
+                edgeViolationSamples.append(DisparitySample(x: x, y: y, parallax: p, saliency: 0.5, foregroundWeight: 0.7))
+            }
+        }
+        let opts = StereoWindowOptimizer.makeWindowOptimizationOptions(preserveArch: false)
+        let decision = StereoWindowOptimizer.resolveWindowDecision(
+            samples: edgeViolationSamples,
+            width: 1000.0,
+            height: 600.0,
+            preserveArch: false,
+            isCardSource: false,
+            options: opts
+        )
+        XCTAssertGreaterThan(decision.optimalShiftX, 5.0)
+        XCTAssertFalse(decision.hasWindowViolationRisk)
+
+        // 3. evaluateWindowErgonomics：負シフトで端違反が検出され、正シフトで解消・視差レンジ比率が一致すること
+        let ergViolating = StereoWindowOptimizer.evaluateWindowErgonomics(
+            samples: edgeViolationSamples,
+            shiftX: 0.0,
+            imageWidth: 1000.0,
+            imageHeight: 600.0,
+            cropWidth: 1000
+        )
+        XCTAssertTrue(ergViolating.hasWindowViolationRisk)
+        XCTAssertTrue(ergViolating.requiresFloatingWindow)
+        XCTAssertEqual(ergViolating.nearPct, -1.0, accuracy: 0.05)
+
+        let ergSafe = StereoWindowOptimizer.evaluateWindowErgonomics(
+            samples: edgeViolationSamples,
+            shiftX: 12.0,
+            imageWidth: 1000.0,
+            imageHeight: 600.0,
+            cropWidth: 1000
+        )
+        XCTAssertFalse(ergSafe.hasWindowViolationRisk)
+        XCTAssertGreaterThan(ergSafe.nearPct, 0.0)
+        XCTAssertEqual(ergSafe.dispRangePct, ergViolating.dispRangePct, accuracy: 0.05)
+
+        // 4. 一元化された makeDepthDisparitySamples（16x12）と computeDepthWindowSetup（32x24）
+        let dispMap = [Float](repeating: 0.6, count: 16 * 12)
+        let gridSamples = StereoWindowOptimizer.makeDepthDisparitySamples(
+            disparityMap: dispMap,
+            depthW: 16,
+            depthH: 12,
+            imageWidth: 800,
+            imageHeight: 600,
+            targetDisparityPercent: 3.0,
+            depthGamma: 1.0,
+            focusRatio: 0.5
+        )
+        XCTAssertEqual(gridSamples.count, 16 * 12)
+
+        let depthSetup = StereoWindowOptimizer.computeDepthWindowSetup(
+            disparityMap: dispMap,
+            depthW: 16,
+            depthH: 12,
+            imageWidth: 800,
+            imageHeight: 600,
+            targetDisparityPercent: 3.0,
+            depthGamma: 1.0,
+            saliencyMap: nil,
+            useSaliency: false,
+            preserveArch: false
+        )
+        XCTAssertEqual(depthSetup.samples.count, 32 * 24)
+        XCTAssertFalse(depthSetup.hasWindowViolationRisk)
+        XCTAssertGreaterThanOrEqual(depthSetup.focusRatio, 0.55)
+    }
 }

@@ -520,7 +520,7 @@ enum StereoAlignmentEngine {
             if filtered.count >= 6 {
                 siftSamples = filtered
             }
-            siftSamples = ViewStereoViewModel.filterRobustDisparityOutliers(siftSamples, imageWidth: Double(w))
+            siftSamples = StereoWindowOptimizer.filterRobustDisparityOutliers(siftSamples, imageWidth: Double(w))
         }
         if !siftSamples.isEmpty {
             let sortedP = siftSamples.map { $0.parallax }.sorted()
@@ -528,7 +528,7 @@ enum StereoAlignmentEngine {
         }
 
         let denseEdgeSamples: [DisparitySample] = siftSamples.count >= 4
-            ? ViewStereoViewModel.probeDenseEdgeDisparitySamples(
+            ? StereoWindowOptimizer.probeDenseEdgeDisparitySamples(
                 rectLeftRGB: rectPrevL,
                 rectRightRGB: rectPrevR,
                 alphaL: rectPrevAlphaL,
@@ -545,14 +545,14 @@ enum StereoAlignmentEngine {
 
         let isPseudoscopicSuspected = detectPseudoscopicParallax(samples: siftSamples, height: Double(h), isCardSource: isCardSource)
 
-        let winOpts = ViewStereoViewModel.makeWindowOptimizationOptions(preserveArch: preserveArch || isCardSource)
+        let winOpts = StereoWindowOptimizer.makeWindowOptimizationOptions(preserveArch: preserveArch || isCardSource)
         // 左右逆を自動スワップする場合、ユーザーが見る視差は符号反転 (-p) になるため、
         // 反転視差でウィンドウ最適化を行い、実ワープ座標系のシフトは符号を戻して適用する
         let willAutoSwap = isPseudoscopicSuspected && (UserDefaults.standard.object(forKey: "VS.autoSwapPseudoscopic") as? Bool ?? true)
         let solveSamples = willAutoSwap
             ? samples.map { DisparitySample(x: $0.x, y: $0.y, parallax: -$0.parallax, saliency: $0.saliency, foregroundWeight: $0.foregroundWeight) }
             : samples
-        let solved = ViewStereoViewModel.resolveWindowDecision(
+        let solved = StereoWindowOptimizer.resolveWindowDecision(
             samples: solveSamples,
             width: Double(w),
             height: Double(h),
