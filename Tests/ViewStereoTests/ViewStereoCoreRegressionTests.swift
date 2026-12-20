@@ -450,6 +450,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
 
         let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.setSurfaceMode(.editor)
         vm.loadSingleSBSImage(url: url)
         let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
         XCTAssertTrue(loaded)
@@ -879,6 +880,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
 
         let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.setSurfaceMode(.editor)
         vm.loadSingleSBSImage(url: url)
         let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
         XCTAssertTrue(loaded)
@@ -2018,5 +2020,226 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         ))
         XCTAssertEqual(normalMedia.detectedKind, .rawSideBySide)
         XCTAssertEqual(normalMedia.polarityHint, StereoPolarityHint())
+    }
+
+    // MARK: - 14. Phase B-2: 直交 2 軸モード正規化（StudioSurfaceMode × StudioPipelineMode）検証
+
+    /// 混在フォルダでの「ステレオカード → 2D 動画 → ステレオカード」往復時に
+    /// monocular2DTo3D が残留せず、workspaceDefaultPipelineMode と effectiveItemPipelineMode が分離されることを検証
+    func testMixedFolderVideoRoundTripDoesNotLeakMonocularPipeline() async throws {
+        let cardA = tempWorkspaceDir.appendingPathComponent("mixed_card_A.png")
+        let cardB = tempWorkspaceDir.appendingPathComponent("mixed_card_B.png")
+        let videoURL = tempWorkspaceDir.appendingPathComponent("mixed_clip.mov")
+        let sbsA = makeSyntheticSBSStereoRGB(eyeWidth: 120, eyeHeight: 90, disparityPx: 4, seed: 61)
+        let sbsB = makeSyntheticSBSStereoRGB(eyeWidth: 120, eyeHeight: 90, disparityPx: 5, seed: 62)
+        try writePNG(rgb: sbsA.rgb, width: sbsA.width, height: sbsA.height, to: cardA)
+        try writePNG(rgb: sbsB.rgb, width: sbsB.width, height: sbsB.height, to: cardB)
+
+        let dummyFrame = makeMockDecodedFrame(r: 90, g: 130, b: 170, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "MockEngine") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 5.0,
+                    naturalWidth: 320,
+                    naturalHeight: 180,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 150,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.useCoreMLCardSegmentation = false
+        vm.stereoCardMode = .off
+        vm.autoAlignOnLoad = false
+        vm.inputInterpretation = .forceStereo
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        vm.setSurfaceMode(.editor)
+
+        // 1. ステレオカード A ロード → stereoRestore が実効パイプライン
+        vm.loadSingleSBSImage(url: cardA)
+        let loadedA = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loadedA)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertEqual(vm.effectiveInputInterpretation, .forceStereo)
+        XCTAssertTrue(vm.canEnterWorkbench)
+
+        // 2. 混在 2D 動画へ切替 → effectiveItemPipelineMode のみ .monocular2DTo3D になり、既定モードは維持される
+        vm.loadVideo(url: videoURL)
+        let loadedV = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.videoMetadata != nil && vm.isAligned }
+        XCTAssertTrue(loadedV)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(vm.effectiveInputInterpretation, .force2D)
+        XCTAssertEqual(vm.workspaceDefaultInputInterpretation, .forceStereo)
+        XCTAssertFalse(vm.canEnterWorkbench)
+        XCTAssertFalse(vm.setSurfaceMode(.workbench))
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertFalse(vm.applyRestoreTaskType(.chaCha))
+        XCTAssertEqual(vm.restoreTaskType, .stereoCard)
+
+        // 3. ステレオカード B へ復帰 → monocular2DTo3D が残留せず stereoRestore へ即時復帰すること
+        vm.loadSingleSBSImage(url: cardB)
+        let loadedB = await waitUntil { !vm.isProcessing && vm.hasLoadedImages && vm.leftURL == cardB }
+        XCTAssertTrue(loadedB)
+        XCTAssertFalse(vm.isVideoLoaded)
+        XCTAssertFalse(vm.isCurrentItemVideo)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertEqual(vm.effectiveInputInterpretation, .forceStereo)
+        XCTAssertTrue(vm.canEnterWorkbench)
+        XCTAssertEqual(vm.stereoReconstructionMode, .trueStereo)
+
+        // 4. Library 閲覧での動画 → 静止画切替でも monocular2DTo3D が残留しないこと
+        vm.setSurfaceMode(.library)
+        vm.loadOriginalSourceForLibrary(left: videoURL, right: nil, isVideo: true)
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        vm.loadOriginalSourceForLibrary(left: cardA, right: nil, isVideo: false)
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .stereoRestore(taskPreset: .stereoCard))
+        XCTAssertTrue(vm.canEnterWorkbench)
+    }
+
+    /// monocular2DTo3D パイプライン中の workbench 遷移遮断・自動降格・StereoRestoreTaskType 遮断を検証
+    func testMonocular2DTo3DBlocksWorkbenchAndRestoreTaskType() {
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        vm.setSurfaceMode(.editor)
+
+        // stereoRestore 中は workbench へ遷移可能
+        XCTAssertTrue(vm.canEnterWorkbench)
+        XCTAssertTrue(vm.setSurfaceMode(.workbench))
+        XCTAssertEqual(vm.surfaceMode, .workbench)
+
+        // monocular2DTo3D へ切り替えると開いていた workbench が自動的に .editor へ降格する
+        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertEqual(vm.effectiveItemPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(vm.effectiveInputInterpretation, .force2D)
+        XCTAssertFalse(vm.canEnterWorkbench)
+        XCTAssertFalse(vm.hasOriginalCardMount)
+
+        // monocular2DTo3D 中は明示的遷移・互換プロパティ経由のどちらも workbench を遮断
+        XCTAssertFalse(vm.setSurfaceMode(.workbench))
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        vm.isWorkbenchMode = true
+        XCTAssertFalse(vm.isWorkbenchMode)
+        XCTAssertEqual(vm.surfaceMode, .editor)
+
+        // monocular2DTo3D 中は StereoRestoreTaskType 適用が発火せず設定を書き換えない
+        let prevCardMode = vm.stereoCardMode
+        let prevMotionMask = vm.usePersonMotionMask
+        let prevRestoreTask = vm.restoreTaskType
+        XCTAssertFalse(vm.applyRestoreTaskType(.chaCha))
+        XCTAssertEqual(vm.stereoCardMode, prevCardMode)
+        XCTAssertEqual(vm.usePersonMotionMask, prevMotionMask)
+        XCTAssertEqual(vm.restoreTaskType, prevRestoreTask)
+        XCTAssertFalse(vm.applyRestoreTaskType(.stereoPhoto))
+        XCTAssertEqual(vm.restoreTaskType, prevRestoreTask)
+    }
+
+    /// 既存 UserDefaults キー（"VS.workspaceMode" / "VS.restoreTaskType"）からの復元と保存後方互換を検証
+    func testOrthogonalModePersistenceBackwardCompatibility() {
+        let ud = UserDefaults.standard
+
+        // 1. Stereo Restore + Cha-Cha 保存済みからの復元
+        ud.set(ViewStereoWorkspaceMode.stereoRestore.rawValue, forKey: "VS.workspaceMode")
+        ud.set(StereoRestoreTaskType.chaCha.rawValue, forKey: "VS.restoreTaskType")
+        let vm1 = ViewStereoViewModel()
+        XCTAssertEqual(vm1.surfaceMode, .library)
+        XCTAssertEqual(vm1.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .chaCha))
+        XCTAssertEqual(vm1.workspaceMode, .stereoRestore)
+        XCTAssertEqual(vm1.restoreTaskType, .chaCha)
+
+        // 2. 2D → 3D + 直前プリセット Stereo Photo 保存済みからの復元と往復保持
+        ud.set(ViewStereoWorkspaceMode.convert2DTo3D.rawValue, forKey: "VS.workspaceMode")
+        ud.set(StereoRestoreTaskType.stereoPhoto.rawValue, forKey: "VS.restoreTaskType")
+        let vm2 = ViewStereoViewModel()
+        XCTAssertEqual(vm2.workspaceDefaultPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(vm2.workspaceMode, .convert2DTo3D)
+        XCTAssertEqual(vm2.restoreTaskType, .stereoPhoto)
+
+        // 互換セッターで stereoRestore へ戻すと直前の .stereoPhoto が復元されること
+        vm2.workspaceMode = .stereoRestore
+        XCTAssertEqual(vm2.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoPhoto))
+        XCTAssertEqual(ud.string(forKey: "VS.workspaceMode"), ViewStereoWorkspaceMode.stereoRestore.rawValue)
+        XCTAssertEqual(ud.string(forKey: "VS.restoreTaskType"), StereoRestoreTaskType.stereoPhoto.rawValue)
+
+        // 明示的 switchPipelineMode で保存キーが両方同期されること
+        vm2.switchPipelineMode(to: .stereoRestore(taskPreset: .chaCha), reloadCurrentItemIfNeeded: false)
+        XCTAssertEqual(ud.string(forKey: "VS.restoreTaskType"), StereoRestoreTaskType.chaCha.rawValue)
+        vm2.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
+        XCTAssertEqual(ud.string(forKey: "VS.workspaceMode"), ViewStereoWorkspaceMode.convert2DTo3D.rawValue)
+    }
+
+    /// Library ↔ Editor ↔ Workbench の 3 サーフェスにおける Undo/Redo ルーティングを検証
+    func testSurfaceModeUndoRedoRoutingAcrossLibraryEditorWorkbench() async throws {
+        let url = tempWorkspaceDir.appendingPathComponent("undo_surface_routing.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 100, eyeHeight: 80, disparityPx: 4, seed: 73)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        vm.setSurfaceMode(.editor)
+        vm.loadSingleSBSImage(url: url)
+        let loaded = await waitUntil { !vm.isProcessing && vm.hasLoadedImages }
+        XCTAssertTrue(loaded)
+
+        // Editor サーフェスでレシピ履歴を 1 手積む
+        vm.beginRecipeSliderUndo(actionName: "Window Shift")
+        vm.windowShiftX = -12.0
+        vm.endRecipeSliderUndo()
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertTrue(vm.canPerformUndo)
+        XCTAssertTrue(vm.undoMenuTitle.contains("Window Shift"))
+
+        // Library サーフェスへ遷移 → Undo/Redo は無効化され、呼んでもレシピ履歴を消費しない
+        XCTAssertTrue(vm.setSurfaceMode(.library))
+        XCTAssertEqual(vm.surfaceMode, .library)
+        XCTAssertFalse(vm.canPerformUndo)
+        XCTAssertFalse(vm.canPerformRedo)
+        vm.performUndo()
+        XCTAssertEqual(vm.windowShiftX, -12.0, accuracy: 1e-6)
+        XCTAssertTrue(vm.canUndoRecipe)
+
+        // Editor サーフェスへ復帰 → レシピ Undo が復活する
+        XCTAssertTrue(vm.setSurfaceMode(.editor))
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertTrue(vm.canPerformUndo)
+
+        // Workbench サーフェスへ遷移 → StereoWorkbenchSession 側 Undo が優先され、メインレシピ未消費
+        let session = StereoWorkbenchSession(vm: vm)
+        vm.activeWorkbenchSession = session
+        XCTAssertTrue(vm.setSurfaceMode(.workbench))
+        XCTAssertEqual(vm.surfaceMode, .workbench)
+        XCTAssertFalse(vm.canPerformUndo)
+        vm.performUndo()
+        XCTAssertEqual(vm.windowShiftX, -12.0, accuracy: 1e-6)
+
+        // Editor へ戻って performUndo() → 0.0 へ復帰、Redo 可能になる
+        XCTAssertTrue(vm.setSurfaceMode(.editor))
+        XCTAssertTrue(vm.canPerformUndo)
+        vm.performUndo()
+        XCTAssertEqual(vm.windowShiftX, 0.0, accuracy: 1e-6)
+        XCTAssertTrue(vm.canPerformRedo)
     }
 }

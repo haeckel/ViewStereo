@@ -73,10 +73,10 @@ struct ContentView: View {
                     )
             }
 
-            if vm.isWorkbenchMode {
+            if vm.surfaceMode == .workbench {
                 StereoCardWorkbenchView(vm: vm) {
                     withAnimation(.easeInOut(duration: 0.16)) {
-                        vm.isWorkbenchMode = false
+                        _ = vm.setSurfaceMode(.editor)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -199,7 +199,7 @@ struct ContentView: View {
                             }
                             .customTooltip(String(localized: "Re-run Video Frame"))
                             .disabled(vm.isProcessing || vm.isExportingVideo || vm.isWorkbenchMode)
-                        } else if vm.workspaceMode == .convert2DTo3D {
+                        } else if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
                             Button {
                                 if let url = vm.leftURL {
                                     vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
@@ -521,8 +521,8 @@ struct ContentView: View {
                     endPoint: .trailing
                 )
             )
-            .animation(.easeInOut(duration: 0.22), value: vm.interactionMode)
-            .animation(.easeInOut(duration: 0.22), value: vm.workspaceMode)
+            .animation(.easeInOut(duration: 0.22), value: vm.surfaceMode)
+            .animation(.easeInOut(duration: 0.22), value: vm.workspaceDefaultPipelineMode)
 
             // 下辺の全面モード連動発光アクセントライン
             Rectangle()
@@ -535,8 +535,8 @@ struct ContentView: View {
                 )
                 .frame(height: 2.5)
                 .shadow(color: accentColor.opacity(0.55), radius: 4, y: 1)
-                .animation(.easeInOut(duration: 0.22), value: vm.interactionMode)
-                .animation(.easeInOut(duration: 0.22), value: vm.workspaceMode)
+                .animation(.easeInOut(duration: 0.22), value: vm.surfaceMode)
+                .animation(.easeInOut(duration: 0.22), value: vm.workspaceDefaultPipelineMode)
         }
     }
 
@@ -987,8 +987,9 @@ struct ContentView: View {
     }
 
     private func openWorkbench() {
+        guard vm.canEnterWorkbench else { return }
         withAnimation(.easeInOut(duration: 0.16)) {
-            vm.isWorkbenchMode = true
+            _ = vm.setSurfaceMode(.workbench)
         }
         if vm.currentMountContext == nil && !vm.isProcessing && (vm.isLoadedFromPreviewCache || vm.hasLoadedImages) {
             vm.isProcessing = true
@@ -1015,7 +1016,7 @@ struct ContentView: View {
             }
         }
         .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
-        .disabled(vm.isProcessing)
+        .disabled(vm.isProcessing || !vm.canEnterWorkbench)
         .customTooltip(String(localized: "Open Stereo Workbench Tooltip") + " (⌥⌘M)")
     }
 
@@ -1707,7 +1708,7 @@ struct ContentView: View {
                         case 0:
                             VStack(alignment: .leading, spacing: 14) {
                                 statusSummarySection
-                                if vm.workspaceMode == .convert2DTo3D || vm.isVideoLoaded {
+                                if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
                                     depth2D3DConversionSection
                                 } else {
                                     stereoWindowSection
@@ -1751,7 +1752,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func inspectorTabBar(contentWidth: CGFloat) -> some View {
-        let is2D3DMode = vm.workspaceMode == .convert2DTo3D || vm.isVideoLoaded
+        let is2D3DMode = vm.effectiveItemPipelineMode.isMonocular2DTo3D
         let tab0Pending = !is2D3DMode && vm.hasPendingRecipeChanges
 
         HStack(spacing: 5) {
@@ -1909,7 +1910,7 @@ struct ContentView: View {
     private var statusSummarySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                sectionHeader(title: vm.workspaceMode == .convert2DTo3D ? "2D → 3D STATUS" : "RESTORATION STATUS", color: .brightBlue)
+                sectionHeader(title: vm.effectiveItemPipelineMode.isMonocular2DTo3D ? "2D → 3D STATUS" : "RESTORATION STATUS", color: .brightBlue)
                 Circle()
                     .fill(statusBadgeColor)
                     .frame(width: 6, height: 6)
@@ -1929,7 +1930,7 @@ struct ContentView: View {
                     .controlSize(.mini)
                     .tint(.brightPurple)
                     .disabled(vm.isProcessing || vm.isExportingVideo)
-                } else if vm.workspaceMode == .convert2DTo3D {
+                } else if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
                     Button {
                         if let url = vm.leftURL {
                             vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
@@ -1995,7 +1996,7 @@ struct ContentView: View {
                         value: String(format: "%.1f %%", vm.virtualDepthBasePercent),
                         highlight: .brightAmber
                     )
-                } else if vm.workspaceMode == .convert2DTo3D {
+                } else if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
                     telemetryRow(
                         label: "AI Depth Engine",
                         value: vm.lastDepthEngineLabel.isEmpty ? settings.preferredDepthEngine.shortLabel : vm.lastDepthEngineLabel,
@@ -2047,7 +2048,7 @@ struct ContentView: View {
                     )
                 }
 
-                if vm.workspaceMode == .stereoRestore && ((vm.salvageAdvisory?.shouldShowSalvagePrompt == true) || vm.stereoReconstructionMode.isDepthSynthesized) {
+                if vm.effectiveItemPipelineMode.isStereoRestore && ((vm.salvageAdvisory?.shouldShowSalvagePrompt == true) || vm.stereoReconstructionMode.isDepthSynthesized) {
                     let isDepthMode = vm.stereoReconstructionMode.isDepthSynthesized
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top, spacing: 6) {
@@ -2209,7 +2210,7 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder((isDepthMode ? Color.brightTeal : Color.brightAmber).opacity(0.45), lineWidth: 1)
                     )
-                } else if vm.workspaceMode == .stereoRestore && vm.hasLoadedImages {
+                } else if vm.effectiveItemPipelineMode.isStereoRestore && vm.hasLoadedImages {
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
@@ -3869,7 +3870,7 @@ struct ContentView: View {
 
             Divider().opacity(0.3)
 
-            if vm.workspaceMode == .stereoRestore {
+            if vm.workspaceDefaultPipelineMode.isStereoRestore {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Input Pairing")
                         .appSystemFont(size: 11, weight: .semibold)

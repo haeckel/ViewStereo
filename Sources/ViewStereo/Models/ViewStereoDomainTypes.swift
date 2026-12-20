@@ -198,16 +198,16 @@ enum StereoInputInterpretation: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// アプリ全体の操作モード（ライブラリー閲覧 / 編集）
-enum AppInteractionMode: String, CaseIterable, Identifiable {
+/// アプリ全体の操作モード（ライブラリー閲覧 / 編集：後方互換用ビュー）
+enum AppInteractionMode: String, CaseIterable, Identifiable, Sendable {
     case library = "Library"
     case edit = "Edit"
 
     var id: String { rawValue }
 }
 
-/// アプリ全体の作業モード（ステレオ修復 / 2D→3D 専用）
-enum ViewStereoWorkspaceMode: String, CaseIterable, Identifiable {
+/// アプリ全体の作業モード（ステレオ修復 / 2D→3D 専用：UI ピッカー・UserDefaults 後方互換用）
+enum ViewStereoWorkspaceMode: String, CaseIterable, Identifiable, Sendable {
     case stereoRestore = "Stereo Restore"
     case convert2DTo3D = "2D → 3D"
 
@@ -215,12 +215,116 @@ enum ViewStereoWorkspaceMode: String, CaseIterable, Identifiable {
 }
 
 /// Stereo 修復モード内の作業タイプ（目的別プリセット）
-enum StereoRestoreTaskType: String, CaseIterable, Identifiable {
+public enum StereoRestoreTaskType: String, CaseIterable, Identifiable, Sendable {
     case stereoCard = "Stereo Card Restore"
     case stereoPhoto = "Stereo Photo Align"
     case chaCha = "Cha-Cha (Sequential)"
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
+}
+
+/// 【軸 1：表示画面軸】現在アクティブな UI サーフェス（Undo/Redo やショートカットのルーティング先を一意に決定）
+public enum StudioSurfaceMode: String, Equatable, Hashable, Sendable {
+    /// 元画像・メタデータ・初期検証ステータスの高速ブラウズ
+    case library
+    /// メイン 5 タブ編集キャンバス
+    case editor
+    /// ステレオカード幾何・マスク精密補正ワークベンチ（Stereo 復元パイプライン時のみ遷移可）
+    case workbench
+
+    var interactionMode: AppInteractionMode {
+        switch self {
+        case .library:
+            return .library
+        case .editor, .workbench:
+            return .edit
+        }
+    }
+
+    public var isWorkbench: Bool {
+        self == .workbench
+    }
+}
+
+/// 【軸 2：処理パイプライン軸】ワークスペース／アイテムの処理系（相互排他）
+public enum StudioPipelineMode: Equatable, Hashable, Sendable {
+    /// 2眼ステレオ素材の修復・7-DoF 整準・デジタルリマウント（旧 .stereoRestore）
+    case stereoRestore(taskPreset: StereoRestoreTaskType)
+    /// 単眼 2D 写真・動画からの AI 深度 3D 生成（旧 .convert2DTo3D）
+    case monocular2DTo3D
+
+    public var isMonocular2DTo3D: Bool {
+        if case .monocular2DTo3D = self { return true }
+        return false
+    }
+
+    public var isStereoRestore: Bool {
+        !isMonocular2DTo3D
+    }
+
+    public var restoreTaskPreset: StereoRestoreTaskType? {
+        if case .stereoRestore(let preset) = self { return preset }
+        return nil
+    }
+
+    var workspaceMode: ViewStereoWorkspaceMode {
+        switch self {
+        case .stereoRestore:
+            return .stereoRestore
+        case .monocular2DTo3D:
+            return .convert2DTo3D
+        }
+    }
+
+    static func from(
+        workspaceMode: ViewStereoWorkspaceMode,
+        restoreTaskType: StereoRestoreTaskType
+    ) -> StudioPipelineMode {
+        switch workspaceMode {
+        case .stereoRestore:
+            return .stereoRestore(taskPreset: restoreTaskType)
+        case .convert2DTo3D:
+            return .monocular2DTo3D
+        }
+    }
+}
+
+/// 既存 UserDefaults キー（"VS.workspaceMode" / "VS.restoreTaskType"）との 100% 後方互換ロード／保存ヘルパ
+enum StudioModePersistence {
+    static let workspaceModeKey = "VS.workspaceMode"
+    static let restoreTaskTypeKey = "VS.restoreTaskType"
+
+    static func load(from defaults: UserDefaults = .standard) -> (pipelineMode: StudioPipelineMode, lastRestoreTaskPreset: StereoRestoreTaskType) {
+        let taskPreset: StereoRestoreTaskType = {
+            if let raw = defaults.string(forKey: restoreTaskTypeKey),
+               let parsed = StereoRestoreTaskType(rawValue: raw) {
+                return parsed
+            }
+            return .stereoCard
+        }()
+        let workspaceMode: ViewStereoWorkspaceMode = {
+            if let raw = defaults.string(forKey: workspaceModeKey),
+               let parsed = ViewStereoWorkspaceMode(rawValue: raw) {
+                return parsed
+            }
+            return .stereoRestore
+        }()
+        return (
+            pipelineMode: StudioPipelineMode.from(workspaceMode: workspaceMode, restoreTaskType: taskPreset),
+            lastRestoreTaskPreset: taskPreset
+        )
+    }
+
+    static func saveWorkspaceMode(_ mode: StudioPipelineMode, to defaults: UserDefaults = .standard) {
+        defaults.set(mode.workspaceMode.rawValue, forKey: workspaceModeKey)
+        if case .stereoRestore(let preset) = mode {
+            defaults.set(preset.rawValue, forKey: restoreTaskTypeKey)
+        }
+    }
+
+    static func saveRestoreTaskPreset(_ preset: StereoRestoreTaskType, to defaults: UserDefaults = .standard) {
+        defaults.set(preset.rawValue, forKey: restoreTaskTypeKey)
+    }
 }
 
 /// ステレオカード自動切り出しモード

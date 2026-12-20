@@ -162,11 +162,11 @@ struct ViewStereoApp: App {
 
                 Button("Open Stereo Workbench...") {
                     withAnimation(.easeInOut(duration: 0.16)) {
-                        vm.isWorkbenchMode.toggle()
+                        _ = vm.toggleWorkbenchMode()
                     }
                 }
                 .keyboardShortcut("m", modifiers: [.command, .option])
-                .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                .disabled((!vm.canEnterWorkbench && vm.surfaceMode != .workbench) || !vm.hasLoadedImages || vm.isProcessing)
 
                 Divider()
 
@@ -201,7 +201,9 @@ struct ViewStereoApp: App {
                     ForEach(ViewStereoWorkspaceMode.allCases) { mode in
                         Button {
                             withAnimation(.easeInOut(duration: 0.22)) {
-                                vm.workspaceMode = mode
+                                vm.switchPipelineMode(
+                                    to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
+                                )
                             }
                         } label: {
                             if vm.workspaceMode == mode {

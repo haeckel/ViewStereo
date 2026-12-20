@@ -88,7 +88,9 @@ private struct BrowserHeaderView: View {
                         ForEach(ViewStereoWorkspaceMode.allCases) { mode in
                             Button {
                                 withAnimation(.easeInOut(duration: 0.22)) {
-                                    vm.workspaceMode = mode
+                                    vm.switchPipelineMode(
+                                        to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
+                                    )
                                 }
                             } label: {
                                 if vm.workspaceMode == mode {
@@ -397,7 +399,9 @@ private struct BrowserTreeContainerView: View {
                     if !alreadyLoaded {
                         vm.openBrowserItem(item)
                     }
-                    vm.onOpenWorkbenchRequested?()
+                    if !item.isVideo && vm.canEnterWorkbench {
+                        vm.onOpenWorkbenchRequested?()
+                    }
                 },
                 onOpenForce2D: { url in
                     if vm.interactionMode == .library {
