@@ -1041,9 +1041,9 @@ final class WorkspaceBrowserStore: ObservableObject {
             for n in selected {
                 if n.isReelContainer {
                     for child in n.reelChildren {
-                        if let item = child.item, seen.insert(item.id).inserted { c += 1 }
+                        if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { c += 1 }
                     }
-                } else if let item = n.item, seen.insert(item.id).inserted {
+                } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
                     c += 1
                 }
             }
@@ -1053,8 +1053,8 @@ final class WorkspaceBrowserStore: ObservableObject {
         if isVirtualSelection {
             let key = Self.virtualRootURL.standardizedFileURL.path
             let c = (childrenCache[key] ?? []).reduce(0) { acc, n in
-                if n.isReelContainer { return acc + n.reelChildren.count }
-                return acc + (n.item != nil ? 1 : 0)
+                if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
+                return acc + (n.item.map { !$0.isVideo } == true ? 1 : 0)
             }
             if selectedBatchCount != c { selectedBatchCount = c }
             return
@@ -1068,8 +1068,8 @@ final class WorkspaceBrowserStore: ObservableObject {
                 }
                 if let cached = childrenCache[dir.standardizedFileURL.path] {
                     let c = cached.reduce(0) { acc, n in
-                        if n.isReelContainer { return acc + n.reelChildren.count }
-                        return acc + (!n.isDirectory && n.item != nil ? 1 : 0)
+                        if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
+                        return acc + (!n.isDirectory && n.item.map { !$0.isVideo } == true ? 1 : 0)
                     }
                     if selectedBatchCount != c { selectedBatchCount = c }
                     return
@@ -1090,7 +1090,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                     pairingMode: pairing,
                     includeSubfolders: rec,
                     customOutputFolder: out
-                ).count
+                ).filter { !$0.isVideo }.count
             }.value
             if self.selectedNodeIDs == snapshot && self.selectedBatchCount != count {
                 self.selectedBatchCount = count

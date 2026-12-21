@@ -2242,4 +2242,215 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(vm.windowShiftX, 0.0, accuracy: 1e-6)
         XCTAssertTrue(vm.canPerformRedo)
     }
+
+    // MARK: - 15. Track 2: 2D → 3D 編 UI 整理（バッチ動画除外・動画フォールバック＆ガード・Pending 検知）
+
+    /// 混在フォルダでの selectedBatchCount が動画を除外して静止画のみカウントすること、
+    /// および動画のみ複数選択時にスライドショーが .allInWorkspace へフォールバックすることを検証
+    func testBrowserBatchCountExcludesVideosAndSlideshowFallsBackOnVideoOnlySelection() async throws {
+        let mixedDir = tempWorkspaceDir.appendingPathComponent("Mixed2D3DFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: mixedDir, withIntermediateDirectories: true)
+
+        let img1 = mixedDir.appendingPathComponent("photo_01.png")
+        let img2 = mixedDir.appendingPathComponent("photo_02.png")
+        let vid1 = mixedDir.appendingPathComponent("clip_01.mov")
+        let vid2 = mixedDir.appendingPathComponent("clip_02.mov")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 64, eyeHeight: 48, disparityPx: 3, seed: 81)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: img1)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: img2)
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: vid1)
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: vid2)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
+        vm.setWorkspaceRootFolder(mixedDir)
+
+        let scanned = await waitUntil(timeoutSeconds: 5.0) {
+            !vm.browserStore.isScanning && vm.browserStore.allVisibleItems().count == 4
+        }
+        XCTAssertTrue(scanned)
+
+        // 1. 未選択状態（フォルダ全体対象）のバッチ件数は静止画 2 件のみ（動画 2 本を除外）
+        vm.browserStore.updateSelection([])
+        let folderCountSynced = await waitUntil(timeoutSeconds: 3.0) {
+            vm.browserStore.selectedBatchCount == 2
+        }
+        XCTAssertTrue(folderCountSynced)
+        XCTAssertEqual(vm.browserStore.selectedBatchCount, 2)
+
+        let nodes = vm.browserStore.rootNodes()
+        let videoNodes = nodes.filter { $0.item?.isVideo == true }
+        let photoNodes = nodes.filter { $0.item?.isVideo == false }
+        XCTAssertEqual(videoNodes.count, 2)
+        XCTAssertEqual(photoNodes.count, 2)
+
+        // 2. 動画 1 本のみ選択 → selectedBatchCount == 0
+        vm.browserStore.updateSelection([videoNodes[0].id])
+        XCTAssertEqual(vm.browserStore.selectedBatchCount, 0)
+
+        // 3. 動画 2 本のみ複数選択 → selectedBatchCount == 0、スライドショーは空振りせず .allInWorkspace へフォールバック
+        vm.browserStore.updateSelection([videoNodes[0].id, videoNodes[1].id])
+        XCTAssertEqual(vm.browserStore.selectedBatchCount, 0)
+        XCTAssertEqual(vm.preferredSlideshowScopeForCurrentSelection(), .allInWorkspace)
+        XCTAssertTrue(vm.canStartSlideshow)
+
+        // 4. 静止画 1 枚＋動画 1 本を選択 → selectedBatchCount == 1、スライドショーは .selectedOnly
+        vm.browserStore.updateSelection([photoNodes[0].id, videoNodes[0].id])
+        XCTAssertEqual(vm.browserStore.selectedBatchCount, 1)
+        XCTAssertEqual(vm.preferredSlideshowScopeForCurrentSelection(), .selectedOnly)
+    }
+
+    /// 動画ロード時の StereoView → SBS 一時フォールバック（静止画永続設定の不変性）、
+    /// 動画時の effectiveRemoveRedStamp / effectiveRemoveUnilateralNoise / toggleNegativeInvert ガードを検証
+    func testVideoLoadDisplayModeFallbackAndGuardsWithoutOverwritingStillDefaults() async throws {
+        let ud = UserDefaults.standard
+        let prevExportLayout = ud.object(forKey: "VS.exportLayout")
+        defer {
+            if let prevExportLayout {
+                ud.set(prevExportLayout, forKey: "VS.exportLayout")
+            } else {
+                ud.removeObject(forKey: "VS.exportLayout")
+            }
+        }
+
+        let stillURL = tempWorkspaceDir.appendingPathComponent("fallback_still.png")
+        let videoURL = tempWorkspaceDir.appendingPathComponent("fallback_clip.mov")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 100, eyeHeight: 80, disparityPx: 4, seed: 82)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: stillURL)
+
+        let dummyFrame = makeMockDecodedFrame(r: 80, g: 110, b: 140, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "MockEngine") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 4.0,
+                    naturalWidth: 320,
+                    naturalHeight: 180,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 120,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.useCoreMLCardSegmentation = false
+        vm.stereoCardMode = .off
+        vm.autoAlignOnLoad = false
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        vm.setSurfaceMode(.editor)
+
+        // 静止画作業時の既定：StereoView 台紙・赤スタンプON・片側ノイズ除去ON・ネガ反転ON
+        vm.displayMode = .stereoviewCard
+        XCTAssertEqual(vm.exportLayout, .stereoviewCard)
+        XCTAssertEqual(ud.string(forKey: "VS.exportLayout"), StereoExportLayout.stereoviewCard.rawValue)
+        vm.isRestorationEnabled = true
+        vm.removeRedStamp = true
+        vm.removeUnilateralNoise = true
+        vm.isNegativeInverted = true
+        XCTAssertTrue(vm.effectiveRemoveRedStamp())
+        XCTAssertTrue(vm.effectiveRemoveUnilateralNoise)
+
+        // 動画ロード → StereoView から SBS へ一時フォールバックするが、静止画の exportLayout / UserDefaults は不変
+        vm.loadVideo(url: videoURL)
+        let loadedVideo = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.videoMetadata != nil && vm.isAligned }
+        XCTAssertTrue(loadedVideo)
+        XCTAssertEqual(vm.displayMode, .sbs)
+        XCTAssertEqual(vm.exportLayout, .stereoviewCard)
+        XCTAssertEqual(ud.string(forKey: "VS.exportLayout"), StereoExportLayout.stereoviewCard.rawValue)
+
+        // 動画時は赤スタンプ・片側ノイズ除去・ネガ反転がすべて安全ガードされること
+        XCTAssertFalse(vm.isNegativeInverted)
+        vm.toggleNegativeInvert()
+        XCTAssertFalse(vm.isNegativeInverted)
+        XCTAssertFalse(vm.effectiveRemoveRedStamp())
+        XCTAssertFalse(vm.effectiveRemoveRedStamp(ignorePreviewToggle: true))
+        XCTAssertFalse(vm.effectiveRemoveUnilateralNoise)
+
+        // 動画編集中に表示方式を変更しても静止画の exportLayout / UserDefaults を上書きしないこと
+        vm.displayMode = .dubois
+        XCTAssertEqual(vm.videoExportFormat, .dubois)
+        XCTAssertEqual(vm.exportLayout, .stereoviewCard)
+        XCTAssertEqual(ud.string(forKey: "VS.exportLayout"), StereoExportLayout.stereoviewCard.rawValue)
+
+        // 静止画へ復帰 → 退避していた StereoView へ自動復元され、ステレオ復元ガードも解除されること
+        vm.loadSingleSBSImage(url: stillURL)
+        let loadedStill = await waitUntil { !vm.isProcessing && vm.hasLoadedImages && vm.leftURL == stillURL }
+        XCTAssertTrue(loadedStill)
+        XCTAssertFalse(vm.isVideoLoaded)
+        XCTAssertEqual(vm.displayMode, .stereoviewCard)
+        XCTAssertEqual(vm.exportLayout, .stereoviewCard)
+        XCTAssertTrue(vm.effectiveRemoveRedStamp())
+        XCTAssertTrue(vm.effectiveRemoveUnilateralNoise)
+    }
+
+    /// 動画 2D→3D で AI Depth Engine ピッカー変更時に hasPendingDepthEngineChange が正確に点灯・消灯することを検証
+    func testDepthEnginePendingIndicatorTracksAppliedVsPreferredEngine() async throws {
+        let prevEngine = ViewStereoSettings.shared.preferredDepthEngine
+        defer { ViewStereoSettings.shared.preferredDepthEngine = prevEngine }
+        ViewStereoSettings.shared.preferredDepthEngine = .depthPro2Small
+
+        let videoURL = tempWorkspaceDir.appendingPathComponent("pending_engine_clip.mov")
+        let dummyFrame = makeMockDecodedFrame(r: 60, g: 90, b: 120, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "MockEngine") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 3.0,
+                    naturalWidth: 320,
+                    naturalHeight: 180,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 90,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
+        vm.setSurfaceMode(.editor)
+
+        vm.loadVideo(url: videoURL)
+        let loaded = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.isAligned }
+        XCTAssertTrue(loaded)
+        XCTAssertFalse(vm.hasPendingDepthEngineChange)
+
+        ViewStereoSettings.shared.preferredDepthEngine = .depthPro2Base
+        XCTAssertTrue(vm.hasPendingDepthEngineChange)
+
+        vm.refreshVideoEngineAndReprocess()
+        XCTAssertFalse(vm.hasPendingDepthEngineChange)
+    }
 }

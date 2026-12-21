@@ -509,8 +509,8 @@
 "Stereo Base" = "ステレオベース";
 "Stereo Base (%)" = "ステレオベース (%)";
 "Depth Offset / Pop-out (px)" = "ステレオウィンドウ (px)";
-"Batch 2D→3D (%lld)" = "2D→3D 一括変換 (%lld件)";
-"Convert Selected 2D→3D (%lld)" = "選択を 2D→3D 変換 (%lld件)";
+"Batch 2D→3D (%lld)" = "2D→3D 全件を一括書出 (%lld件)";
+"Convert Selected 2D→3D (%lld)" = "選択を 2D→3D 一括書出 (%lld件)";
 "Select a working folder and choose the processing mode." = "作業フォルダと処理モード（Stereo復元／2D→3D専用）を選択してください。";
 "Processing Mode" = "処理モード";
 "Stereo Restore Mode" = "Stereo復元モード";
@@ -524,7 +524,7 @@
 "Toggle Export Panel" = "書き出し・出力パネルを表示";
 "EXPORT & BATCH OUTPUT" = "書き出し・一括出力";
 "mode_desc_stereo_restore" = "ステレオカード・SBS・L/Rペアを自動復元します（通常の2D写真が混在している場合も自動で2D→3D変換します）。";
-"mode_desc_2d_to_3d" = "ステレオ検証や分割を行わず、フォルダ内のすべての画像を2D写真として高速にAI 3D変換します。";
+"mode_desc_2d_to_3d" = "ステレオ検証や分割を行わず、フォルダ内の 2D 写真・動画を AI 深度推定で 3D 変換します。";
 "Open Stereo Folder..." = "Stereo復元フォルダを開く...";
 "Open 2D → 3D Folder..." = "2D → 3D フォルダを開く...";
 "ステレオ修復 / 2D→3D" = "Stereo復元 / 2D→3D";
@@ -698,9 +698,28 @@
 
 /* UI Polish Step 2 */
 "Batch Export Tooltip" = "一括書出：出力先フォルダへ復元済みファイルを一括書き出しします";
-"Batch 2D→3D Tooltip" = "2D→3D 一括変換：出力先フォルダへ AI 深度変換済み 3D ファイルを一括書き出しします";
+"Batch 2D→3D Tooltip" = "2D→3D 一括書出：静止画を AI 深度変換し、出力先フォルダへ一括書き出しします（動画は対象外）";
 "Switch Processing Mode" = "処理モードを切り替え（Stereo復元 ⇄ 2D → 3D）";
 "Auto-Align Color Reference" = "自動整準時の色基準";
 "Apply Now to Current Image" = "表示中の画像に即時適用";
 "Save As..." = "別名保存...";
 "Report" = "レポート";
+
+/* UI Polish Step 3 (2D → 3D Track 2) */
+"mode_desc_mixed_video_2d_to_3d" = "動画アイテムのため 2D → 3D 深度パイプラインで編集中（静止画へ戻ると Stereo復元へ自動復帰）";
+"Start Slideshow (Photos in Folder Only)" = "フォルダ内の静止画をスライドショー再生（動画は対象外）";
+"Negative Invert Still Only Tooltip" = "静止画（ガラス乾板・フィルムネガ）専用のため動画では利用できません";
+"Invert Negative Tooltip" = "ネガポジ反転 (ガラス乾板・フィルム用)";
+"Compare Restoration Before / After Tooltip" = "退色復元・彩色の適用前／後を比較（現在の立体視方式は維持）";
+"Video Pending" = "未推論";
+"Not Converted" = "未変換";
+"Check Depth" = "立体感を確認";
+"Frame Ready" = "フレーム推論済み";
+"3D Converted" = "3D 変換済み";
+"Depth Offset Video Auto Window Note" = "動画書き出しでは自動ウィンドウが適用されます（Depth Offset は静止画専用）";
+"Card OCR Unavailable in 2D3D Note" = "元ステレオカード台紙がないため OCR は実行されません（手動入力またはファイル名キャプションを使用）";
+"Unilateral Noise Stereo Only Tooltip" = "2眼ステレオ復元専用（単眼 2D→3D では不要）";
+"Red Stamp Still Only Tooltip" = "静止画専用（動画書き出しには未対応）";
+"Batch 2D→3D Short (%lld)" = "一括書出 (%lld件)";
+"Batch Photos Only Disabled Tooltip" = "一括書出は静止画のみ対象です（動画は編集画面の出力タブから個別に 3D 書き出しできます）";
+"Sidebar 2D3D Tip" = "ヒント: 一括書出は静止画が対象です（動画は編集画面の出力タブから個別に 3D 書き出しできます）";

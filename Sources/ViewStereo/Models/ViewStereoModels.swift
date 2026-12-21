@@ -165,6 +165,20 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var is2D3DSectionExpanded: Bool = true
     @Published var lastDepthEngineLabel: String = ""
     @Published var lastDepthInferenceMs: Double = 0.0
+    private var lastRequestedDepthEngine: StudioDepthEngine? = nil
+    private var lastRequestedVideoDepthEngine: StudioDepthEngine? = nil
+
+    /// 選択中の優先 AI Depth Engine が現在推論済みエンジンと異なるか（2D→3D 再推論ボタンの Pending 強調用）
+    var hasPendingDepthEngineChange: Bool {
+        guard effectiveItemPipelineMode.isMonocular2DTo3D else { return false }
+        let preferred = ViewStereoSettings.shared.preferredDepthEngine
+        if isVideoLoaded {
+            guard let applied = lastRequestedVideoDepthEngine else { return false }
+            return applied != preferred
+        }
+        guard hasLoadedImages, isAligned, let applied = lastRequestedDepthEngine else { return false }
+        return applied != preferred
+    }
 
     var effectiveBrowserPairingMode: StereoBatchPairingMode {
         (surfaceMode != .library && workspaceDefaultPipelineMode.isMonocular2DTo3D) ? .sbsOnly : batchPairingMode
@@ -227,7 +241,7 @@ final class ViewStereoViewModel: ObservableObject {
                 if displayMode != mode {
                     displayMode = mode
                 }
-                if let layout = mode.correspondingExportLayout, exportLayout != layout {
+                if !isVideoLoaded, let layout = mode.correspondingExportLayout, exportLayout != layout {
                     exportLayout = layout
                 }
                 isSyncingLayoutAndMode = false
@@ -301,16 +315,26 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     private var isSyncingLayoutAndMode = false
+    /// 動画ロード時に `.stereoviewCard` から `.sbs` へ自動フォールバックした際の元表示方式（静止画復帰時に復元し永続設定を汚さない）
+    private var displayModeBeforeVideoFallback: StereoDisplayMode? = nil
     @Published var displayMode: StereoDisplayMode = .stereoviewCard {
         didSet {
             if !isSyncingLayoutAndMode {
                 isSyncingLayoutAndMode = true
-                if let layout = displayMode.correspondingExportLayout, exportLayout != layout {
-                    exportLayout = layout
-                }
-                let vfmt = displayMode.correspondingVideoExportFormat
-                if videoExportFormat != vfmt {
-                    videoExportFormat = vfmt
+                if isVideoLoaded {
+                    // 動画編集中に手動で表示方式を切り替えた場合は静止画の exportLayout を上書きしない
+                    let vfmt = displayMode.correspondingVideoExportFormat
+                    if videoExportFormat != vfmt {
+                        videoExportFormat = vfmt
+                    }
+                } else {
+                    if let layout = displayMode.correspondingExportLayout, exportLayout != layout {
+                        exportLayout = layout
+                    }
+                    let vfmt = displayMode.correspondingVideoExportFormat
+                    if videoExportFormat != vfmt {
+                        videoExportFormat = vfmt
+                    }
                 }
                 isSyncingLayoutAndMode = false
             }
@@ -1090,7 +1114,10 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
     var effectiveRemoveUnilateralNoise: Bool {
-        isRestorationEnabled && removeUnilateralNoise
+        isRestorationEnabled && removeUnilateralNoise && effectiveItemPipelineMode.isStereoRestore
+    }
+    var workspaceDefaultRemoveUnilateralNoise: Bool {
+        isRestorationEnabled && removeUnilateralNoise && workspaceDefaultPipelineMode.isStereoRestore
     }
     @Published var removeRedStamp: Bool = false {
         didSet {
@@ -1101,7 +1128,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
     func effectiveRemoveRedStamp(ignorePreviewToggle: Bool = false) -> Bool {
-        if !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
+        if isVideoLoaded || !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
             return false
         }
         return removeRedStamp
@@ -1352,6 +1379,7 @@ final class ViewStereoViewModel: ObservableObject {
         rectifiedPreviewHeight = 0
 
         isAligned = false
+        lastRequestedDepthEngine = nil
         processingTimeMs = 0.0
         verticalRMSE = 0.0
         matchCount = 0
@@ -1603,12 +1631,20 @@ final class ViewStereoViewModel: ObservableObject {
         )
     }
 
+    /// 複数選択時に静止画が 1 枚以上含まれていれば `.selectedOnly`、動画のみ選択時は `.allInWorkspace` へフォールバックする
+    func preferredSlideshowScopeForCurrentSelection() -> SlideshowScope {
+        guard browserStore.selectedNodeIDs.count > 1 else {
+            return .allInWorkspace
+        }
+        let hasSelectedStill = browserStore.resolveBatchItems().contains { !$0.isVideo }
+        return hasSelectedStill ? .selectedOnly : .allInWorkspace
+    }
+
     func toggleSlideshow() {
         if slideshowController.isActive {
             slideshowController.stop(syncMainSelection: true)
         } else {
-            let scope: SlideshowScope = browserStore.selectedNodeIDs.count > 1 ? .selectedOnly : .allInWorkspace
-            startSlideshow(scope: scope)
+            startSlideshow(scope: preferredSlideshowScopeForCurrentSelection())
         }
     }
 
@@ -2097,6 +2133,7 @@ final class ViewStereoViewModel: ObservableObject {
         leftURL = url
         rightURL = url
         isAligned = false
+        lastRequestedDepthEngine = nil
         windowShiftX = 0
         autoOptimalShiftX = 0
         cardDewarpParams = CardDewarpParams()
@@ -2563,7 +2600,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func toggleNegativeInvert() {
-        guard !isProcessing else { return }
+        guard !isProcessing && !isVideoLoaded else { return }
         pushRecipeUndoSnapshot(actionName: String(localized: "Invert Negative"))
         isNegativeInverted.toggle()
         renderDisplayPreview()
@@ -3305,6 +3342,7 @@ final class ViewStereoViewModel: ObservableObject {
                 self.verticalRMSE = 0.0
                 self.lastDepthEngineLabel = depthRes.engineName
                 self.lastDepthInferenceMs = depthRes.elapsedMs
+                self.lastRequestedDepthEngine = preferredEngine
                 self.isProcessing = false
                 self.statusMessage = String(format: String(localized: "2D→3D Conversion Done (%@) | Disp: %.1f%% | %.0f ms"), depthRes.engineName, targetDispPct, depthRes.elapsedMs)
                 if let activeID {
@@ -3533,12 +3571,21 @@ final class ViewStereoViewModel: ObservableObject {
         videoExportProgress = 0.0
         videoExportStatusText = ""
         videoActiveEngineLabel = ""
+        lastRequestedVideoDepthEngine = nil
         isVideoLoaded = false
         isCurrentItemVideo = false
         currentVideoURL = nil
         videoMetadata = nil
         videoCurrentTimeSeconds = 0.0
         videoInputStereoSource = .full2D
+        if let savedDisplayMode = displayModeBeforeVideoFallback {
+            displayModeBeforeVideoFallback = nil
+            if displayMode != savedDisplayMode {
+                isSyncingLayoutAndMode = true
+                displayMode = savedDisplayMode
+                isSyncingLayoutAndMode = false
+            }
+        }
     }
 
     /// 動画ファイルを読み込み、タイムラインプレビュー用 Stateful セッションを開始する
@@ -3561,6 +3608,7 @@ final class ViewStereoViewModel: ObservableObject {
         isPseudoscopicSuspected = false
         stereoQualityWarning = nil
         isSwapped = false
+        isNegativeInverted = false
         stereoReconstructionMode = .trueStereo
         clearStaticImageBuffers()
         lastMatches = []
@@ -3577,15 +3625,25 @@ final class ViewStereoViewModel: ObservableObject {
         autoOptimalShiftX = 0
         clearRecipeUndoHistory()
         applySidecarIfPresent(for: url)
+        // 動画はネガ反転非対応（書き出し未配線のためプレビューとの乖離を防止）
+        isNegativeInverted = false
         isSingleSBSInput = true
         isVideoLoaded = true
         isCurrentItemVideo = true
         hasPreparedEditPipelineForCurrentItem = true
         currentVideoURL = url
+        // 動画ロード時に StereoView 台紙表示が選ばれていた場合のみ一時的に SBS へ自動フォールバック（静止画の永続設定は不変）
+        if displayMode == .stereoviewCard {
+            displayModeBeforeVideoFallback = .stereoviewCard
+            isSyncingLayoutAndMode = true
+            displayMode = .sbs
+            isSyncingLayoutAndMode = false
+        }
         isProcessing = true
         statusMessage = String(localized: "Loading video metadata...")
 
         let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
+        lastRequestedVideoDepthEngine = preferredEngine
         let releaseOnCancel = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         videoPlaybackCoordinator.startLoadVideo(
             url: url,
@@ -3596,9 +3654,7 @@ final class ViewStereoViewModel: ObservableObject {
             switch event {
             case .failed:
                 self.isProcessing = false
-                self.isVideoLoaded = false
-                self.isCurrentItemVideo = false
-                self.currentVideoURL = nil
+                self.clearVideoState()
                 self.workspaceItemStatuses[url.path] = .failed(String(localized: "Failed to load video."))
                 self.statusMessage = String(localized: "Failed to load video.")
             case .ready(_, let meta, let activeEngineName):
@@ -3734,8 +3790,10 @@ final class ViewStereoViewModel: ObservableObject {
     /// 優先エンジン切り替え後に動画セッションを再初期化して現在フレームを再推論する
     func refreshVideoEngineAndReprocess() {
         guard isVideoLoaded else { return }
+        let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
+        lastRequestedVideoDepthEngine = preferredEngine
         videoActiveEngineLabel = videoPlaybackCoordinator.refreshEngine(
-            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine
+            preferredEngine: preferredEngine
         )
         seekVideoAndRender(to: videoCurrentTimeSeconds, resetSession: true)
     }
@@ -5470,6 +5528,10 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
+    var canExportAdjustmentReport: Bool {
+        isAligned && lastRectResult != nil && effectiveItemPipelineMode.isStereoRestore
+    }
+
     func exportAdjustmentReport() {
         guard let res = lastRectResult else { return }
         let report = StereoExportCoordinator.formatSingleAlignmentReport(
@@ -5946,7 +6008,7 @@ final class ViewStereoViewModel: ObservableObject {
             useSaliency: useAttentionSaliency,
             keepAR: keepOriginalAspectRatio,
             colorMode: autoColorMode,
-            removeNoise: effectiveRemoveUnilateralNoise,
+            removeNoise: workspaceDefaultRemoveUnilateralNoise,
             autoSwapPseudoscopic: ViewStereoSettings.shared.autoSwapPseudoscopic,
             existingVerificationsSnapshot: initialVerificationsMap,
             renderer: metalRenderer
@@ -6646,7 +6708,7 @@ final class ViewStereoViewModel: ObservableObject {
             useSaliency: useAttentionSaliency,
             keepAR: keepOriginalAspectRatio,
             colorMode: autoColorMode,
-            removeNoise: effectiveRemoveUnilateralNoise,
+            removeNoise: workspaceDefaultRemoveUnilateralNoise,
             frameStyle: frameStyle,
             exportLayout: exportLayout,
             exportImageFormat: exportImageFormat,

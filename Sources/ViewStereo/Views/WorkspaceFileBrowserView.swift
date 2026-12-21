@@ -627,8 +627,16 @@ private struct BrowserBottomActionBar: View {
                 .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, compact: true, fullWidth: true))
             } else {
                 VStack(spacing: 6) {
-                    let is2D3D = vm.workspaceMode == .convert2DTo3D
+                    let is2D3D = vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
                     let isBatchDisabled = batchCount == 0 || vm.isProcessing
+                    let batchTooltipText: String = {
+                        if batchCount == 0 {
+                            return String(localized: "Batch Photos Only Disabled Tooltip")
+                        }
+                        return is2D3D
+                            ? String(localized: "Batch 2D→3D Tooltip")
+                            : String(localized: "Batch Export Tooltip")
+                    }()
 
                     Button {
                         vm.startBatchProcessingFromBrowser()
@@ -644,11 +652,7 @@ private struct BrowserBottomActionBar: View {
                     .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, compact: true, fullWidth: true))
                     .disabled(isBatchDisabled)
                     .overlay(
-                        FloatingButtonTooltipOverlay(
-                            text: is2D3D
-                                ? String(localized: "Batch 2D→3D Tooltip")
-                                : String(localized: "Batch Export Tooltip")
-                        )
+                        FloatingButtonTooltipOverlay(text: batchTooltipText)
                     )
                 }
             }
@@ -657,9 +661,11 @@ private struct BrowserBottomActionBar: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.8))
-                    Text(isJapanese
-                         ? "ヒント: 同名ファイル末尾に _L / _R を付けると自動でペア認識されます"
-                         : "Tip: Files ending with _L / _R are automatically paired")
+                    Text(vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
+                         ? String(localized: "Sidebar 2D3D Tip")
+                         : (isJapanese
+                             ? "ヒント: 同名ファイル末尾に _L / _R を付けると自動でペア認識されます"
+                             : "Tip: Files ending with _L / _R are automatically paired"))
                         .appSystemFont(size: 10)
                         .foregroundColor(.secondary.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)

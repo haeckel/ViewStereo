@@ -201,6 +201,9 @@ struct ContentView: View {
                             .disabled(vm.isProcessing || vm.isExportingVideo || vm.isWorkbenchMode)
                         } else if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
                             Button {
+                                if vm.surfaceMode == .library {
+                                    vm.enterEditMode()
+                                }
                                 if let url = vm.leftURL {
                                     vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
                                 }
@@ -208,7 +211,7 @@ struct ContentView: View {
                                 Label("Toolbar Re-Depth", systemImage: "cube.transparent")
                             }
                             .customTooltip(String(localized: "Re-run AI 2D → 3D Conversion"))
-                            .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isWorkbenchMode)
+                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing || vm.isWorkbenchMode)
                         } else {
                             Button {
                                 if vm.interactionMode == .library {
@@ -236,8 +239,8 @@ struct ContentView: View {
                         Label("Toolbar Export", systemImage: "square.and.arrow.up.fill")
                     }
                     .foregroundStyle(Color.brightTeal)
-                    .customTooltip(String(localized: "Export Image...") + " (⌘E)")
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isWorkbenchMode)
+                    .customTooltip((vm.isVideoLoaded ? String(localized: "Export Video As...") : String(localized: "Export Image...")) + " (⌘E)")
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isExportingVideo || vm.isWorkbenchMode)
 
                     toolbarDivider
 
@@ -262,7 +265,11 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled((!vm.isSlideshowActive && !vm.canStartSlideshow) || vm.isWorkbenchMode)
-                        .customTooltip(String(localized: "Start / Stop Slideshow") + " (⌥⌘P)")
+                        .customTooltip(
+                            (vm.isVideoLoaded && vm.canStartSlideshow
+                                ? String(localized: "Start Slideshow (Photos in Folder Only)")
+                                : String(localized: "Start / Stop Slideshow")) + " (⌥⌘P)"
+                        )
 
                         Divider()
                             .frame(height: 14)
@@ -420,6 +427,7 @@ struct ContentView: View {
     private var topWorkspaceModeBar: some View {
         let isLibrary = vm.interactionMode == .library
         let isStereoRestore = !isLibrary && vm.workspaceMode == .stereoRestore
+        let isMixedVideoInStereoWorkspace = !isLibrary && vm.workspaceDefaultPipelineMode.isStereoRestore && vm.effectiveItemPipelineMode.isMonocular2DTo3D
         let accentColor: Color = isLibrary ? .brightTeal : (isStereoRestore ? .brightAmber : .brightBlue)
         let isLocked = vm.isBatchRunning || vm.isProcessing
         let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
@@ -445,7 +453,9 @@ struct ContentView: View {
 
         let rightDescription: String = isLibrary
             ? (isJapanese ? "元画像プレビュー · L/G: ライブラリー  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
-            : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d")
+            : (isMixedVideoInStereoWorkspace
+                ? String(localized: "mode_desc_mixed_video_2d_to_3d")
+                : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d"))
 
         return ZStack(alignment: .bottom) {
             HStack(spacing: 16) {
@@ -504,13 +514,35 @@ struct ContentView: View {
                 .opacity(isLocked ? 0.55 : 1.0)
                 .customTooltip(isJapanese ? "ライブラリー (L/G) と編集モード (E/D) を切り替え" : "Switch between Library (L/G) and Edit modes (E/D)")
 
-                // 右: 現在モードの簡潔な説明
-                Text(rightDescription)
-                    .appSystemFont(size: 11, weight: .medium)
-                    .foregroundStyle(.white.opacity(0.82))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // 右: 現在モードの簡潔な説明（混在フォルダで動画編集中は一時 2D→3D ピルを併記）
+                HStack(spacing: 6) {
+                    if isMixedVideoInStereoWorkspace {
+                        HStack(spacing: 3) {
+                            Image(systemName: "film.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text(verbatim: "Video · 2D→3D")
+                                .appSystemFont(size: 9.5, weight: .bold)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(Color.brightBlue.opacity(0.42))
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.brightBlue.opacity(0.85), lineWidth: 0.8)
+                        )
+                        .fixedSize()
+                    }
+                    Text(rightDescription)
+                        .appSystemFont(size: 11, weight: .medium)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
@@ -951,9 +983,13 @@ struct ContentView: View {
             .shadow(color: vm.isNegativeInverted ? Color.brightPurple.opacity(0.4) : .clear, radius: 4, x: 0, y: 1)
         }
         .buttonStyle(.plain)
-        .disabled(!vm.hasLoadedImages || vm.isProcessing)
-        .opacity((!vm.hasLoadedImages || vm.isProcessing) ? 0.45 : 1.0)
-        .customTooltip((isJapanese ? "ネガポジ反転 (ガラス乾板・フィルム用)" : "Invert Negative / Positive") + " (I)")
+        .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isVideoLoaded)
+        .opacity((!vm.hasLoadedImages || vm.isProcessing || vm.isVideoLoaded) ? 0.45 : 1.0)
+        .customTooltip(
+            vm.isVideoLoaded
+                ? String(localized: "Negative Invert Still Only Tooltip")
+                : (String(localized: "Invert Negative Tooltip") + " (I)")
+        )
     }
 
     private var topBeforeAfterButton: some View {
@@ -983,7 +1019,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .disabled(!canCompare)
         .opacity(canCompare ? 1.0 : 0.40)
-        .customTooltip(String(localized: "Compare Before / After Restoration"))
+        .customTooltip(String(localized: "Compare Restoration Before / After Tooltip"))
     }
 
     private func openWorkbench() {
@@ -1892,6 +1928,10 @@ struct ContentView: View {
         if vm.isBatchRunning || vm.isProcessing { return .brightBlue }
         if !vm.hasLoadedImages { return .secondary }
         if !vm.isAligned { return .brightAmber }
+        if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
+            if vm.maxDisparityPercent > 8.0 { return .brightAmber }
+            return .brightTeal
+        }
         if vm.hasWindowViolationRisk || vm.maxDisparityPercent > 8.0 { return .brightAmber }
         return .brightTeal
     }
@@ -1900,6 +1940,13 @@ struct ContentView: View {
         if vm.isBatchRunning { return "Batch Running" }
         if vm.isProcessing { return "Processing..." }
         if !vm.hasLoadedImages { return "Ready to Drop" }
+        if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
+            if !vm.isAligned {
+                return vm.isVideoLoaded ? "Video Pending" : "Not Converted"
+            }
+            if vm.maxDisparityPercent > 8.0 { return "Check Depth" }
+            return vm.isVideoLoaded ? "Frame Ready" : "3D Converted"
+        }
         if !vm.isAligned { return "Unaligned" }
         if vm.hasWindowViolationRisk || vm.maxDisparityPercent > 8.0 { return "Check Window" }
         return "Auto-Restored"
@@ -1919,32 +1966,7 @@ struct ContentView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 Spacer()
-                if vm.isVideoLoaded {
-                    Button {
-                        vm.refreshVideoEngineAndReprocess()
-                    } label: {
-                        Label("Re-run", systemImage: "sparkles")
-                            .appSystemFont(size: 10.5, weight: .semibold)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .tint(.brightPurple)
-                    .disabled(vm.isProcessing || vm.isExportingVideo)
-                } else if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-                    Button {
-                        if let url = vm.leftURL {
-                            vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
-                        }
-                    } label: {
-                        Label("Re-run", systemImage: "sparkles")
-                            .appSystemFont(size: 10.5, weight: .semibold)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .tint(.brightPurple)
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
-                    .customTooltip(String(localized: "Re-run AI 2D → 3D Conversion"))
-                } else {
+                if vm.effectiveItemPipelineMode.isStereoRestore {
                     HStack(spacing: 6) {
                         Button {
                             vm.runAutoAlignment()
@@ -2341,7 +2363,7 @@ struct ContentView: View {
                         .disabled(vm.isProcessing)
                 }
 
-                // 3点セット: Depth Offset / Pop-out (px)
+                // 3点セット: Depth Offset / Pop-out (px)（動画書き出しは自動ウィンドウ適用のため静止画専用）
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Depth Offset / Pop-out (px)")
@@ -2351,7 +2373,7 @@ struct ContentView: View {
                             vm.windowShiftX = 0.0
                             vm.commitManualWindowShiftAndSave()
                         }
-                        .disabled(!vm.isAligned || vm.isProcessing)
+                        .disabled(!vm.isAligned || vm.isProcessing || vm.isVideoLoaded)
                         Button {
                             vm.windowShiftX = max(-300.0, vm.windowShiftX - 1.0)
                             vm.commitManualWindowShiftAndSave()
@@ -2361,7 +2383,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
-                        .disabled(!vm.isAligned || vm.isProcessing)
+                        .disabled(!vm.isAligned || vm.isProcessing || vm.isVideoLoaded)
                         NumericInput(
                             value: $vm.windowShiftX,
                             range: -300.0...300.0,
@@ -2370,7 +2392,7 @@ struct ContentView: View {
                             vm.commitManualWindowShiftAndSave()
                         }
                         .id("2d3d-\(vm.currentSourceName)-\(vm.isAligned)")
-                        .disabled(!vm.isAligned || vm.isProcessing)
+                        .disabled(!vm.isAligned || vm.isProcessing || vm.isVideoLoaded)
                         Button {
                             vm.windowShiftX = min(300.0, vm.windowShiftX + 1.0)
                             vm.commitManualWindowShiftAndSave()
@@ -2380,7 +2402,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
-                        .disabled(!vm.isAligned || vm.isProcessing)
+                        .disabled(!vm.isAligned || vm.isProcessing || vm.isVideoLoaded)
                     }
                     Slider(value: $vm.windowShiftX, in: -300.0...300.0, onEditingChanged: { editing in
                         if editing {
@@ -2391,11 +2413,19 @@ struct ContentView: View {
                         }
                     })
                     .tint(.brightAmber)
-                    .disabled(!vm.isAligned || vm.isProcessing)
+                    .disabled(!vm.isAligned || vm.isProcessing || vm.isVideoLoaded)
                     .onChange(of: vm.windowShiftX) { _, _ in
+                        guard !vm.isVideoLoaded else { return }
                         vm.updateRealtimeDragPreview()
                     }
+                    if vm.isVideoLoaded {
+                        Text(LocalizedStringKey("Depth Offset Video Auto Window Note"))
+                            .appSystemFont(size: 9.5)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .opacity(vm.isVideoLoaded ? 0.5 : 1.0)
 
                 // 3点セット: Depth Gamma
                 VStack(alignment: .leading, spacing: 4) {
@@ -2552,7 +2582,7 @@ struct ContentView: View {
                             Text(LocalizedStringKey("Re-run Video Frame"))
                         }
                     }
-                    .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: false))
+                    .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: vm.hasPendingDepthEngineChange))
                     .disabled(vm.isProcessing || vm.isExportingVideo)
                 } else {
                     Button {
@@ -2565,7 +2595,7 @@ struct ContentView: View {
                             Text(LocalizedStringKey("Re-run 2D → 3D Conversion"))
                         }
                     }
-                    .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: false))
+                    .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: vm.hasPendingDepthEngineChange))
                     .disabled(!vm.hasLoadedImages || vm.isProcessing)
                 }
             }
@@ -2698,7 +2728,9 @@ struct ContentView: View {
     // MARK: - Section 3.5: Stereoview Card Mount (Collapsible)
 
     private var stereoviewCardMountSection: some View {
-        let isCardActive = (vm.displayMode == .stereoviewCard || vm.exportLayout == .stereoviewCard)
+        let isCardActive = vm.isVideoLoaded
+            ? (vm.displayMode == .stereoviewCard || vm.videoExportFormat == .stereoviewCard)
+            : (vm.displayMode == .stereoviewCard || vm.exportLayout == .stereoviewCard)
         return InspectorAccordionSection(
             title: "STEREOVIEW CARD MOUNT",
             accentColor: .brightBlue,
@@ -2841,6 +2873,13 @@ struct ContentView: View {
                     }
                     .labelsHidden()
 
+                    if vm.effectiveItemPipelineMode.isMonocular2DTo3D && vm.cardTextMode == .ocrAuto {
+                        Text(LocalizedStringKey("Card OCR Unavailable in 2D3D Note"))
+                            .appSystemFont(size: 9.5)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     if vm.cardTextMode == .ocrAuto || vm.cardTextMode == .manualTypeset {
                         VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -2981,19 +3020,32 @@ struct ContentView: View {
                         .customTooltip(String(localized: "Reset Vintage Restoration"))
                     }
 
+                    let is2D3DPipeline = vm.effectiveItemPipelineMode.isMonocular2DTo3D
                     Toggle("Remove Unilateral Noise & Dust", isOn: $vm.removeUnilateralNoise)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(.brightPink)
-                        .disabled(vm.isProcessing)
+                        .disabled(vm.isProcessing || is2D3DPipeline)
+                        .opacity(is2D3DPipeline ? 0.45 : 1.0)
+                        .customTooltip(
+                            is2D3DPipeline
+                                ? String(localized: "Unilateral Noise Stereo Only Tooltip")
+                                : String(localized: "Remove Unilateral Noise & Dust")
+                        )
 
                     Toggle("Auto-Remove Red Stamps (Stereo Restore · Beta)", isOn: $vm.removeRedStamp)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(.brightPink)
-                        .disabled(vm.isProcessing)
+                        .disabled(vm.isProcessing || vm.isVideoLoaded)
+                        .opacity(vm.isVideoLoaded ? 0.45 : 1.0)
+                        .customTooltip(
+                            vm.isVideoLoaded
+                                ? String(localized: "Red Stamp Still Only Tooltip")
+                                : String(localized: "Auto-Remove Red Stamps (Stereo Restore · Beta)")
+                        )
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Print Tone")
@@ -3133,6 +3185,8 @@ struct ContentView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .tint(.brightPink)
+                    .disabled(vm.isVideoLoaded)
+                    .opacity(vm.isVideoLoaded ? 0.45 : 1.0)
             }
         }
     }
@@ -3649,6 +3703,28 @@ struct ContentView: View {
                     .disabled(vm.isExportingVideo)
                 }
 
+                // 動画共通出力先フォルダ表示＋変更
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.brightTeal)
+
+                    Text(vm.batchOutputFolder?.lastPathComponent ?? "ViewStereo_Output")
+                        .appSystemFont(size: 10.5, design: .monospaced)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Spacer(minLength: 4)
+
+                    Button("Output...") {
+                        vm.chooseBatchOutputFolderPanel()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(vm.isExportingVideo || vm.isBatchRunning)
+                }
+
                 if vm.isExportingVideo {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -3844,17 +3920,19 @@ struct ContentView: View {
                         }
                     )
 
-                    Button {
-                        vm.exportAdjustmentReport()
-                    } label: {
-                        Label("Report", systemImage: "doc.text")
-                            .appSystemFont(size: 11, weight: .semibold)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                    if vm.effectiveItemPipelineMode.isStereoRestore {
+                        Button {
+                            vm.exportAdjustmentReport()
+                        } label: {
+                            Label("Report", systemImage: "doc.text")
+                                .appSystemFont(size: 11, weight: .semibold)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!vm.canExportAdjustmentReport || vm.isBatchRunning)
+                        .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(!vm.isAligned || vm.isBatchRunning)
-                    .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
                 }
             }
             }
@@ -4200,20 +4278,25 @@ private struct FooterBatchActionButton: View {
 
     var body: some View {
         let batchCount = store.selectedBatchCount
+        let is2D3D = vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
         Button {
             vm.startBatchProcessingFromBrowser()
         } label: {
             Label(
-                String(format: String(localized: "Batch (%lld)"), Int64(batchCount)),
-                systemImage: "square.stack.3d.up.fill"
+                String(format: String(localized: is2D3D ? "Batch 2D→3D Short (%lld)" : "Batch (%lld)"), Int64(batchCount)),
+                systemImage: is2D3D ? "cube.transparent.fill" : "square.stack.3d.up.fill"
             )
             .appSystemFont(size: 11.5, weight: .bold)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
         }
-        .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, fullWidth: true))
+        .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, fullWidth: true))
         .disabled(batchCount == 0 || vm.isProcessing)
-        .customTooltip(String(localized: "Batch Process Selection / Folder") + " (⇧⌘B)")
+        .customTooltip(
+            (is2D3D
+                ? String(localized: "Batch 2D→3D Tooltip")
+                : String(localized: "Batch Process Selection / Folder")) + " (⇧⌘B)"
+        )
     }
 }
 

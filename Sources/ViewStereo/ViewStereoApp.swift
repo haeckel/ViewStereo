@@ -142,13 +142,13 @@ struct ViewStereoApp: App {
                     vm.quickExportToWorkspaceOutput()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isExportingVideo)
 
-                Button("Export Image...") {
+                Button(vm.isVideoLoaded ? String(localized: "Export Video As...") : String(localized: "Export Image...")) {
                     vm.exportImage()
                 }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isExportingVideo)
 
                 Button("Save Adjustments") {
                     vm.saveWorkspaceFolderSettings()
@@ -234,7 +234,7 @@ struct ViewStereoApp: App {
                     vm.toggleNegativeInvert()
                 }
                 .keyboardShortcut("i", modifiers: [])
-                .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isVideoLoaded)
 
                 Divider()
 
