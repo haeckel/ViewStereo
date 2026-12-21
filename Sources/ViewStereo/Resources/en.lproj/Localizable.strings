@@ -439,7 +439,7 @@
 "Batch Folder (%lld)" = "Batch Export Folder (%lld)";
 "Batch Selected (%lld)" = "Batch Export Selected (%lld)";
 "Include Subfolders (Recursive)" = "Include Subfolders (Recursive)";
-"Batch Process Selection / Folder" = "Batch Process Selection / Folder";
+"Batch Process Selection / Folder" = "Batch Export Selection / Folder";
 "No stereo images found in selection." = "No stereo images found in selection.";
 "Quick Export" = "Quick Export";
 "Quick Export to Output Folder" = "Quick Export to Output Folder";
@@ -453,7 +453,7 @@
 "Verify Stereo Selection" = "Verify Stereo Selection";
 "Verify Folder (%lld)" = "Verify Folder (%lld)";
 "Verify Selected (%lld)" = "Verify Selected (%lld)";
-"Verify Selected Stereo" = "Verify Selected Stereo";
+"Verify Selected Stereo" = "Pre-analyze Selection";
 "Check stereo alignment & warnings without exporting" = "Check stereo alignment & warnings without exporting";
 "Cancel Verify" = "Cancel Verify";
 "Verifying Stereo..." = "Verifying Stereo...";
@@ -705,3 +705,18 @@
 "Sidebar 2D3D Tip" = "Tip: Batch export processes still photos (export 3D videos individually from the Editor Export tab).";
 "Open Recent Folder" = "Open Recent Folder";
 "No Recent Folders" = "No Recent Folders";
+
+/* UI Polish Step 4 (Welcome Screen, File Menu & Folder Sheet Alignment) */
+"Open Image or Video..." = "Open Image or Video...";
+"Open Stereo Workbench..." = "Open Stereo Workbench...";
+"Batch Export 2D→3D Menu" = "Batch Export 2D→3D";
+"Select a folder for Stereo Restore (mode can be changed below)." = "Select a working folder for Stereo Restore (you can change the mode below).";
+"Select a folder for 2D → 3D Conversion (mode can be changed below)." = "Select a working folder for 2D → 3D Conversion (you can change the mode below).";
+"Open Folder or Media" = "Open Folder or Media";
+"Stereo Restore / 2D Photos & Video" = "Stereo Restore / 2D Photos & Video";
+"AI Alignment & 3D" = "AI Alignment & 3D";
+"7-DoF Rectify & AI Depth" = "7-DoF Rectify & AI Depth";
+"Restore & Card Mount" = "Restore & Card Mount";
+"Tone, Colorize & Archival Card" = "Tone, Colorize & Archival Card";
+"Spatial Media Export" = "Spatial Media Export";
+"Spatial Photo, Video & 3D Card" = "Spatial Photo, Video & 3D Card";

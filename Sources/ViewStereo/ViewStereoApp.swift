@@ -94,7 +94,7 @@ struct ViewStereoApp: App {
                     vm.resetToInitialState()
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled((!vm.hasLoadedImages && vm.batchCompletionSummary == nil) || vm.isProcessing || vm.isBatchRunning)
+                .disabled(!vm.canStartNewSessionFromMenu)
 
                 Button("Open Workspace Folder...") {
                     vm.openWorkspaceFolderPanel()
@@ -103,7 +103,7 @@ struct ViewStereoApp: App {
                 .disabled(vm.isBatchRunning)
 
                 Menu(String(localized: "Open Recent Folder")) {
-                    let recentPaths = settings.recentWorkspaceFolderPaths
+                    let recentPaths = Array(settings.recentWorkspaceFolderPaths.prefix(ViewStereoSettings.maxRecentWorkspaceFolderCount))
                     if recentPaths.isEmpty {
                         Text(String(localized: "No Recent Folders"))
                     } else {
@@ -123,24 +123,23 @@ struct ViewStereoApp: App {
                 }
                 .disabled(vm.isBatchRunning)
 
-                Button(vm.workspaceMode == .convert2DTo3D
-                    ? String(localized: "Open 2D Photos...")
-                    : String(localized: "Open Stereoview Card, L/R or SBS...")) {
+                Button("Open Image or Video...") {
                     vm.openImagesPanel()
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                .disabled(vm.isBatchRunning)
 
-                Button("Batch Process Selection / Folder") {
+                Button(vm.fileMenuBatchExportTitle) {
                     vm.startBatchProcessingFromBrowser()
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-                .disabled(vm.isBatchRunning || vm.isProcessing)
+                .disabled(!vm.canRunBatchExportFromMenu)
 
                 Button("Verify Selected Stereo") {
                     vm.startStereoVerificationFromBrowser()
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(vm.workspaceMode == .convert2DTo3D || vm.isBatchRunning || vm.isProcessing)
+                .disabled(!vm.canRunPreAnalyzeFromMenu)
 
                 Divider()
 
@@ -152,11 +151,13 @@ struct ViewStereoApp: App {
                     }
                 }
                 .keyboardShortcut("a", modifiers: .command)
+                .disabled(!vm.canSelectAllBrowserFilesFromMenu)
 
                 Button("Deselect All") {
                     vm.deselectAllBrowserNodes()
                 }
                 .keyboardShortcut("a", modifiers: [.option, .command])
+                .disabled(!vm.canDeselectAllBrowserNodesFromMenu)
 
                 Divider()
 
@@ -176,11 +177,12 @@ struct ViewStereoApp: App {
                     vm.saveWorkspaceFolderSettings()
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled((!vm.hasLoadedImages && vm.batchInputFolder == nil) || vm.isBatchRunning)
+                .disabled(!vm.canSaveAdjustmentsFromMenu)
 
                 Button("Import and Merge .vstereo...") {
                     vm.openImportSidecarPanel()
                 }
+                .disabled(!vm.canImportSidecarFromMenu)
 
                 Button("Open Stereo Workbench...") {
                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -196,14 +198,19 @@ struct ViewStereoApp: App {
                     Button("Send to SplatStereo (3DGS)...") {
                         vm.sendToStudioApp(.splatstereo)
                     }
+                    .disabled(!vm.canSendToStudioFromMenu)
+
                     Button("Send to DepthStereo (2.5D)...") {
                         vm.sendToStudioApp(.depthstereo)
                     }
+                    .disabled(!vm.canSendToStudioFromMenu)
+
                     Button("Send to PanorStereo (360°)...") {
                         vm.sendToStudioApp(.panorstereo)
                     }
+                    .disabled(!vm.canSendToStudioFromMenu)
                 }
-                .disabled(!vm.hasLoadedImages || vm.isVideoLoaded || vm.isProcessing || vm.isBatchRunning)
+                .disabled(!vm.canSendToStudioFromMenu)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button(vm.undoMenuTitle) {

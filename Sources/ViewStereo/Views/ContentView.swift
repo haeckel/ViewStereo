@@ -38,12 +38,15 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topWorkspaceModeBar
+            if vm.shouldShowTopWorkspaceModeBar {
+                topWorkspaceModeBar
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                Divider().opacity(0.35)
+            }
             if vm.isExternalSlideshowActive {
                 ExternalSlideshowStatusBar(controller: vm.slideshowController)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            Divider().opacity(0.35)
 
             HStack(spacing: 0) {
                 if vm.isShowingFileBrowser {
@@ -180,7 +183,7 @@ struct ContentView: View {
                             Label("Toolbar New", systemImage: "plus.square.dashed")
                         }
                         .customTooltip(String(localized: "New Session") + " (⌘N)")
-                        .disabled((!vm.hasLoadedImages && vm.batchCompletionSummary == nil && vm.browserStore.rootFolder == nil && !vm.browserStore.isVirtualSelection) || vm.isProcessing || vm.isBatchRunning)
+                        .disabled(!vm.canStartNewSessionFromMenu)
                     } label: {
                         Text("Toolbar Open Folder")
                     }
@@ -1459,21 +1462,26 @@ struct ContentView: View {
     private var chevronSpacer: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 12, weight: .black))
-            .foregroundColor(.secondary.opacity(0.3))
+            .foregroundColor(Color.brightAmber.opacity(0.42))
             .padding(.top, 22)
             .padding(.horizontal, 8)
     }
 
     private var landingView: some View {
-        VStack(spacing: 38) {
+        let amberGold = Color.brightAmber
+        let subtleIndigo = Color(red: 0.48, green: 0.54, blue: 0.96)
+        let champagneGold = Color(red: 0.95, green: 0.78, blue: 0.42)
+        let warmBrass = Color(red: 0.90, green: 0.62, blue: 0.24)
+
+        return VStack(spacing: 34) {
             // Background visual (Ambient Aura & Welcome Icon)
             ZStack {
                 ZStack {
-                    // Outer ambient glow (アンバー ＆ ブルーの光彩)
+                    // Outer ambient glow (アンバー ＆ インディゴの控えめな光彩)
                     Circle()
                         .fill(
                             LinearGradient(
-                                colors: [Color.brightAmber.opacity(0.35), Color.brightBlue.opacity(0.12)],
+                                colors: [Color.brightAmber.opacity(0.35), subtleIndigo.opacity(0.10)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -1504,7 +1512,7 @@ struct ContentView: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 270, height: 270)
                             .clipShape(RoundedRectangle(cornerRadius: 62))
-                            .shadow(color: .black.opacity(0.40), radius: 28, x: 0, y: 16)
+                            .shadow(color: .black.opacity(0.45), radius: 28, x: 0, y: 16)
                             .scaleEffect(isHoveringWelcomeIcon ? 1.02 : 1.0)
                             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHoveringWelcomeIcon)
                     } else {
@@ -1524,90 +1532,104 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .onHover { isHoveringWelcomeIcon = $0 }
                 .customTooltip(
-                    (vm.workspaceMode == .convert2DTo3D
-                        ? String(localized: "Open 2D Photos...")
-                        : String(localized: "Open Stereo Photo...")) + " (⌘O)",
+                    String(localized: "Open Image or Video...") + " (⌘O)",
                     offsetY: 150
                 )
             }
             .padding(.top, 16)
 
-            VStack(spacing: 34) {
-                // サブタイトル
+            VStack(spacing: 30) {
+                // サブタイトル（セピア背景上で視認性を高めるダークグラデーション＋シャドウ）
                 Text(LocalizedStringKey("AI 19th-Century Stereoview Restoration & Spatial Rendering"))
-                    .font(.system(size: 18, weight: .medium, design: .rounded))
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundStyle(
                         LinearGradient(
-                            colors: [.white, .white.opacity(0.65)],
+                            colors: [.white, .white.opacity(0.86)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 60)
+                    .shadow(color: .black.opacity(0.82), radius: 10, x: 0, y: 2)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 10)
+                    .background(
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.black.opacity(0.28),
+                                        Color.black.opacity(0.54),
+                                        Color.black.opacity(0.28)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.brightAmber.opacity(0.24), lineWidth: 0.8)
+                            )
+                    )
+                    .padding(.horizontal, 40)
 
-                // クイックスタートガイドカード (Glass Recovery Card)
+                // 4 ステップ・ワークフロー図解カード（アクション起点は左サイドバー＋ドラッグ＆ドロップへ一本化）
                 HStack(alignment: .top, spacing: 0) {
-                    GuideItemButton(
+                    WelcomeStepItem(
                         icon: "folder.badge.plus",
-                        title: "Open Workspace Folder",
-                        desc: "Stereo Restore / 2D to 3D",
-                        color: .brightBlue
-                    ) {
-                        vm.openWorkspaceFolderPanel()
-                    }
+                        title: "Open Folder or Media",
+                        desc: "Stereo Restore / 2D Photos & Video",
+                        color: amberGold
+                    )
 
                     chevronSpacer
 
-                    GuideItemButton(
+                    WelcomeStepItem(
                         icon: "sparkles",
-                        title: "AI Spatial Alignment",
-                        desc: "7-DoF Rectification & Tone",
-                        color: .brightPink
-                    ) {
-                        selectInspectorTab(0)
-                    }
+                        title: "AI Alignment & 3D",
+                        desc: "7-DoF Rectify & AI Depth",
+                        color: subtleIndigo
+                    )
 
                     chevronSpacer
 
-                    GuideItemButton(
+                    WelcomeStepItem(
                         icon: "paintpalette.fill",
-                        title: "Hand-Tint & Mount",
-                        desc: "Archival Mount & Tinting",
-                        color: Color(red: 0.20, green: 0.85, blue: 0.98)
-                    ) {
-                        selectInspectorTab(1)
-                    }
+                        title: "Restore & Card Mount",
+                        desc: "Tone, Colorize & Archival Card",
+                        color: champagneGold
+                    )
 
                     chevronSpacer
 
-                    GuideItemButton(
+                    WelcomeStepItem(
                         icon: "square.and.arrow.up.fill",
-                        title: "Spatial Photo Export",
-                        desc: "Spatial Photo & 3D Card",
-                        color: .brightTeal
-                    ) {
-                        selectInspectorTab(4)
-                    }
+                        title: "Spatial Media Export",
+                        desc: "Spatial Photo, Video & 3D Card",
+                        color: warmBrass
+                    )
                 }
-                .padding(.vertical, 28)
+                .padding(.vertical, 26)
                 .padding(.horizontal, 24)
                 .background(
                     ZStack {
-                        // Glass background
+                        // Glass background (真鍮×漆黒トーン)
                         RoundedRectangle(cornerRadius: 24)
                             .fill(.ultraThinMaterial)
-                            .opacity(0.85)
+                            .opacity(0.86)
 
-                        // Subtle Metallic Border
+                        RoundedRectangle(cornerRadius: 24)
+                            .fill(Color.black.opacity(0.28))
+
+                        // Subtle Brass Metallic Border
                         RoundedRectangle(cornerRadius: 24)
                             .stroke(
                                 LinearGradient(
                                     colors: [
-                                        .white.opacity(0.45),
-                                        Color.brightBlue.opacity(0.25),
+                                        .white.opacity(0.32),
+                                        Color.brightAmber.opacity(0.34),
                                         .white.opacity(0.10),
-                                        Color.brightBlue.opacity(0.35)
+                                        Color.brightAmber.opacity(0.38)
                                     ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -1616,7 +1638,7 @@ struct ContentView: View {
                             )
                     }
                 )
-                .shadow(color: .black.opacity(0.30), radius: 30, x: 0, y: 20)
+                .shadow(color: .black.opacity(0.36), radius: 30, x: 0, y: 20)
             }
             .padding(.horizontal, 40)
 
@@ -1624,18 +1646,21 @@ struct ContentView: View {
             VStack(spacing: 6) {
                 Text(LocalizedStringKey("Drop a folder, image, video, .vstereo, or .vslib anywhere to begin"))
                     .appSystemFont(size: 12, weight: .medium)
-                    .foregroundColor(.white.opacity(0.75))
+                    .foregroundColor(.white.opacity(0.86))
+                    .shadow(color: .black.opacity(0.80), radius: 6, x: 0, y: 1)
 
-                Text(verbatim: "Supports SBS, L/R Pairs, Apple Spatial (HEIC), MPO, Stereoview Cards")
+                Text(verbatim: "Supports SBS, L/R Pairs, Apple Spatial (HEIC), MPO, Stereoview Cards, Realist, View-Master, 2D Video")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary.opacity(0.8))
+                    .foregroundColor(.white.opacity(0.68))
+                    .shadow(color: .black.opacity(0.80), radius: 6, x: 0, y: 1)
 
                 HStack(spacing: 8) {
                     Circle().fill(Color.palestineGreen).frame(width: 6, height: 6)
-                    Text(verbatim: "READY FOR STEREO RESTORATION")
+                    Text(verbatim: "READY FOR STEREO & 2D→3D")
                         .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.7))
+                        .foregroundColor(.white.opacity(0.66))
                         .kerning(1.0)
+                        .shadow(color: .black.opacity(0.80), radius: 6, x: 0, y: 1)
                 }
             }
         }
@@ -1649,8 +1674,16 @@ struct ContentView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
 
-                    // Darkening overlay for contrast
-                    Color.black.opacity(0.42)
+                    // Darkening gradient overlay for contrast while preserving sepia card details
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.36),
+                            Color.black.opacity(0.48),
+                            Color.black.opacity(0.58)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
                 .allowsHitTesting(false)
             }
@@ -1659,56 +1692,45 @@ struct ContentView: View {
         .clipped()
     }
 
-    // MARK: - Guide Item Button Component (SplatStereo Inheritance)
+    // MARK: - Welcome Workflow Step Component
 
-    private struct GuideItemButton: View {
+    private struct WelcomeStepItem: View {
         let icon: String
         let title: String
         let desc: String
         let color: Color
-        let action: () -> Void
-
-        @State private var isHovered = false
 
         var body: some View {
-            Button(action: action) {
-                VStack(spacing: 14) {
-                    ZStack {
-                        Circle()
-                            .fill(color.opacity(isHovered ? 0.22 : 0.12))
-                            .frame(width: 52, height: 52)
-                            .scaleEffect(isHovered ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHovered)
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(color.opacity(0.16))
+                        .frame(width: 52, height: 52)
+                        .overlay(
+                            Circle()
+                                .stroke(color.opacity(0.38), lineWidth: 1)
+                        )
 
-                        Image(systemName: icon)
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundColor(color)
-                            .shadow(color: color.opacity(isHovered ? 0.55 : 0.25), radius: isHovered ? 12 : 8, x: 0, y: isHovered ? 6 : 4)
-                            .scaleEffect(isHovered ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHovered)
-                    }
-
-                    VStack(spacing: 6) {
-                        Text(LocalizedStringKey(title))
-                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-
-                        Text(LocalizedStringKey(desc))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(isHovered ? .white : .secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(height: 32)
-                            .animation(.easeInOut(duration: 0.2), value: isHovered)
-                    }
+                    Image(systemName: icon)
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundColor(color)
+                        .shadow(color: color.opacity(0.32), radius: 8, x: 0, y: 4)
                 }
-                .frame(width: 140)
-                .contentShape(Rectangle())
+
+                VStack(spacing: 6) {
+                    Text(LocalizedStringKey(title))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+
+                    Text(LocalizedStringKey(desc))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.72))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(height: 32)
+                }
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isHovered = hovering
-            }
+            .frame(width: 144)
         }
     }
 

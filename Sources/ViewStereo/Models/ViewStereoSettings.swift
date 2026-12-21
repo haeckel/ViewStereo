@@ -53,9 +53,23 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
+    static let maxRecentWorkspaceFolderCount: Int = 10
+
     @Published var lastWorkspaceFolderPath: String? = UserDefaults.standard.string(forKey: "VS.lastWorkspaceFolderPath") {
         didSet {
             UserDefaults.standard.set(lastWorkspaceFolderPath, forKey: "VS.lastWorkspaceFolderPath")
+        }
+    }
+
+    @Published var lastStereoRestoreFolderPath: String? = UserDefaults.standard.string(forKey: "VS.lastStereoRestoreFolderPath") {
+        didSet {
+            UserDefaults.standard.set(lastStereoRestoreFolderPath, forKey: "VS.lastStereoRestoreFolderPath")
+        }
+    }
+
+    @Published var lastConvert2DTo3DFolderPath: String? = UserDefaults.standard.string(forKey: "VS.lastConvert2DTo3DFolderPath") {
+        didSet {
+            UserDefaults.standard.set(lastConvert2DTo3DFolderPath, forKey: "VS.lastConvert2DTo3DFolderPath")
         }
     }
 
@@ -78,6 +92,45 @@ final class ViewStereoSettings: ObservableObject {
 
     static func normalizedFolderKey(forPath path: String) -> String {
         URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path.precomposedStringWithCanonicalMapping
+    }
+
+    func lastWorkspaceFolderPath(for mode: ViewStereoWorkspaceMode) -> String? {
+        switch mode {
+        case .stereoRestore:
+            return lastStereoRestoreFolderPath
+        case .convert2DTo3D:
+            return lastConvert2DTo3DFolderPath
+        }
+    }
+
+    func setLastWorkspaceFolderPath(_ path: String?, for mode: ViewStereoWorkspaceMode) {
+        switch mode {
+        case .stereoRestore:
+            lastStereoRestoreFolderPath = path
+        case .convert2DTo3D:
+            lastConvert2DTo3DFolderPath = path
+        }
+    }
+
+    /// フォルダ選択シート（NSOpenPanel）の初期ディレクトリ URL を解決する
+    /// - モード指定あり: 該当モードの最終フォルダ（存在確認）→ 未記憶時のみ共通の最終フォルダへフォールバック
+    /// - モード指定なし: 共通の最終フォルダ（存在確認）
+    func preferredInitialFolderURL(
+        for mode: ViewStereoWorkspaceMode?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL? {
+        if let mode,
+           let modePath = lastWorkspaceFolderPath(for: mode),
+           !modePath.isEmpty,
+           fileExists(modePath) {
+            return URL(fileURLWithPath: modePath, isDirectory: true)
+        }
+        if let lastPath = lastWorkspaceFolderPath,
+           !lastPath.isEmpty,
+           fileExists(lastPath) {
+            return URL(fileURLWithPath: lastPath, isDirectory: true)
+        }
+        return nil
     }
 
     func savedWorkspaceMode(for url: URL) -> ViewStereoWorkspaceMode? {
@@ -113,12 +166,13 @@ final class ViewStereoSettings: ObservableObject {
             Self.normalizedFolderKey(forPath: $0) != Self.normalizedFolderKey(forPath: path)
         }
         list.insert(path, at: 0)
-        if list.count > 8 {
-            list = Array(list.prefix(8))
+        if list.count > Self.maxRecentWorkspaceFolderCount {
+            list = Array(list.prefix(Self.maxRecentWorkspaceFolderCount))
         }
         recentWorkspaceFolderPaths = list
         if let mode {
             setWorkspaceMode(mode, for: url)
+            setLastWorkspaceFolderPath(path, for: mode)
         }
     }
 
@@ -127,6 +181,12 @@ final class ViewStereoSettings: ObservableObject {
         let newKey = Self.normalizedFolderKey(forPath: newPath)
         if let last = lastWorkspaceFolderPath, Self.normalizedFolderKey(forPath: last) == oldKey {
             lastWorkspaceFolderPath = newPath
+        }
+        if let lastStereo = lastStereoRestoreFolderPath, Self.normalizedFolderKey(forPath: lastStereo) == oldKey {
+            lastStereoRestoreFolderPath = newPath
+        }
+        if let last2D3D = lastConvert2DTo3DFolderPath, Self.normalizedFolderKey(forPath: last2D3D) == oldKey {
+            lastConvert2DTo3DFolderPath = newPath
         }
         if recentWorkspaceFolderPaths.contains(where: { Self.normalizedFolderKey(forPath: $0) == oldKey }) {
             recentWorkspaceFolderPaths = recentWorkspaceFolderPaths.map {

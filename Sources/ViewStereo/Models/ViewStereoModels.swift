@@ -67,8 +67,55 @@ final class ViewStereoViewModel: ObservableObject {
         set { browserStore.itemStatuses = newValue }
     }
 
+    @Published private(set) var hasWorkspaceFolder: Bool = false
+
     @Published var hasHandledStartupWorkspacePrompt: Bool = false
     @Published var isShowingStartupFolderSheet: Bool = false
+
+    // MARK: - 上部バー表示・ファイルメニュー有効条件（単一真実ソース）
+
+    /// 上部 2 段目モードバーを表示すべきか（フォルダ未選択かつ画像・動画未ロードの初期状態では非表示）
+    var shouldShowTopWorkspaceModeBar: Bool {
+        hasWorkspaceFolder || hasLoadedImages || isVideoLoaded || leftURL != nil || isProcessing || isBatchRunning
+    }
+
+    var canStartNewSessionFromMenu: Bool {
+        (hasLoadedImages || isVideoLoaded || batchCompletionSummary != nil || hasWorkspaceFolder) && !isProcessing && !isBatchRunning
+    }
+
+    var canRunBatchExportFromMenu: Bool {
+        hasWorkspaceFolder && !isBatchRunning && !isProcessing
+    }
+
+    var canRunPreAnalyzeFromMenu: Bool {
+        hasWorkspaceFolder && !workspaceDefaultPipelineMode.isMonocular2DTo3D && !isBatchRunning && !isProcessing
+    }
+
+    var canSelectAllBrowserFilesFromMenu: Bool {
+        hasWorkspaceFolder && !isBatchRunning
+    }
+
+    var canDeselectAllBrowserNodesFromMenu: Bool {
+        hasWorkspaceFolder && !isBatchRunning
+    }
+
+    var canImportSidecarFromMenu: Bool {
+        workspaceRootFolder != nil && !browserStore.isVirtualSelection && !isBatchRunning && !isProcessing
+    }
+
+    var canSaveAdjustmentsFromMenu: Bool {
+        (hasLoadedImages || (workspaceRootFolder != nil && !browserStore.isVirtualSelection)) && !isBatchRunning
+    }
+
+    var canSendToStudioFromMenu: Bool {
+        hasLoadedImages && !isVideoLoaded && !isProcessing && !isBatchRunning
+    }
+
+    var fileMenuBatchExportTitle: String {
+        workspaceDefaultPipelineMode.isMonocular2DTo3D
+            ? String(localized: "Batch Export 2D→3D Menu")
+            : String(localized: "Batch Process Selection / Folder")
+    }
 
     // MARK: - 直交 2 軸モード状態（StudioSurfaceMode × StudioPipelineMode）
 
@@ -1351,7 +1398,9 @@ final class ViewStereoViewModel: ObservableObject {
         leftURL = nil
         rightURL = nil
         workspaceActiveItemID = nil
+        batchInputFolder = nil
         browserStore.clearFolder()
+        hasWorkspaceFolder = false
         isSingleSBSInput = false
         hasPreservedArch = false
         currentMountContext = nil
@@ -1809,6 +1858,16 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     private func setupBrowserSelectionPreviewBinding() {
+        Publishers.CombineLatest(browserStore.$rootFolder, browserStore.$isVirtualSelection)
+            .map { $0 != nil || $1 }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] hasFolder in
+                guard let self, self.hasWorkspaceFolder != hasFolder else { return }
+                self.hasWorkspaceFolder = hasFolder
+            }
+            .store(in: &browserPreviewCancellables)
+
         browserStore.$selectedNodeIDs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -1955,6 +2014,7 @@ final class ViewStereoViewModel: ObservableObject {
             outputFolder: batchOutputFolder,
             includeSubfolders: batchIncludeSubfolders
         )
+        hasWorkspaceFolder = true
         isShowingFileBrowser = true
         statusMessage = browserStore.displayTitle ?? "Selected Photos"
         if let firstItem = browserStore.rootNodes().compactMap(\.item).first {
@@ -5762,6 +5822,18 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
+    /// フォルダ選択シート（NSOpenPanel）のモード連動メッセージ文言
+    static func workspaceFolderPanelMessage(for initialMode: ViewStereoWorkspaceMode?) -> String {
+        switch initialMode {
+        case .stereoRestore:
+            return String(localized: "Select a folder for Stereo Restore (mode can be changed below).")
+        case .convert2DTo3D:
+            return String(localized: "Select a folder for 2D → 3D Conversion (mode can be changed below).")
+        case nil:
+            return String(localized: "Select a working folder and choose the processing mode.")
+        }
+    }
+
     func openWorkspaceFolderPanel(in window: NSWindow? = nil, initialMode: ViewStereoWorkspaceMode? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -5769,10 +5841,9 @@ final class ViewStereoViewModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.prompt = String(localized: "Open Workspace Folder")
-        panel.message = String(localized: "Select a working folder and choose the processing mode.")
-        if let lastPath = ViewStereoSettings.shared.lastWorkspaceFolderPath,
-           FileManager.default.fileExists(atPath: lastPath) {
-            panel.directoryURL = URL(fileURLWithPath: lastPath, isDirectory: true)
+        panel.message = Self.workspaceFolderPanelMessage(for: initialMode)
+        if let initialURL = ViewStereoSettings.shared.preferredInitialFolderURL(for: initialMode) {
+            panel.directoryURL = initialURL
         } else if let pics = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first {
             panel.directoryURL = pics
         }
@@ -5889,6 +5960,7 @@ final class ViewStereoViewModel: ObservableObject {
             outputFolder: outDir,
             includeSubfolders: batchIncludeSubfolders
         )
+        hasWorkspaceFolder = true
         if let notice = autoReconnectNotice {
             statusMessage = notice
         } else if !folderSettingsMap.isEmpty {
@@ -6173,6 +6245,7 @@ final class ViewStereoViewModel: ObservableObject {
         StudioModePersistence.saveWorkspaceMode(targetMode)
         if persistToActiveFolder, let activeRoot = workspaceRootFolder, !browserStore.isVirtualSelection {
             persistWorkspaceMode(targetMode.workspaceMode, for: activeRoot)
+            ViewStereoSettings.shared.setLastWorkspaceFolderPath(activeRoot.standardizedFileURL.path, for: targetMode.workspaceMode)
         }
 
         // monocular2DTo3D へ切り替えた時点でワークベンチが開いていれば自動でエディタへ降格

@@ -450,7 +450,7 @@
 "Batch Folder (%lld)" = "フォルダ全件を一括書出 (%lld件)";
 "Batch Selected (%lld)" = "選択項目を一括書出 (%lld件)";
 "Include Subfolders (Recursive)" = "サブフォルダを再帰的に含める";
-"Batch Process Selection / Folder" = "選択項目 / フォルダをバッチ処理";
+"Batch Process Selection / Folder" = "選択項目 / フォルダを一括書出";
 "No stereo images found in selection." = "選択範囲に対象のステレオ画像が見つかりませんでした。";
 "Quick Export" = "クイック書出";
 "Quick Export to Output Folder" = "出力フォルダへ即座に書き出す";
@@ -464,7 +464,7 @@
 "Verify Stereo Selection" = "選択項目をステレオ検証";
 "Verify Folder (%lld)" = "ステレオ検証 (%lld件)";
 "Verify Selected (%lld)" = "選択をステレオ検証 (%lld件)";
-"Verify Selected Stereo" = "選択項目をステレオ検証";
+"Verify Selected Stereo" = "選択項目を事前解析";
 "Check stereo alignment & warnings without exporting" = "書き出しを行わずにステレオ整準・異常チェックのみ実行";
 "Cancel Verify" = "検証を中止";
 "Verifying Stereo..." = "ステレオ検証中...";
@@ -725,3 +725,18 @@
 "Sidebar 2D3D Tip" = "ヒント: 一括書出は静止画が対象です（動画は編集画面の出力タブから個別に 3D 書き出しできます）";
 "Open Recent Folder" = "最近開いたフォルダ";
 "No Recent Folders" = "最近開いたフォルダはありません";
+
+/* UI Polish Step 4 (Welcome Screen, File Menu & Folder Sheet Alignment) */
+"Open Image or Video..." = "画像・動画を開く...";
+"Open Stereo Workbench..." = "Stereo ワークベンチを開く...";
+"Batch Export 2D→3D Menu" = "2D→3D 一括書出";
+"Select a folder for Stereo Restore (mode can be changed below)." = "Stereo復元する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
+"Select a folder for 2D → 3D Conversion (mode can be changed below)." = "2D → 3D 変換する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
+"Open Folder or Media" = "フォルダ・素材を開く";
+"Stereo Restore / 2D Photos & Video" = "Stereo復元 / 2D写真・動画";
+"AI Alignment & 3D" = "AI 整準・3D 変換";
+"7-DoF Rectify & AI Depth" = "7自由度整準・AI 深度推定";
+"Restore & Card Mount" = "退色復元・台紙設定";
+"Tone, Colorize & Archival Card" = "退色補正・AI 彩色・台紙生成";
+"Spatial Media Export" = "空間メディア書き出し";
+"Spatial Photo, Video & 3D Card" = "空間写真・空間ビデオ・3Dカード";

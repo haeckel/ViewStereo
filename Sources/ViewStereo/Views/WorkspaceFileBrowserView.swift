@@ -81,7 +81,7 @@ private struct BrowserHeaderView: View {
                 if store.rootFolder != nil && !settings.recentWorkspaceFolderPaths.isEmpty {
                     Menu {
                         Section(String(localized: "RECENT FOLDERS")) {
-                            ForEach(settings.recentWorkspaceFolderPaths.prefix(8), id: \.self) { path in
+                            ForEach(settings.recentWorkspaceFolderPaths.prefix(ViewStereoSettings.maxRecentWorkspaceFolderCount), id: \.self) { path in
                                 let url = URL(fileURLWithPath: path, isDirectory: true)
                                 let savedMode = settings.savedWorkspaceMode(forPath: path)
                                 let isCurrent = store.rootFolder.map {
@@ -349,11 +349,17 @@ private struct EmptyWorkspaceView: View {
     @ObservedObject private var settings = ViewStereoSettings.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            if settings.recentWorkspaceFolderPaths.isEmpty {
+                Spacer()
+            } else {
+                Spacer(minLength: 16)
+                    .frame(maxHeight: 40)
+            }
+
             VStack(spacing: 10) {
                 Image(systemName: "folder.badge.questionmark")
-                    .font(.system(size: 32))
+                    .font(.system(size: 30))
                     .foregroundColor(.brightAmber.opacity(0.85))
                 Text(LocalizedStringKey("Select or drop a working folder to browse stereoviews and batch process."))
                     .appSystemFont(size: 11.5)
@@ -383,63 +389,69 @@ private struct EmptyWorkspaceView: View {
 
             if !settings.recentWorkspaceFolderPaths.isEmpty {
                 Divider().opacity(0.25).padding(.horizontal, 12)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(LocalizedStringKey("RECENT FOLDERS"))
                         .appSystemFont(size: 10, weight: .bold)
                         .foregroundColor(.secondary)
                         .padding(.horizontal, 14)
 
-                    ForEach(settings.recentWorkspaceFolderPaths.prefix(5), id: \.self) { path in
-                        let url = URL(fileURLWithPath: path, isDirectory: true)
-                        let savedMode = settings.savedWorkspaceMode(forPath: path)
-                        let accent: Color = (savedMode == .convert2DTo3D) ? .brightBlue : .brightAmber
-                        let iconName: String = (savedMode == .convert2DTo3D)
-                            ? "cube.transparent.fill"
-                            : (savedMode == .stereoRestore ? "rectangle.split.2x1.fill" : "clock.arrow.circlepath")
-                        Button {
-                            if FileManager.default.fileExists(atPath: path) {
-                                vm.setWorkspaceRootFolder(url)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: iconName)
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(accent.opacity(0.9))
-                                Text(url.lastPathComponent)
-                                    .appSystemFont(size: 11.5, weight: .medium)
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                if let savedMode {
-                                    Text(LocalizedStringKey(savedMode.rawValue))
-                                        .appSystemFont(size: 9.5, weight: .semibold)
-                                        .foregroundColor(accent)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            Capsule()
-                                                .fill(accent.opacity(0.16))
-                                        )
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(accent.opacity(0.4), lineWidth: 0.7)
-                                        )
-                                        .fixedSize()
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(settings.recentWorkspaceFolderPaths.prefix(ViewStereoSettings.maxRecentWorkspaceFolderCount), id: \.self) { path in
+                                let url = URL(fileURLWithPath: path, isDirectory: true)
+                                let savedMode = settings.savedWorkspaceMode(forPath: path)
+                                let accent: Color = (savedMode == .convert2DTo3D) ? .brightBlue : .brightAmber
+                                let iconName: String = (savedMode == .convert2DTo3D)
+                                    ? "cube.transparent.fill"
+                                    : (savedMode == .stereoRestore ? "rectangle.split.2x1.fill" : "clock.arrow.circlepath")
+                                Button {
+                                    if FileManager.default.fileExists(atPath: path) {
+                                        vm.setWorkspaceRootFolder(url)
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: iconName)
+                                            .font(.system(size: 10))
+                                            .foregroundColor(accent.opacity(0.9))
+                                        Text(url.lastPathComponent)
+                                            .appSystemFont(size: 11.5, weight: .medium)
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 4)
+                                        if let savedMode {
+                                            Text(LocalizedStringKey(savedMode.rawValue))
+                                                .appSystemFont(size: 9, weight: .semibold)
+                                                .foregroundColor(accent)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    Capsule()
+                                                        .fill(accent.opacity(0.16))
+                                                )
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(accent.opacity(0.4), lineWidth: 0.7)
+                                                )
+                                                .fixedSize()
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 3.5)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .customTooltip(
+                                    savedMode.map { "\(path) (\(String(localized: String.LocalizationValue($0.rawValue))))" } ?? path
+                                )
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .customTooltip(
-                            savedMode.map { "\(path) (\(String(localized: String.LocalizationValue($0.rawValue))))" } ?? path
-                        )
+                        .padding(.bottom, 10)
                     }
+                    .frame(maxHeight: 290)
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
         }
     }
 }

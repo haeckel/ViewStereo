@@ -2522,4 +2522,198 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         vm.setWorkspaceRootFolder(folderUnrecorded)
         XCTAssertEqual(vm.workspaceMode, .stereoRestore)
     }
+
+    // MARK: - 17. 初期導線・モード別最終フォルダ記憶・ファイルメニュー有効条件検証
+
+    /// Stereo復元 / 2D→3D で最終フォルダ URL が別々に記憶され、未記憶時のみ共通履歴へフォールバックすること、
+    /// および最近開いたフォルダの上限（10件）とシート文言連動を検証
+    func testModeSpecificLastFolderMemoryAndRecentFolderLimit() throws {
+        let settings = ViewStereoSettings.shared
+        let prevLast = settings.lastWorkspaceFolderPath
+        let prevLastStereo = settings.lastStereoRestoreFolderPath
+        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
+        let prevRecent = settings.recentWorkspaceFolderPaths
+        let prevModes = settings.workspaceFolderModes
+        defer {
+            settings.lastWorkspaceFolderPath = prevLast
+            settings.lastStereoRestoreFolderPath = prevLastStereo
+            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
+            settings.recentWorkspaceFolderPaths = prevRecent
+            settings.workspaceFolderModes = prevModes
+        }
+
+        settings.lastWorkspaceFolderPath = nil
+        settings.lastStereoRestoreFolderPath = nil
+        settings.lastConvert2DTo3DFolderPath = nil
+        settings.recentWorkspaceFolderPaths = []
+        settings.workspaceFolderModes = [:]
+
+        let stereoDir = tempWorkspaceDir.appendingPathComponent("ModeMem_Stereo", isDirectory: true)
+        let dir2D3D = tempWorkspaceDir.appendingPathComponent("ModeMem_2D3D", isDirectory: true)
+        try FileManager.default.createDirectory(at: stereoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir2D3D, withIntermediateDirectories: true)
+
+        // 1. Stereo復元フォルダのみ記録 → 2D→3D は未記憶のため共通の前回フォルダへフォールバック
+        settings.recordWorkspaceFolder(stereoDir, mode: .stereoRestore)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: .stereoRestore)?.standardizedFileURL, stereoDir.standardizedFileURL)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, stereoDir.standardizedFileURL)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: nil)?.standardizedFileURL, stereoDir.standardizedFileURL)
+
+        // 2. 2D→3D フォルダも記録 → それぞれ別々の初期位置が返り、共通は直近の 2D→3D フォルダ
+        settings.recordWorkspaceFolder(dir2D3D, mode: .convert2DTo3D)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: .stereoRestore)?.standardizedFileURL, stereoDir.standardizedFileURL)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, dir2D3D.standardizedFileURL)
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: nil)?.standardizedFileURL, dir2D3D.standardizedFileURL)
+
+        // 3. 2D→3D 記憶フォルダが削除された場合は共通フォルダへフォールバック
+        try FileManager.default.removeItem(at: dir2D3D)
+        settings.lastWorkspaceFolderPath = stereoDir.standardizedFileURL.path
+        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, stereoDir.standardizedFileURL)
+
+        // 4. 最近開いたフォルダの保持上限（10 件）と最新順保持を検証
+        var createdDirs: [URL] = []
+        for idx in 1...12 {
+            let d = tempWorkspaceDir.appendingPathComponent(String(format: "RecentFolder_%02d", idx), isDirectory: true)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            createdDirs.append(d)
+            settings.recordWorkspaceFolder(d, mode: idx.isMultiple(of: 2) ? .convert2DTo3D : .stereoRestore)
+        }
+        XCTAssertEqual(ViewStereoSettings.maxRecentWorkspaceFolderCount, 10)
+        XCTAssertEqual(settings.recentWorkspaceFolderPaths.count, 10)
+        XCTAssertEqual(settings.recentWorkspaceFolderPaths.first, createdDirs[11].standardizedFileURL.path)
+        XCTAssertEqual(settings.recentWorkspaceFolderPaths.last, createdDirs[2].standardizedFileURL.path)
+
+        // 5. フォルダ選択シートのメッセージ文言がモード別に切り替わること
+        let msgStereo = ViewStereoViewModel.workspaceFolderPanelMessage(for: .stereoRestore)
+        let msg2D3D = ViewStereoViewModel.workspaceFolderPanelMessage(for: .convert2DTo3D)
+        let msgGeneric = ViewStereoViewModel.workspaceFolderPanelMessage(for: nil)
+        XCTAssertFalse(msgStereo.isEmpty)
+        XCTAssertFalse(msg2D3D.isEmpty)
+        XCTAssertFalse(msgGeneric.isEmpty)
+        XCTAssertNotEqual(msgStereo, msg2D3D)
+        XCTAssertNotEqual(msgStereo, msgGeneric)
+        XCTAssertNotEqual(msg2D3D, msgGeneric)
+    }
+
+    /// 初期状態・フォルダ選択後・2D→3D 切替後・画像ロード後・動画ロード後・リセット後の
+    /// 上部 2 段目モードバー表示条件およびファイルメニュー有効条件を検証
+    func testFileMenuEnablementAndTopModeBarVisibilityAcrossStates() async throws {
+        let settings = ViewStereoSettings.shared
+        let prevLast = settings.lastWorkspaceFolderPath
+        let prevLastStereo = settings.lastStereoRestoreFolderPath
+        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
+        let prevRecent = settings.recentWorkspaceFolderPaths
+        let prevModes = settings.workspaceFolderModes
+        defer {
+            settings.lastWorkspaceFolderPath = prevLast
+            settings.lastStereoRestoreFolderPath = prevLastStereo
+            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
+            settings.recentWorkspaceFolderPaths = prevRecent
+            settings.workspaceFolderModes = prevModes
+        }
+
+        let dummyFrame = makeMockDecodedFrame(r: 90, g: 110, b: 130, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "MockMenuEngine") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 2.0,
+                    naturalWidth: 320,
+                    naturalHeight: 180,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 60,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.stereoCardMode = .cropInner
+        vm.useCoreMLCardSegmentation = false
+        vm.autoAlignOnLoad = false
+
+        // 1. 初期状態（フォルダ未選択・画像/動画未ロード）
+        XCTAssertFalse(vm.hasWorkspaceFolder)
+        XCTAssertFalse(vm.shouldShowTopWorkspaceModeBar)
+        XCTAssertFalse(vm.canStartNewSessionFromMenu)
+        XCTAssertFalse(vm.canRunBatchExportFromMenu)
+        XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
+        XCTAssertFalse(vm.canSelectAllBrowserFilesFromMenu)
+        XCTAssertFalse(vm.canDeselectAllBrowserNodesFromMenu)
+        XCTAssertFalse(vm.canImportSidecarFromMenu)
+        XCTAssertFalse(vm.canSaveAdjustmentsFromMenu)
+        XCTAssertFalse(vm.canSendToStudioFromMenu)
+
+        // 2. 空の Stereo復元 フォルダを開く（画像未ロード）
+        let emptyFolder = tempWorkspaceDir.appendingPathComponent("MenuGate_EmptyStereo", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
+        vm.setWorkspaceRootFolder(emptyFolder, explicitWorkspaceMode: .stereoRestore)
+
+        XCTAssertTrue(vm.hasWorkspaceFolder)
+        XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
+        XCTAssertTrue(vm.canStartNewSessionFromMenu)
+        XCTAssertTrue(vm.canRunBatchExportFromMenu)
+        XCTAssertTrue(vm.canRunPreAnalyzeFromMenu)
+        XCTAssertTrue(vm.canSelectAllBrowserFilesFromMenu)
+        XCTAssertTrue(vm.canDeselectAllBrowserNodesFromMenu)
+        XCTAssertTrue(vm.canImportSidecarFromMenu)
+        XCTAssertTrue(vm.canSaveAdjustmentsFromMenu)
+        XCTAssertFalse(vm.canSendToStudioFromMenu)
+
+        let stereoBatchTitle = vm.fileMenuBatchExportTitle
+
+        // 3. 2D → 3D モードへ切り替え → 事前解析のみ無効化・一括書出タイトル切替
+        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
+        XCTAssertTrue(vm.canRunBatchExportFromMenu)
+        XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
+        XCTAssertNotEqual(vm.fileMenuBatchExportTitle, stereoBatchTitle)
+
+        // 4. Stereo復元 へ戻して静止画をロード → Send to Studio が有効化
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 73)
+        let stillURL = emptyFolder.appendingPathComponent("menu_gate_still.png")
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: stillURL)
+        vm.setSurfaceMode(.editor)
+        vm.loadSingleSBSImage(url: stillURL)
+        let loadedStill = await waitUntil { !vm.isProcessing && vm.hasLoadedImages && vm.leftURL == stillURL }
+        XCTAssertTrue(loadedStill)
+        XCTAssertTrue(vm.canSendToStudioFromMenu)
+        XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
+
+        // 5. 動画をロード → Send to Studio は動画非対象のため無効化
+        let videoURL = emptyFolder.appendingPathComponent("menu_gate_clip.mov")
+        vm.loadVideo(url: videoURL)
+        let loadedVideo = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.hasLoadedImages }
+        XCTAssertTrue(loadedVideo)
+        XCTAssertFalse(vm.canSendToStudioFromMenu)
+        XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
+
+        // 6. 新規セッションでリセット → 上部モードバー・ファイルメニューが初期状態へ戻る
+        vm.resetToInitialState()
+        XCTAssertFalse(vm.hasWorkspaceFolder)
+        XCTAssertFalse(vm.shouldShowTopWorkspaceModeBar)
+        XCTAssertFalse(vm.canStartNewSessionFromMenu)
+        XCTAssertFalse(vm.canRunBatchExportFromMenu)
+        XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
+        XCTAssertFalse(vm.canSelectAllBrowserFilesFromMenu)
+        XCTAssertFalse(vm.canDeselectAllBrowserNodesFromMenu)
+        XCTAssertFalse(vm.canImportSidecarFromMenu)
+        XCTAssertFalse(vm.canSaveAdjustmentsFromMenu)
+        XCTAssertFalse(vm.canSendToStudioFromMenu)
+    }
 }
