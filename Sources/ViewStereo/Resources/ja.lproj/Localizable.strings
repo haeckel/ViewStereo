@@ -742,7 +742,6 @@
 "Spatial Photo, Video & 3D Card" = "空間写真・空間ビデオ・3Dカード";
 
 /* UI Polish Step 5 (First-Launch Onboarding & Simplified Workflow) */
-"Try Single Media Button" = "まず 1 枚試す（画像・動画を開く…）";
 "Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "アイコンをクリック、またはフォルダ・画像・動画・.vstereo・.vslib をドロップして開始";
 "Library Tab Short" = "一覧";
 "Edit Tab Short" = "編集";

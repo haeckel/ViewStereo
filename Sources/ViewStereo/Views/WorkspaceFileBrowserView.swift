@@ -368,21 +368,6 @@ private struct EmptyWorkspaceView: View {
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(StereoTintedButtonStyle(accent: .brightPurple, compact: true, fullWidth: true))
-
-                Divider()
-                    .opacity(0.25)
-                    .padding(.vertical, 2)
-
-                Button {
-                    vm.openImagesPanel()
-                } label: {
-                    Label(LocalizedStringKey("Try Single Media Button"), systemImage: "photo.badge.plus")
-                        .appSystemFont(size: 11.5, weight: .semibold)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true, fullWidth: true))
-                .customTooltip(String(localized: "Open Image or Video...") + " (⌘O)")
             }
             .padding(.horizontal, 16)
 
