@@ -157,6 +157,7 @@ enum StereoBatchProcessor {
         let exportLayout: StereoExportLayout
         let exportImageFormat: StereoExportImageFormat
         let isSwapped: Bool
+        let isNegativeInverted: Bool
         let autoSwapPseudoscopic: Bool
         let saveReport: Bool
         let preferredDepthEngine: StudioDepthEngine
@@ -425,6 +426,7 @@ enum StereoBatchProcessor {
         itemCardCfg.preservedArchFromAI = preservedArch
 
         let resolvedOpts = resolveItemRestorationOptions(item: item, config: config)
+        let itemNegativeInverted = batchItemSetting?.isNegativeInverted ?? config.isNegativeInverted
 
         // A. 通常の 2D 写真と判定された場合
         if loaded.is2DPhoto {
@@ -482,6 +484,7 @@ enum StereoBatchProcessor {
                 frameStyle: config.frameStyle, cardConfig: itemCardCfg, mountContext: nil,
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
+                isNegativeInverted: itemNegativeInverted,
                 saveReport: config.saveReport, alignmentOutput: nil
             )
             return savedOK
@@ -554,6 +557,7 @@ enum StereoBatchProcessor {
                 frameStyle: config.frameStyle, cardConfig: cardCfg, mountContext: mountCtx,
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
+                isNegativeInverted: itemNegativeInverted,
                 saveReport: config.saveReport, alignmentOutput: nil
             )
             return savedOK
@@ -615,6 +619,7 @@ enum StereoBatchProcessor {
                     frameStyle: config.frameStyle, cardConfig: itemCardCfg, mountContext: mountCtx,
                     restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                     removeRedStamp: resolvedOpts.removeStamp,
+                    isNegativeInverted: itemNegativeInverted,
                     saveReport: config.saveReport
                 )
                 return savedOK

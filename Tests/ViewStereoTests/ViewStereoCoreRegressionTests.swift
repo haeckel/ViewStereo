@@ -2683,20 +2683,28 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
         XCTAssertNotEqual(vm.fileMenuBatchExportTitle, stereoBatchTitle)
 
-        // 4. Stereo復元 へ戻して静止画をロード → Send to Studio が有効化
+        // 4. 静止画入りフォルダを開いて静止画をロード → Send to Studio が有効化
         vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        let mediaFolder = tempWorkspaceDir.appendingPathComponent("MenuGate_MediaStereo", isDirectory: true)
+        try FileManager.default.createDirectory(at: mediaFolder, withIntermediateDirectories: true)
         let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 73)
-        let stillURL = emptyFolder.appendingPathComponent("menu_gate_still.png")
+        let stillURL = mediaFolder.appendingPathComponent("menu_gate_still.png")
         try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: stillURL)
+        vm.setWorkspaceRootFolder(mediaFolder, explicitWorkspaceMode: .stereoRestore)
+        let scannedMedia = await waitUntil(timeoutSeconds: 5.0) { !vm.browserStore.isScanning && !vm.browserStore.rootNodes().isEmpty }
+        XCTAssertTrue(scannedMedia)
+        vm.browserStore.updateSelection([])
         vm.setSurfaceMode(.editor)
         vm.loadSingleSBSImage(url: stillURL)
-        let loadedStill = await waitUntil { !vm.isProcessing && vm.hasLoadedImages && vm.leftURL == stillURL }
+        let loadedStill = await waitUntil(timeoutSeconds: 5.0) {
+            !vm.isProcessing && vm.hasLoadedImages && vm.leftURL?.lastPathComponent == stillURL.lastPathComponent
+        }
         XCTAssertTrue(loadedStill)
         XCTAssertTrue(vm.canSendToStudioFromMenu)
         XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
 
         // 5. 動画をロード → Send to Studio は動画非対象のため無効化
-        let videoURL = emptyFolder.appendingPathComponent("menu_gate_clip.mov")
+        let videoURL = mediaFolder.appendingPathComponent("menu_gate_clip.mov")
         vm.loadVideo(url: videoURL)
         let loadedVideo = await waitUntil(timeoutSeconds: 5.0) { vm.isVideoLoaded && vm.hasLoadedImages }
         XCTAssertTrue(loadedVideo)
@@ -2715,5 +2723,237 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(vm.canImportSidecarFromMenu)
         XCTAssertFalse(vm.canSaveAdjustmentsFromMenu)
         XCTAssertFalse(vm.canSendToStudioFromMenu)
+    }
+
+    // MARK: - 18. 静止画書き出し・バッチ・配信の isNegativeInverted 反映検証（台紙枠・文字非反転保証）
+
+    /// 単体書き出し（SBS / Separate L&R / StereoView台紙）・バッチ書き出し・Spatial Delivery で
+    /// isNegativeInverted が反映され、StereoView 台紙リマウント時は写真部分のみ反転して台紙枠・文字は反転しないことを検証
+    func testNegativeInvertStillExportAndStereoviewCardPreservesMountAndText() async throws {
+        let w = 120, h = 120
+        var leftRGB = [UInt8](repeating: 0, count: w * h * 3)
+        var rightRGB = [UInt8](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            leftRGB[i * 3] = 24; leftRGB[i * 3 + 1] = 44; leftRGB[i * 3 + 2] = 64
+            rightRGB[i * 3] = 36; rightRGB[i * 3 + 1] = 56; rightRGB[i * 3 + 2] = 76
+        }
+
+        // 1. SBS PNG 単体書き出し
+        let sbsNormalURL = tempWorkspaceDir.appendingPathComponent("neg_sbs_normal.png")
+        let sbsInvURL = tempWorkspaceDir.appendingPathComponent("neg_sbs_inv.png")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            style: .off, layout: .sbs, imageFormat: .png, isSwapped: false,
+            isNegativeInverted: false, to: sbsNormalURL
+        ))
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            style: .off, layout: .sbs, imageFormat: .png, isSwapped: false,
+            isNegativeInverted: true, to: sbsInvURL
+        ))
+
+        let normSBS = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: sbsNormalURL))
+        let invSBS = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: sbsInvURL))
+        let samplePixel: (([UInt8], Int, Int), Int, Int) -> (Int, Int, Int) = { img, x, y in
+            let idx = (y * img.1 + x) * 3
+            return (Int(img.0[idx]), Int(img.0[idx + 1]), Int(img.0[idx + 2]))
+        }
+        let pNormL = samplePixel(normSBS, w / 2, h / 2)
+        let pInvL = samplePixel(invSBS, w / 2, h / 2)
+        let pInvR = samplePixel(invSBS, w + w / 2, h / 2)
+        XCTAssertEqual(pNormL.0, 24, accuracy: 2)
+        XCTAssertEqual(pInvL.0, 231, accuracy: 2)
+        XCTAssertEqual(pInvL.1, 211, accuracy: 2)
+        XCTAssertEqual(pInvL.2, 191, accuracy: 2)
+        XCTAssertEqual(pInvR.0, 219, accuracy: 2)
+
+        // 2. Separate L/R PNG 書き出し
+        let sepL = tempWorkspaceDir.appendingPathComponent("neg_sep_L.png")
+        let sepR = tempWorkspaceDir.appendingPathComponent("neg_sep_R.png")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSeparateLR(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            style: .off, imageFormat: .png,
+            isNegativeInverted: true, outL: sepL, outR: sepR
+        ))
+        let loadedSepL = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: sepL))
+        let loadedSepR = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: sepR))
+        XCTAssertEqual(samplePixel(loadedSepL, w / 2, h / 2).0, 231, accuracy: 2)
+        XCTAssertEqual(samplePixel(loadedSepR, w / 2, h / 2).0, 219, accuracy: 2)
+
+        // 3. StereoView 台紙リマウント PNG 書き出し（写真部分のみ反転、台紙枠・文字は完全非反転）
+        var cardCfg = StereoCardMountConfig()
+        cardCfg.preset = .classicBuff
+        cardCfg.textMode = .manualTypeset
+        cardCfg.bottomCaption = "1898 Glass Plate Negative Test"
+        cardCfg.leftMarginText = "StereoStudio Archive"
+        cardCfg.rightMarginText = "Tokyo Japan"
+
+        let cardNormalURL = tempWorkspaceDir.appendingPathComponent("neg_card_normal.png")
+        let cardInvURL = tempWorkspaceDir.appendingPathComponent("neg_card_inv.png")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            style: .off, layout: .stereoviewCard, imageFormat: .png, isSwapped: false,
+            cardConfig: cardCfg, isNegativeInverted: false, to: cardNormalURL
+        ))
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            style: .off, layout: .stereoviewCard, imageFormat: .png, isSwapped: false,
+            cardConfig: cardCfg, isNegativeInverted: true, to: cardInvURL
+        ))
+
+        let normCard = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: cardNormalURL))
+        let invCard = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: cardInvURL))
+        XCTAssertEqual(normCard.1, invCard.1)
+        XCTAssertEqual(normCard.2, invCard.2)
+
+        // 3a. 左右写真の中心画素は反転されていること（暗 → 明）
+        let cardLeftPhotoNorm = samplePixel(normCard, Int(Double(normCard.1) * 0.28), normCard.2 / 2)
+        let cardLeftPhotoInv = samplePixel(invCard, Int(Double(invCard.1) * 0.28), invCard.2 / 2)
+        let cardRightPhotoNorm = samplePixel(normCard, Int(Double(normCard.1) * 0.72), normCard.2 / 2)
+        let cardRightPhotoInv = samplePixel(invCard, Int(Double(invCard.1) * 0.72), invCard.2 / 2)
+        XCTAssertLessThan(cardLeftPhotoNorm.0, 50)
+        XCTAssertGreaterThan(cardLeftPhotoInv.0, 210)
+        XCTAssertLessThan(cardRightPhotoNorm.0, 60)
+        XCTAssertGreaterThan(cardRightPhotoInv.0, 200)
+
+        // 3b. 台紙4辺（上 2.0%・下 8.5% キャプション帯・左 6.0%・右 6.0% 余白文字帯）は 1 ピクセルも反転せず完全一致すること
+        // （Keystone 7"x3.5" 物理規格: top=2.7%, bottom=9.86%, left/right=7.0%）
+        let topBandMaxY = max(1, Int(Double(normCard.2) * 0.02))
+        let bottomBandStartY = Int(Double(normCard.2) * 0.915)
+        let leftBandMaxX = max(1, Int(Double(normCard.1) * 0.06))
+        let rightBandStartX = Int(Double(normCard.1) * 0.94)
+        var mountAndCaptionDiffCount = 0
+        for y in 0..<normCard.2 {
+            let inVerticalMargin = (y < topBandMaxY) || (y >= bottomBandStartY)
+            for x in 0..<normCard.1 {
+                let inHorizontalMargin = (x < leftBandMaxX) || (x >= rightBandStartX)
+                guard inVerticalMargin || inHorizontalMargin else { continue }
+                let idx = (y * normCard.1 + x) * 3
+                if normCard.0[idx] != invCard.0[idx]
+                    || normCard.0[idx + 1] != invCard.0[idx + 1]
+                    || normCard.0[idx + 2] != invCard.0[idx + 2] {
+                    mountAndCaptionDiffCount += 1
+                }
+            }
+        }
+        XCTAssertEqual(mountAndCaptionDiffCount, 0, "台紙枠および上下左右キャプション領域はネガ反転の影響を受けてはならない")
+
+        // 4. バッチ書き出し（saveBatchRGBPair）＆ Spatial Delivery（exportSingleDeliveryItems）
+        let batchOutDir = tempWorkspaceDir.appendingPathComponent("neg_batch_out", isDirectory: true)
+        try FileManager.default.createDirectory(at: batchOutDir, withIntermediateDirectories: true)
+        let dummyItem = StereoBatchItem(
+            baseName: "plate01", displayLabel: "plate01", leftURL: sbsNormalURL, rightURL: nil
+        )
+        XCTAssertTrue(StereoExportCoordinator.saveBatchRGBPair(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            baseName: "plate01", item: dummyItem, srcWidth: w, srcHeight: h,
+            outDir: batchOutDir, layout: .stereoviewCard, imageFormat: .png,
+            isSwapped: false, frameStyle: .off, cardConfig: cardCfg,
+            isNegativeInverted: true, saveReport: false
+        ))
+        let batchCardURL = batchOutDir.appendingPathComponent("plate01_Card.png")
+        let batchCard = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: batchCardURL))
+        XCTAssertGreaterThan(samplePixel(batchCard, Int(Double(batchCard.1) * 0.28), batchCard.2 / 2).0, 210)
+        XCTAssertEqual(samplePixel(batchCard, batchCard.1 / 2, bottomBandStartY + 2).0,
+                       samplePixel(normCard, normCard.1 / 2, bottomBandStartY + 2).0)
+
+        let deliveryItems = try await StereoExportCoordinator.exportSingleDeliveryItems(
+            left: leftRGB, right: rightRGB, width: w, height: h,
+            baseName: "delivery_neg", style: .off, layout: .sbs, imageFormat: .png,
+            isSwapped: false, cardConfig: cardCfg, mountContext: nil, cardAlphaMask: nil,
+            restorationOptions: VintageRestorationOptions(),
+            detailOptions: StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60),
+            colorOptions: StereoColorizationOptions(),
+            removeRedStamp: false,
+            isNegativeInverted: true
+        )
+        defer {
+            for item in deliveryItems {
+                try? FileManager.default.removeItem(at: item.url)
+            }
+        }
+        let deliveryURL = try XCTUnwrap(deliveryItems.first?.url)
+        let deliveryImg = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: deliveryURL))
+        XCTAssertEqual(samplePixel(deliveryImg, w / 2, h / 2).0, 231, accuracy: 2)
+    }
+
+    /// ViewStereoViewModel の quickExportToWorkspaceOutput とフォルダ一括書き出し（アイテム別 isNegativeInverted 設定）
+    /// がネガ反転を正しく反映して書き出すことを検証
+    func testQuickExportAndBatchRespectItemNegativeInvertedSetting() async throws {
+        let workDir = tempWorkspaceDir.appendingPathComponent("NegQuickAndBatch", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+        // テクスチャ付き暗い合成 SBS 画像を 2 枚生成（特徴点整準が成立するようコントラストパターン入り）
+        func makeDarkTexturedSBS(eyeW: Int, eyeH: Int, seed: Int) -> ([UInt8], Int, Int) {
+            let base = makeSyntheticSBSStereoRGB(eyeWidth: eyeW, eyeHeight: eyeH, disparityPx: 4, seed: seed)
+            // 全体輝度を 0〜70 程度の暗いネガ想定レンジに圧縮
+            var dark = [UInt8](repeating: 0, count: base.rgb.count)
+            for i in 0..<base.rgb.count {
+                dark[i] = UInt8(Int(base.rgb[i]) / 4)
+            }
+            return (dark, base.width, base.height)
+        }
+
+        let imgA = makeDarkTexturedSBS(eyeW: 160, eyeH: 120, seed: 81)
+        let imgB = makeDarkTexturedSBS(eyeW: 160, eyeH: 120, seed: 82)
+        let urlA = workDir.appendingPathComponent("plate_A.png")
+        let urlB = workDir.appendingPathComponent("plate_B.png")
+        try writePNG(rgb: imgA.0, width: imgA.1, height: imgA.2, to: urlA)
+        try writePNG(rgb: imgB.0, width: imgB.1, height: imgB.2, to: urlB)
+
+        let meanLuma: ([UInt8]) -> Double = { rgb in
+            guard !rgb.isEmpty else { return 0 }
+            var sum: Double = 0
+            for v in rgb { sum += Double(v) }
+            return sum / Double(rgb.count)
+        }
+
+        // 1. quickExportToWorkspaceOutput（isNegativeInverted = true）
+        let quickOut = workDir.appendingPathComponent("QuickOut", isDirectory: true)
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.exportLayout = .sbs
+        vm.exportImageFormat = .png
+        vm.frameStyle = .off
+        vm.loadSingleSBSImage(url: urlA)
+        let loadedA = await waitUntil { !vm.isProcessing && vm.hasLoadedImages && vm.leftURL == urlA }
+        XCTAssertTrue(loadedA)
+
+        vm.isNegativeInverted = true
+        vm.quickExportToWorkspaceOutput(outputDirectoryOverride: quickOut)
+        let quickDone = await waitUntil(timeoutSeconds: 5.0) { !vm.isProcessing && FileManager.default.fileExists(atPath: quickOut.appendingPathComponent("plate_A_SBS.png").path) }
+        XCTAssertTrue(quickDone)
+        let quickImg = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: quickOut.appendingPathComponent("plate_A_SBS.png")))
+        XCTAssertGreaterThan(meanLuma(quickImg.0), 180.0, "quickExport の出力はネガ反転されて明るくならなければならない")
+
+        // 2. フォルダ一括書き出し（plate_A のみ FolderItemSettings.isNegativeInverted = true、plate_B は false）
+        let batchOut = workDir.appendingPathComponent("BatchOut", isDirectory: true)
+        vm.isNegativeInverted = false
+        var settingA = vm.snapshotCurrentItemSettings()
+        settingA.isNegativeInverted = true
+        var settingB = vm.snapshotCurrentItemSettings()
+        settingB.isNegativeInverted = false
+        vm.setWorkspaceRootFolder(workDir, explicitWorkspaceMode: .stereoRestore)
+        vm.folderSettingsMap = [
+            "plate_A.png": settingA,
+            "plate_B.png": settingB
+        ]
+        let items = [
+            StereoBatchItem(baseName: "plate_A", displayLabel: "plate_A", leftURL: urlA, rightURL: nil),
+            StereoBatchItem(baseName: "plate_B", displayLabel: "plate_B", leftURL: urlB, rightURL: nil)
+        ]
+        vm.startBatchProcessing(
+            inputDir: workDir,
+            itemsOverride: items,
+            verifyOnly: false,
+            outputDirectoryOverride: batchOut,
+            suppressCompletionUI: true
+        )
+        let batchDone = await waitUntil(timeoutSeconds: 10.0) { !vm.isBatchRunning }
+        XCTAssertTrue(batchDone)
+
+        let batchA = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: batchOut.appendingPathComponent("plate_A_SBS.png")))
+        let batchB = try XCTUnwrap(StereoImageIO.loadNormalizedRGB(url: batchOut.appendingPathComponent("plate_B_SBS.png")))
+        XCTAssertGreaterThan(meanLuma(batchA.0), 180.0, "個別設定 isNegativeInverted=true の plate_A は反転出力されること")
+        XCTAssertLessThan(meanLuma(batchB.0), 90.0, "個別設定 isNegativeInverted=false の plate_B は非反転出力されること")
     }
 }

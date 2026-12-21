@@ -212,7 +212,8 @@ enum StereoExportCoordinator {
         restorationOptions: VintageRestorationOptions,
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions,
-        removeRedStamp: Bool
+        removeRedStamp: Bool,
+        isNegativeInverted: Bool = false
     ) async throws -> [SpatialDeliveryItem] {
         if layout == .separateLR {
             let ext = imageFormat.fileExtension
@@ -230,6 +231,7 @@ enum StereoExportCoordinator {
                     detailOptions: detailOptions,
                     colorOptions: colorOptions,
                     removeRedStamp: removeRedStamp,
+                    isNegativeInverted: isNegativeInverted,
                     outL: outL,
                     outR: outR
                 )
@@ -268,6 +270,7 @@ enum StereoExportCoordinator {
                 detailOptions: detailOptions,
                 colorOptions: colorOptions,
                 removeRedStamp: removeRedStamp,
+                isNegativeInverted: isNegativeInverted,
                 to: tempURL
             )
         }.value
@@ -497,6 +500,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        isNegativeInverted: Bool = false,
         saveReport: Bool
     ) -> Bool {
         saveBatchRGBPair(
@@ -519,6 +523,7 @@ enum StereoExportCoordinator {
             detailOptions: detailOptions,
             colorOptions: colorOptions,
             removeRedStamp: removeRedStamp,
+            isNegativeInverted: isNegativeInverted,
             saveReport: saveReport,
             alignmentOutput: out
         )
@@ -544,15 +549,22 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        isNegativeInverted: Bool = false,
         saveReport: Bool,
         alignmentOutput out: StereoAlignmentEngine.Output? = nil
     ) -> Bool {
         let ext = imageFormat.fileExtension
+        var preL = left
+        var preR = right
+        if isNegativeInverted {
+            StereoImageComposer.invertNegativeRGB(&preL)
+            StereoImageComposer.invertNegativeRGB(&preR)
+        }
         let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp)
-            ? (left: left, right: right)
+            ? (left: preL, right: preR)
             : StereoVintageRestorationEngine.applyVintagePipeline(
-                left: left,
-                right: right,
+                left: preL,
+                right: preR,
                 width: w,
                 height: h,
                 toneOptions: restorationOptions,

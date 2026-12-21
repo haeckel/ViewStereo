@@ -5432,6 +5432,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
 
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let title = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Handoff"
         let shiftX = windowShiftX
         let isDepthSynth = stereoReconstructionMode.isDepthSynthesized
@@ -5448,14 +5449,18 @@ final class ViewStereoViewModel: ObservableObject {
                 statusMessage = String(localized: "Handoff failed: No active image.")
                 return
             }
-            let primaryRGB = swapped ? rRaw : lRaw
+            var primaryRGB = swapped ? rRaw : lRaw
+            if negInverted {
+                StereoImageComposer.invertNegativeRGB(&primaryRGB)
+            }
             let w = activeWidth
             let h = activeHeight
+            let sendRGB = primaryRGB
 
             let result: Result<(id: String, directoryURL: URL), Error> = await Task.detached(priority: .userInitiated) {
                 do {
                     let written = try StereoExportCoordinator.writeStudioHandoffPackage(
-                        primaryRGB: primaryRGB,
+                        primaryRGB: sendRGB,
                         width: w,
                         height: h,
                         title: title,
@@ -5492,6 +5497,7 @@ final class ViewStereoViewModel: ObservableObject {
         let imgFormat = exportImageFormat
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = makeCardMountConfig()
         let mountCtx = currentMountContext
         let restOpts = isRestorationEnabled ? buildPendingVintageRestorationOptions() : VintageRestorationOptions()
@@ -5535,6 +5541,7 @@ final class ViewStereoViewModel: ObservableObject {
                             detailOptions: detailOpts,
                             colorOptions: colorOpts,
                             removeRedStamp: removeStamp,
+                            isNegativeInverted: negInverted,
                             outL: outL, outR: outR
                         )
                     }.value
@@ -5579,6 +5586,7 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        isNegativeInverted: negInverted,
                         to: url
                     )
                 }.value
@@ -5621,14 +5629,16 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     /// 作業フォルダ内の出力先（ViewStereo_Output）へダイアログなしで即座に書き出す
-    func quickExportToWorkspaceOutput() {
+    func quickExportToWorkspaceOutput(outputDirectoryOverride: URL? = nil) {
         if isVideoLoaded {
             exportVideo(toQuickOutput: true)
             return
         }
         guard hasLoadedImages, !isProcessing, !isBatchRunning else { return }
         let baseDir: URL
-        if let out = batchOutputFolder, !isTemporaryLocation(out) {
+        if let overrideDir = outputDirectoryOverride {
+            baseDir = overrideDir
+        } else if let out = batchOutputFolder, !isTemporaryLocation(out) {
             baseDir = out
         } else if browserStore.isVirtualSelection || leftURL.map(isTemporaryLocation) == true {
             guard let chosen = promptOutputFolderForSelection() else {
@@ -5656,6 +5666,7 @@ final class ViewStereoViewModel: ObservableObject {
         let imgFormat = exportImageFormat
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = makeCardMountConfig()
         let mountCtx = currentMountContext
         let restOpts = isRestorationEnabled ? buildPendingVintageRestorationOptions() : VintageRestorationOptions()
@@ -5694,6 +5705,7 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        isNegativeInverted: negInverted,
                         outL: outL, outR: outR
                     )
                 }.value
@@ -5712,6 +5724,7 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        isNegativeInverted: negInverted,
                         to: outURL
                     )
                 }.value
@@ -5759,6 +5772,7 @@ final class ViewStereoViewModel: ObservableObject {
         let imgFormat = exportImageFormat
         let style = frameStyle
         let swapped = isSwapped
+        let negInverted = isNegativeInverted
         let cardCfg = makeCardMountConfig()
         let mountCtx = currentMountContext
         let restOpts = isRestorationEnabled ? buildPendingVintageRestorationOptions() : VintageRestorationOptions()
@@ -5796,7 +5810,8 @@ final class ViewStereoViewModel: ObservableObject {
             restorationOptions: restOpts,
             detailOptions: detailOpts,
             colorOptions: colorOpts,
-            removeRedStamp: removeStamp
+            removeRedStamp: removeStamp,
+            isNegativeInverted: negInverted
         )
     }
 
@@ -6811,6 +6826,7 @@ final class ViewStereoViewModel: ObservableObject {
             exportLayout: exportLayout,
             exportImageFormat: exportImageFormat,
             isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
             autoSwapPseudoscopic: ViewStereoSettings.shared.autoSwapPseudoscopic,
             saveReport: batchSaveReport,
             preferredDepthEngine: ViewStereoSettings.shared.preferredDepthEngine,
