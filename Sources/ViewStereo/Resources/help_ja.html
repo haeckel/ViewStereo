@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.3.3)</title>
+<title>ViewStereo クイックリファレンス (v0.3.9)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.3.3</span>
+        <span class="ver-pill">v0.3.9</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -759,6 +759,40 @@
           </tbody>
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
+      </div>
+    </section>
+
+    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.3.9) -->
+    <section id="recent" data-section>
+      <h2><span class="sec-tag">v0.3.5–0.3.9</span> スライドショー・各種マウント対応・2D→3D 高品質化</h2>
+      <div class="card" data-searchable>
+        <table>
+          <thead>
+            <tr><th>機能</th><th>概要・操作ポイント</th></tr>
+          </thead>
+          <tbody>
+            <tr data-searchable>
+              <td><strong>ステレオスライドショー</strong></td>
+              <td>フルスクリーンおよび外部ディスプレイ／3D TV 出力に対応。出力先ディスプレイ、再生対象（ワークスペース全体／選択のみ）、切替間隔、立体視方式、SBS フィット方式（標準 SBS / Full-SBS 左右独立 / Half-SBS 3D TV 50%）、物理偏光インターレース、トランジション（黒挟みフェード / カット / 短クロスフェード）を設定可能。外部出力中はメインブラウザ選択と連動してスライドが切り替わります。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>View-Master リール展開</strong></td>
+              <td>スキャンした View-Master リールを左ブラウザ上で「親コンテナ＋7子シーン」として自動展開。リール単位の手動オーバーライド（裏表反転・Scene 1 シフト・誤検出解除・微調整）の永続保存およびマルチリールスキャンに対応。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Stereo Realist スライド</strong></td>
+              <td>黒枠・白紙枠の 35mm Stereo Realist スライドマウント（パンチ穴・反射含む）を自動検出し、左右チップ領域を正確に抽出します。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>2D→3D 高品質化</strong></td>
+              <td>前方 Z バッファ DIBR・LaMa AI クリーンプレート背景補完（静止画で既定有効）・自動境界クロップ（画面端の引き伸ばし除去）により、ゴーストや背景破綻を低減します。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>新フォーマット &amp; フォルダ別モード記憶</strong></td>
+              <td>HEIF / AVIF / JPEG XL の読み込みに対応。「最近使ったフォルダ」切替時にフォルダごとの処理モード（Stereo復元 / 2D→3D）を自動で復元します。</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 

@@ -17,6 +17,19 @@ Designed as the archival restoration and geometric alignment companion to **Spla
 
 ## 🚀 Key Features
 
+### 🥽 v0.3.9 New: 14-Module Core Architecture & Per-Folder Processing Mode
+- **コアアーキテクチャの全面モジュール刷新**: アライメント（`StereoAlignmentEngine`）・ステレオ窓最適化（`StereoWindowOptimizer`）・ヴィンテージ修復（`StereoVintageRestorationEngine`）・動画再生（`StereoVideoPlaybackCoordinator`）・バッチ処理（`StereoBatchProcessor`）・書き出し（`StereoExportCoordinator`）・永続化（`StereoPersistenceCoordinator`）・メディア読込（`StereoMediaIngestor`）など14の独立モジュールへ再設計し、全62件の自動テスト（コア回帰テスト37件含む）を整備。
+- **2D→3D UI 洗練 & フォルダ別処理モード記憶**: 2D→3D 写真／動画 UI と動画フォールバック保護を強化し、「最近使ったフォルダ」切替時にフォルダごとの処理モード（Stereo復元 / 2D→3D）を永続化・自動復元。
+
+### 🥽 v0.3.5–v0.3.8 Highlights: Slideshow, View-Master Reels, Stereo Realist & LaMa Clean-Plate DIBR
+- **ステレオスライドショー (`SlideshowController`)**: フルスクリーン＆外部ディスプレイ／3D TV 出力（Full-SBS / Half-SBS / 物理偏光インターレース・トランジション・シャッフル＆プリフェッチ・ブラウザ連動切替）を新搭載。
+- **View-Master リール展開 & Stereo Realist スライド対応**: View-Master リールを「親コンテナ＋7子シーン」として展開し、リール単位の手動オーバーライド永続化・マルチリールスキャンに対応。黒枠・白紙枠の 35mm Stereo Realist スライドマウント専用検出器（`StereoRealistSlideDetector`）も搭載。
+- **LaMa AI クリーンプレート補完 & 前方 Z バッファ DIBR**: 最新の `StereoStudioCore` と連携し、2D→3D 変換時のゴースト・オクルージョン破綻および画面端引き伸ばし（`autoCropBorders`）を大幅に軽減。HEIF / AVIF / JPEG XL 読み込みおよびカスタムホバーツールチップにも対応。
+
+### 🥽 v0.3.0–v0.3.4 Highlights: Curved Mount Dewarp, Centralized Library & Card Tilt
+- **湾曲マウント・経年反りの非破壊平面化 (`StereoWorkbenchPipelineModel`)**: 湾曲台紙（Curved Mount）および短辺湾曲（Aging Warp）を 3D 円筒面等弧長モデルで非破壊展開し、カード傾き補正（Card Tilt）にも対応。
+- **集中ライブラリ管理 (`.vslib`) & ZIP バックアップ**: フォルダハッシュ単位で設定とプレビューキャッシュを一元管理し、ZIP バックアップ／復元およびアプリ内ヘルプ（日英）を搭載。
+
 ### 🥽 v0.2.12 New: Red Stamp Auto-Restoration & Single-Eye AI 3D Reconstruction
 - **赤スタンプ・検印の自動検出＆非破壊修復 (`StereoRedStampRemover`)**: 歴史的ステレオ写真の右下等に押された赤いスタンプ印・透かしを自動検出し、反対側の実写テクスチャから非破壊で自然に修復。
 - **片目からの AI 3D 再生成 (`Single-Eye AI 3D Reconstruction`)**: 片側の写真のみが破損・欠損している場合でも、左画像または右画像の単眼から AI 深度推定を用いて高品質な立体ペアを再生成可能に。

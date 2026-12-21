@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.3.3)</title>
+<title>ViewStereo Quick Reference (v0.3.9)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.3.3</span>
+        <span class="ver-pill">v0.3.9</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -704,6 +704,40 @@
           </tbody>
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
+      </div>
+    </section>
+
+    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.3.9) -->
+    <section id="recent" data-section>
+      <h2><span class="sec-tag">v0.3.5–0.3.9</span> Slideshow, Slide/Reel Mounts &amp; 2D-to-3D Upgrades</h2>
+      <div class="card" data-searchable>
+        <table>
+          <thead>
+            <tr><th>Feature</th><th>Overview &amp; Usage</th></tr>
+          </thead>
+          <tbody>
+            <tr data-searchable>
+              <td><strong>Stereo Slideshow</strong></td>
+              <td>Fullscreen and external display / 3D TV output with configurable Target Display, Scope, Interval, Display Mode, SBS Fit Mode (Standard SBS / Full-SBS Split Fit / Half-SBS 3D TV 50%), physical polarized interlacing, and transitions (Dip to Black / Cut / Short Crossfade). Syncs with main browser selection in external display mode.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>View-Master Reels</strong></td>
+              <td>Automatically expands scanned View-Master reels as expandable parent containers with 7 child scenes in the workspace browser. Supports persistent per-reel overrides (back-scanned flip, Scene 1 shift, false-positive disable, fine adjustments) and multi-reel scanning.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Stereo Realist Slides</strong></td>
+              <td>Dedicated detector automatically recognizes black and white paper 35mm Stereo Realist slide mounts (including punch holes and glare) and extracts left/right chips accurately.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Upgraded 2D-to-3D Synthesis</strong></td>
+              <td>Forward Z-buffer DIBR, LaMa AI clean-plate background inpainting (enabled by default for stills), and automatic border cropping reduce ghosting and edge-stretch artifacts.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>New Formats &amp; Per-Folder Mode</strong></td>
+              <td>Added HEIF, AVIF, and JPEG XL image support, and automatically restores each folder's processing mode (Stereo Restore / 2D→3D) when switching recent folders.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
