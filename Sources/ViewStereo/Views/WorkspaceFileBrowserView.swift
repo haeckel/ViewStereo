@@ -69,6 +69,7 @@ struct WorkspaceFileBrowserView: View {
 private struct BrowserHeaderView: View {
     @ObservedObject var vm: ViewStereoViewModel
     @ObservedObject var store: WorkspaceBrowserStore
+    @ObservedObject private var settings = ViewStereoSettings.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -77,11 +78,57 @@ private struct BrowserHeaderView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(vm.workspaceMode == .stereoRestore ? .brightAmber : .brightBlue)
 
-                Text(store.displayTitle ?? String(localized: "No Folder Open"))
-                    .appSystemFont(size: 12.5, weight: .bold)
-                    .foregroundColor(store.rootFolder == nil ? .secondary : .white)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if store.rootFolder != nil && !settings.recentWorkspaceFolderPaths.isEmpty {
+                    Menu {
+                        Section(String(localized: "RECENT FOLDERS")) {
+                            ForEach(settings.recentWorkspaceFolderPaths.prefix(8), id: \.self) { path in
+                                let url = URL(fileURLWithPath: path, isDirectory: true)
+                                let savedMode = settings.savedWorkspaceMode(forPath: path)
+                                let isCurrent = store.rootFolder.map {
+                                    ViewStereoSettings.normalizedFolderKey(for: $0) == ViewStereoSettings.normalizedFolderKey(forPath: path)
+                                } ?? false
+                                Button {
+                                    if FileManager.default.fileExists(atPath: path) {
+                                        vm.setWorkspaceRootFolder(url)
+                                    }
+                                } label: {
+                                    let suffix = savedMode.map { " · " + String(localized: String.LocalizationValue($0.rawValue)) } ?? ""
+                                    let icon = savedMode == .convert2DTo3D ? "cube.transparent" : (savedMode == .stereoRestore ? "rectangle.split.2x1" : "folder")
+                                    Label(url.lastPathComponent + suffix, systemImage: isCurrent ? "checkmark" : icon)
+                                }
+                                .disabled(vm.isBatchRunning || vm.isProcessing || isCurrent)
+                            }
+                        }
+                        Divider()
+                        Button {
+                            vm.openWorkspaceFolderPanel()
+                        } label: {
+                            Label(String(localized: "Open Workspace Folder..."), systemImage: "folder.badge.plus")
+                        }
+                        .disabled(vm.isBatchRunning)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(store.displayTitle ?? String(localized: "No Folder Open"))
+                                .appSystemFont(size: 12.5, weight: .bold)
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .disabled(vm.isBatchRunning)
+                    .customTooltip(String(localized: "Open Recent Folder"))
+                } else {
+                    Text(store.displayTitle ?? String(localized: "No Folder Open"))
+                        .appSystemFont(size: 12.5, weight: .bold)
+                        .foregroundColor(store.rootFolder == nil ? .secondary : .white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
 
                 if store.rootFolder != nil {
                     Menu {
@@ -344,27 +391,51 @@ private struct EmptyWorkspaceView: View {
 
                     ForEach(settings.recentWorkspaceFolderPaths.prefix(5), id: \.self) { path in
                         let url = URL(fileURLWithPath: path, isDirectory: true)
+                        let savedMode = settings.savedWorkspaceMode(forPath: path)
+                        let accent: Color = (savedMode == .convert2DTo3D) ? .brightBlue : .brightAmber
+                        let iconName: String = (savedMode == .convert2DTo3D)
+                            ? "cube.transparent.fill"
+                            : (savedMode == .stereoRestore ? "rectangle.split.2x1.fill" : "clock.arrow.circlepath")
                         Button {
                             if FileManager.default.fileExists(atPath: path) {
                                 vm.setWorkspaceRootFolder(url)
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "clock.arrow.circlepath")
+                                Image(systemName: iconName)
                                     .font(.system(size: 10.5))
-                                    .foregroundColor(.brightAmber.opacity(0.8))
+                                    .foregroundColor(accent.opacity(0.9))
                                 Text(url.lastPathComponent)
                                     .appSystemFont(size: 11.5, weight: .medium)
                                     .foregroundColor(.white)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                Spacer()
+                                Spacer(minLength: 4)
+                                if let savedMode {
+                                    Text(LocalizedStringKey(savedMode.rawValue))
+                                        .appSystemFont(size: 9.5, weight: .semibold)
+                                        .foregroundColor(accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule()
+                                                .fill(accent.opacity(0.16))
+                                        )
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(accent.opacity(0.4), lineWidth: 0.7)
+                                        )
+                                        .fixedSize()
+                                }
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .customTooltip(
+                            savedMode.map { "\(path) (\(String(localized: String.LocalizationValue($0.rawValue))))" } ?? path
+                        )
                     }
                 }
             }

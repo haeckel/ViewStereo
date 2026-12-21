@@ -5786,12 +5786,7 @@ final class ViewStereoViewModel: ObservableObject {
         let handleResult: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
             if response == .OK, let dir = panel.url {
-                let targetPipeline = StudioPipelineMode.from(
-                    workspaceMode: modeSelection.selectedMode,
-                    restoreTaskType: self.lastSelectedRestoreTaskPreset
-                )
-                self.switchPipelineMode(to: targetPipeline, reloadCurrentItemIfNeeded: false)
-                self.setWorkspaceRootFolder(dir)
+                self.setWorkspaceRootFolder(dir, explicitWorkspaceMode: modeSelection.selectedMode)
                 self.isShowingFileBrowser = true
             }
         }
@@ -5803,7 +5798,23 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    func setWorkspaceRootFolder(_ folder: URL) {
+    /// フォルダに記憶されている最終処理モードを取得する（Settings → .vslib の順で照会）
+    func savedWorkspaceMode(for folderURL: URL) -> ViewStereoWorkspaceMode? {
+        if let mode = ViewStereoSettings.shared.savedWorkspaceMode(for: folderURL) {
+            return mode
+        }
+        return ViewStereoLibraryManager.shared.savedWorkspaceMode(for: folderURL)
+    }
+
+    /// フォルダの最終処理モードを Settings と集中ライブラリの両方へ即時永続化する
+    private func persistWorkspaceMode(_ mode: ViewStereoWorkspaceMode, for folderURL: URL) {
+        ViewStereoSettings.shared.setWorkspaceMode(mode, for: folderURL)
+        if ViewStereoLibraryManager.shared.useCentralLibrary {
+            ViewStereoLibraryManager.shared.setWorkspaceMode(mode, for: folderURL)
+        }
+    }
+
+    func setWorkspaceRootFolder(_ folder: URL, explicitWorkspaceMode: ViewStereoWorkspaceMode? = nil) {
         enterLibraryMode()
         cancelInitialVerification()
         if isBatchRunning || batchTask != nil {
@@ -5833,15 +5844,7 @@ final class ViewStereoViewModel: ObservableObject {
         var autoReconnectNotice: String? = nil
         if let reconnected = ViewStereoLibraryManager.shared.attemptAutoReconnectIfNeeded(for: stdFolder) {
             let oldName = URL(fileURLWithPath: reconnected.oldPath).lastPathComponent
-            let vs = ViewStereoSettings.shared
-            if vs.lastWorkspaceFolderPath == reconnected.oldPath {
-                vs.lastWorkspaceFolderPath = reconnected.newPath
-            }
-            if vs.recentWorkspaceFolderPaths.contains(reconnected.oldPath) {
-                vs.recentWorkspaceFolderPaths = vs.recentWorkspaceFolderPaths.map {
-                    $0 == reconnected.oldPath ? reconnected.newPath : $0
-                }
-            }
+            ViewStereoSettings.shared.migrateWorkspaceFolderPath(from: reconnected.oldPath, to: reconnected.newPath)
             let methodLabel = (reconnected.method == .bookmark) ? "Bookmark" : "指紋照合"
             autoReconnectNotice = String(
                 format: String(localized: "Auto-reconnected from \"%@\" (%@)"),
@@ -5850,18 +5853,36 @@ final class ViewStereoViewModel: ObservableObject {
             )
         }
 
+        // フォルダごとの処理モード解決（明示指定 ＞ 記憶済みモード自動復元 ＞ 未記録時は現行モード維持）
+        let resolvedMode: ViewStereoWorkspaceMode
+        if let explicitMode = explicitWorkspaceMode {
+            resolvedMode = explicitMode
+        } else if let rememberedMode = savedWorkspaceMode(for: stdFolder) {
+            resolvedMode = rememberedMode
+        } else {
+            resolvedMode = workspaceDefaultPipelineMode.workspaceMode
+        }
+        let targetPipeline = StudioPipelineMode.from(
+            workspaceMode: resolvedMode,
+            restoreTaskType: lastSelectedRestoreTaskPreset
+        )
+        if workspaceDefaultPipelineMode != targetPipeline {
+            switchPipelineMode(to: targetPipeline, reloadCurrentItemIfNeeded: false, persistToActiveFolder: false)
+        }
+
         if let doc = WorkspaceFolderSettingsStore.load(from: stdFolder) {
             folderSettingsMap = doc.items
             initialVerificationsMap = doc.initialVerifications ?? [:]
         }
         if ViewStereoLibraryManager.shared.useCentralLibrary {
             ViewStereoLibraryManager.shared.recordFolderAccess(stdFolder)
+            ViewStereoLibraryManager.shared.setWorkspaceMode(resolvedMode, for: stdFolder)
         }
         migrateLegacySidecarsIntoFolderSettings(folder: stdFolder)
         browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
         syncBrowserReconstructionModes()
         syncBrowserOCRSearchIndex()
-        ViewStereoSettings.shared.recordWorkspaceFolder(stdFolder)
+        ViewStereoSettings.shared.recordWorkspaceFolder(stdFolder, mode: resolvedMode)
         browserStore.setRootFolder(
             stdFolder,
             pairingMode: effectiveBrowserPairingMode,
@@ -6138,7 +6159,8 @@ final class ViewStereoViewModel: ObservableObject {
     /// ワークスペース既定の処理パイプラインを明示的に切り替える（再入フラグ・didSet 副作用を撤廃）
     func switchPipelineMode(
         to targetMode: StudioPipelineMode,
-        reloadCurrentItemIfNeeded: Bool = true
+        reloadCurrentItemIfNeeded: Bool = true,
+        persistToActiveFolder: Bool = true
     ) {
         let oldWorkspaceMode = workspaceDefaultPipelineMode.workspaceMode
         if case .stereoRestore(let preset) = targetMode {
@@ -6149,6 +6171,9 @@ final class ViewStereoViewModel: ObservableObject {
 
         workspaceDefaultPipelineMode = targetMode
         StudioModePersistence.saveWorkspaceMode(targetMode)
+        if persistToActiveFolder, let activeRoot = workspaceRootFolder, !browserStore.isVirtualSelection {
+            persistWorkspaceMode(targetMode.workspaceMode, for: activeRoot)
+        }
 
         // monocular2DTo3D へ切り替えた時点でワークベンチが開いていれば自動でエディタへ降格
         if targetMode.isMonocular2DTo3D && surfaceMode == .workbench {

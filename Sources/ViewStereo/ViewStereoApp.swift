@@ -40,6 +40,7 @@ final class ViewStereoAppDelegate: NSObject, NSApplicationDelegate {
 struct ViewStereoApp: App {
     @NSApplicationDelegateAdaptor(ViewStereoAppDelegate.self) var appDelegate
     @StateObject private var vm = ViewStereoViewModel()
+    @ObservedObject private var settings = ViewStereoSettings.shared
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -99,6 +100,27 @@ struct ViewStereoApp: App {
                     vm.openWorkspaceFolderPanel()
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(vm.isBatchRunning)
+
+                Menu(String(localized: "Open Recent Folder")) {
+                    let recentPaths = settings.recentWorkspaceFolderPaths
+                    if recentPaths.isEmpty {
+                        Text(String(localized: "No Recent Folders"))
+                    } else {
+                        ForEach(recentPaths, id: \.self) { path in
+                            let url = URL(fileURLWithPath: path, isDirectory: true)
+                            let savedMode = settings.savedWorkspaceMode(forPath: path)
+                            let suffix = savedMode.map { " — " + String(localized: String.LocalizationValue($0.rawValue)) } ?? ""
+                            Button(url.lastPathComponent + suffix) {
+                                if FileManager.default.fileExists(atPath: path) {
+                                    vm.setWorkspaceRootFolder(url)
+                                    vm.isShowingFileBrowser = true
+                                }
+                            }
+                            .disabled(vm.isBatchRunning || vm.isProcessing)
+                        }
+                    }
+                }
                 .disabled(vm.isBatchRunning)
 
                 Button(vm.workspaceMode == .convert2DTo3D
@@ -1386,14 +1408,7 @@ private struct LibrarySettingsTab: View {
             do {
                 let res = try ViewStereoLibraryManager.shared.reconnectFolder(oldHash: entry.hash, to: newURL)
                 if let oldPath = res.oldPath {
-                    if settings.lastWorkspaceFolderPath == oldPath {
-                        settings.lastWorkspaceFolderPath = res.newPath
-                    }
-                    if settings.recentWorkspaceFolderPaths.contains(oldPath) {
-                        settings.recentWorkspaceFolderPaths = settings.recentWorkspaceFolderPaths.map {
-                            $0 == oldPath ? res.newPath : $0
-                        }
-                    }
+                    settings.migrateWorkspaceFolderPath(from: oldPath, to: res.newPath)
                 }
                 statusBanner = isJapanese
                     ? "「\(newURL.lastPathComponent)」へ再接続し、設定とキャッシュを引き継ぎました"

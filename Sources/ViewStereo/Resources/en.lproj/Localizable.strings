@@ -703,3 +703,5 @@
 "Batch 2D→3D Short (%lld)" = "Batch Export (%lld)";
 "Batch Photos Only Disabled Tooltip" = "Batch export processes still photos only (export 3D videos individually from the Editor Export tab).";
 "Sidebar 2D3D Tip" = "Tip: Batch export processes still photos (export 3D videos individually from the Editor Export tab).";
+"Open Recent Folder" = "Open Recent Folder";
+"No Recent Folders" = "No Recent Folders";

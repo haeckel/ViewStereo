@@ -723,3 +723,5 @@
 "Batch 2D→3D Short (%lld)" = "一括書出 (%lld件)";
 "Batch Photos Only Disabled Tooltip" = "一括書出は静止画のみ対象です（動画は編集画面の出力タブから個別に 3D 書き出しできます）";
 "Sidebar 2D3D Tip" = "ヒント: 一括書出は静止画が対象です（動画は編集画面の出力タブから個別に 3D 書き出しできます）";
+"Open Recent Folder" = "最近開いたフォルダ";
+"No Recent Folders" = "最近開いたフォルダはありません";

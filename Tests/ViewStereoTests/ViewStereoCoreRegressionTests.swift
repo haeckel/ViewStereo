@@ -33,6 +33,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         "VS.videoExportFormat",
         "VS.lastWorkspaceFolderPath",
         "VS.recentWorkspaceFolderPaths",
+        "VS.recentWorkspaceFolderModes",
         "VS.autoExportTrainingDatasetOnMaskApply"
     ]
 
@@ -2452,5 +2453,73 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
 
         vm.refreshVideoEngineAndReprocess()
         XCTAssertFalse(vm.hasPendingDepthEngineChange)
+    }
+
+    // MARK: - 16. フォルダ別最終処理モード記憶・自動復元（「最近開いたフォルダ」往復）検証
+
+    /// Stereo復元フォルダと 2D → 3D フォルダを「最近開いたフォルダ」経路で交互に往復した際、
+    /// 記憶された処理モードが自動復元され、未記録フォルダでは現行モードが維持されることを検証
+    func testRecentFolderSwitchRestoresRememberedWorkspaceModeAndPreservesUnrecordedFallback() throws {
+        let settings = ViewStereoSettings.shared
+        let prevLastPath = settings.lastWorkspaceFolderPath
+        let prevRecentPaths = settings.recentWorkspaceFolderPaths
+        let prevFolderModes = settings.workspaceFolderModes
+        defer {
+            settings.lastWorkspaceFolderPath = prevLastPath
+            settings.recentWorkspaceFolderPaths = prevRecentPaths
+            settings.workspaceFolderModes = prevFolderModes
+        }
+        settings.recentWorkspaceFolderPaths = []
+        settings.workspaceFolderModes = [:]
+
+        let folderStereo = tempWorkspaceDir.appendingPathComponent("学習用データ 07", isDirectory: true)
+        let folder2D3D = tempWorkspaceDir.appendingPathComponent("学習用データ 2D", isDirectory: true)
+        let folderUnrecorded = tempWorkspaceDir.appendingPathComponent("LegacyUnrecordedFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderStereo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder2D3D, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderUnrecorded, withIntermediateDirectories: true)
+
+        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
+
+        // 1. Stereo復元フォルダを明示選択で開く → モード記憶される
+        vm.setWorkspaceRootFolder(folderStereo, explicitWorkspaceMode: .stereoRestore)
+        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode.workspaceMode, .stereoRestore)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
+
+        // 2. 2D → 3D フォルダを明示選択で開く → モード記憶され、旧フォルダの記憶は上書きされない
+        vm.setWorkspaceRootFolder(folder2D3D, explicitWorkspaceMode: .convert2DTo3D)
+        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folder2D3D), .convert2DTo3D)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
+
+        // 3. 「最近開いたフォルダ」経路（explicitWorkspaceMode なし）で Stereo復元フォルダへ戻る → 自動復元
+        vm.setWorkspaceRootFolder(folderStereo)
+        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
+        XCTAssertTrue(vm.workspaceDefaultPipelineMode.isStereoRestore)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folder2D3D), .convert2DTo3D)
+
+        // 4. 「最近開いたフォルダ」経路で再び 2D → 3D フォルダへ切り替え → 自動復元
+        vm.setWorkspaceRootFolder(folder2D3D)
+        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
+        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .monocular2DTo3D)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
+
+        // 5. 未記録フォルダ（既存履歴でモード未保存）を最近フォルダ経路で開く → 現行モード（2D→3D）を維持
+        XCTAssertNil(settings.savedWorkspaceMode(for: folderUnrecorded))
+        vm.setWorkspaceRootFolder(folderUnrecorded)
+        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folderUnrecorded), .convert2DTo3D)
+
+        // 6. フォルダ作業中にモード切替（switchPipelineMode）→ そのフォルダの記憶モードが即時更新される
+        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        XCTAssertEqual(settings.savedWorkspaceMode(for: folderUnrecorded), .stereoRestore)
+
+        // 別フォルダ（2D→3D）へ移動後、戻ると更新後の Stereo復元 が復元される
+        vm.setWorkspaceRootFolder(folder2D3D)
+        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
+        vm.setWorkspaceRootFolder(folderUnrecorded)
+        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
     }
 }

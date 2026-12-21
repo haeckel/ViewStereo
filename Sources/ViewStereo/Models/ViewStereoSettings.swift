@@ -65,15 +65,81 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
-    func recordWorkspaceFolder(_ url: URL) {
+    /// フォルダ単位の最終処理モード（正規化パス → ViewStereoWorkspaceMode.rawValue）
+    @Published var workspaceFolderModes: [String: String] = (UserDefaults.standard.dictionary(forKey: "VS.recentWorkspaceFolderModes") as? [String: String]) ?? [:] {
+        didSet {
+            UserDefaults.standard.set(workspaceFolderModes, forKey: "VS.recentWorkspaceFolderModes")
+        }
+    }
+
+    static func normalizedFolderKey(for url: URL) -> String {
+        url.standardizedFileURL.path.precomposedStringWithCanonicalMapping
+    }
+
+    static func normalizedFolderKey(forPath path: String) -> String {
+        URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path.precomposedStringWithCanonicalMapping
+    }
+
+    func savedWorkspaceMode(for url: URL) -> ViewStereoWorkspaceMode? {
+        savedWorkspaceMode(forPath: url.standardizedFileURL.path)
+    }
+
+    func savedWorkspaceMode(forPath path: String) -> ViewStereoWorkspaceMode? {
+        let key = Self.normalizedFolderKey(forPath: path)
+        if let raw = workspaceFolderModes[key],
+           let mode = ViewStereoWorkspaceMode(rawValue: raw) {
+            return mode
+        }
+        // 正規化前パスで保存されたエントリへのフォールバック
+        if let raw = workspaceFolderModes[path],
+           let mode = ViewStereoWorkspaceMode(rawValue: raw) {
+            return mode
+        }
+        return nil
+    }
+
+    func setWorkspaceMode(_ mode: ViewStereoWorkspaceMode, for url: URL) {
+        let key = Self.normalizedFolderKey(for: url)
+        guard workspaceFolderModes[key] != mode.rawValue else { return }
+        var map = workspaceFolderModes
+        map[key] = mode.rawValue
+        workspaceFolderModes = map
+    }
+
+    func recordWorkspaceFolder(_ url: URL, mode: ViewStereoWorkspaceMode? = nil) {
         let path = url.standardizedFileURL.path
         lastWorkspaceFolderPath = path
-        var list = recentWorkspaceFolderPaths.filter { $0 != path }
+        var list = recentWorkspaceFolderPaths.filter {
+            Self.normalizedFolderKey(forPath: $0) != Self.normalizedFolderKey(forPath: path)
+        }
         list.insert(path, at: 0)
         if list.count > 8 {
             list = Array(list.prefix(8))
         }
         recentWorkspaceFolderPaths = list
+        if let mode {
+            setWorkspaceMode(mode, for: url)
+        }
+    }
+
+    func migrateWorkspaceFolderPath(from oldPath: String, to newPath: String) {
+        let oldKey = Self.normalizedFolderKey(forPath: oldPath)
+        let newKey = Self.normalizedFolderKey(forPath: newPath)
+        if let last = lastWorkspaceFolderPath, Self.normalizedFolderKey(forPath: last) == oldKey {
+            lastWorkspaceFolderPath = newPath
+        }
+        if recentWorkspaceFolderPaths.contains(where: { Self.normalizedFolderKey(forPath: $0) == oldKey }) {
+            recentWorkspaceFolderPaths = recentWorkspaceFolderPaths.map {
+                Self.normalizedFolderKey(forPath: $0) == oldKey ? newPath : $0
+            }
+        }
+        if let existing = workspaceFolderModes[oldKey] ?? workspaceFolderModes[oldPath] {
+            var map = workspaceFolderModes
+            map.removeValue(forKey: oldKey)
+            map.removeValue(forKey: oldPath)
+            map[newKey] = existing
+            workspaceFolderModes = map
+        }
     }
 
     private init() {
