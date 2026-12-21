@@ -8,6 +8,7 @@ struct ContentView: View {
     @ObservedObject var settings = ViewStereoSettings.shared
     @ObservedObject private var updateManager = StudioUpdateManager.shared
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var isDropTargeted = false
     @State private var isShowingUpdateSheet = false
     @State private var isHoveringWelcomeIcon = false
@@ -455,21 +456,72 @@ struct ContentView: View {
                 ])
 
         let rightDescription: String = isLibrary
-            ? (isJapanese ? "元画像プレビュー · L/G: ライブラリー  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
+            ? (isJapanese ? "元画像プレビュー · L/G: 一覧  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
             : (isMixedVideoInStereoWorkspace
                 ? String(localized: "mode_desc_mixed_video_2d_to_3d")
                 : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d"))
 
-        return ZStack(alignment: .bottom) {
-            HStack(spacing: 16) {
-                // 左: 均等スペーサー（中央セグメントのセンタリング維持）
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: 1)
+        let activeMode = vm.workspaceMode
+        let isStereoMode = activeMode == .stereoRestore
+        let modeBadgeAccent: Color = isStereoMode ? .brightAmber : .brightBlue
+        let modeBadgeIcon: String = isStereoMode ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
 
-                // 中央: 2択モード切替カプセル [ ライブラリー | 現在の処理モード (Stereo復元 or 2D → 3D) ]
+        return ZStack(alignment: .bottom) {
+            HStack(spacing: 14) {
+                // 左: 処理モード切替（控えめなバッジ／ドロップダウン 1 箇所へ集約）
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(ViewStereoWorkspaceMode.allCases) { mode in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    vm.switchPipelineMode(
+                                        to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
+                                    )
+                                }
+                            } label: {
+                                if vm.workspaceMode == mode {
+                                    Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
+                                } else {
+                                    Text(LocalizedStringKey(mode.rawValue))
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: modeBadgeIcon)
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text(LocalizedStringKey(activeMode.rawValue))
+                                .appSystemFont(size: 11.5, weight: .bold)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .opacity(0.8)
+                        }
+                        .foregroundColor(modeBadgeAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(modeBadgeAccent.opacity(0.16))
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(modeBadgeAccent.opacity(0.55), lineWidth: 1)
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(isLocked)
+                    .opacity(isLocked ? 0.55 : 1.0)
+                    .customTooltip(String(localized: "Switch Processing Mode Folder Hint"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // 中央: 純粋な画面切替 2 択カプセル [ 一覧 | 編集 ]（Library | Edit）
                 HStack(spacing: 4) {
                     modeCapsuleButton(
-                        title: isJapanese ? "ライブラリー" : "Library",
+                        title: String(localized: "Library Tab Short"),
                         iconName: "photo.on.rectangle.angled",
                         isSelected: isLibrary,
                         gradientColors: [Color(red: 0.10, green: 0.48, blue: 0.56), Color(red: 0.06, green: 0.34, blue: 0.42)],
@@ -481,18 +533,15 @@ struct ContentView: View {
                         }
                     }
 
-                    let activeMode = vm.workspaceMode
-                    let isStereo = activeMode == .stereoRestore
                     let isEditSelected = !isLibrary
-                    let editIconName = isStereo ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
-                    let editGradientColors: [Color] = isStereo
+                    let editGradientColors: [Color] = isStereoMode
                         ? [Color(red: 0.82, green: 0.46, blue: 0.04), Color(red: 0.60, green: 0.28, blue: 0.01)]
                         : [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
-                    let editStrokeColor: Color = isStereo ? .brightAmber : .brightBlue
+                    let editStrokeColor: Color = isStereoMode ? .brightAmber : .brightBlue
 
                     modeCapsuleButton(
-                        title: String(localized: String.LocalizationValue(activeMode.rawValue)),
-                        iconName: editIconName,
+                        title: String(localized: "Edit Tab Short"),
+                        iconName: "slider.horizontal.3",
                         isSelected: isEditSelected,
                         gradientColors: editGradientColors,
                         strokeColor: editStrokeColor
@@ -515,7 +564,7 @@ struct ContentView: View {
                 .fixedSize()
                 .disabled(isLocked)
                 .opacity(isLocked ? 0.55 : 1.0)
-                .customTooltip(isJapanese ? "ライブラリー (L/G) と編集モード (E/D) を切り替え" : "Switch between Library (L/G) and Edit modes (E/D)")
+                .customTooltip(isJapanese ? "一覧 (L/G) と編集 (E/D) を切り替え" : "Switch between Library (L/G) and Edit (E/D)")
 
                 // 右: 現在モードの簡潔な説明（混在フォルダで動画編集中は一時 2D→3D ピルを併記）
                 HStack(spacing: 6) {
@@ -624,8 +673,10 @@ struct ContentView: View {
     private var mainCanvasView: some View {
         ZStack {
             VStack(spacing: 0) {
-                // 上部ツールストリップ（常時表示：立体視方式切替 + 左右スワップ + ステータス）
-                topToolbarStrip
+                // 上部ツールストリップ（フォルダ選択後・メディア読込後のみ表示し、ウェルカム画面の空帯を排除）
+                if vm.shouldShowCanvasTopStrip {
+                    topToolbarStrip
+                }
 
                 // 画像キャンバス または ランディング案内（バッチ実行中もライブプレビューを表示）
                 ZStack(alignment: .topTrailing) {
@@ -645,7 +696,7 @@ struct ContentView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "photo")
                                     .font(.system(size: 11, weight: .bold))
-                                Text(Locale.preferredLanguages.first?.hasPrefix("ja") ?? true ? "元画像 (ライブラリー)" : "Original (Library)")
+                                Text(Locale.preferredLanguages.first?.hasPrefix("ja") ?? true ? "元画像 (一覧)" : "Original (Library)")
                                     .appSystemFont(size: 11, weight: .bold)
                             }
                             .foregroundColor(.white)
@@ -684,6 +735,44 @@ struct ContentView: View {
                             .shadow(color: Color.black.opacity(0.4), radius: 6, x: 0, y: 2)
                             .padding(20)
                             .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                        }
+
+                        // 一覧（未編集）画面下部：次の 1 歩ヒント＆ワンクリック編集導線
+                        if vm.interactionMode == .library && vm.leftURL != nil && !vm.isBatchRunning && !vm.isProcessing {
+                            let is2D3DHint = vm.effectiveItemPipelineMode.isMonocular2DTo3D
+                            let hintAccent: Color = is2D3DHint ? .brightBlue : .brightAmber
+                            VStack {
+                                Spacer()
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        vm.enterEditMode()
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: is2D3DHint ? "cube.transparent.fill" : "wand.and.stars")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(hintAccent)
+                                        Text(LocalizedStringKey(is2D3DHint ? "Library Edit Hint 2D3D" : "Library Edit Hint Stereo"))
+                                            .appSystemFont(size: 12, weight: .semibold)
+                                            .foregroundColor(.white)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundColor(.white.opacity(0.75))
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 9)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(hintAccent.opacity(0.65), lineWidth: 1)
+                                    )
+                                    .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 4)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.bottom, 22)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     } else {
                         landingView
@@ -1504,33 +1593,47 @@ struct ContentView: View {
                 Button {
                     vm.openImagesPanel()
                 } label: {
-                    if let icon = welcomeIconImage {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .interpolation(.high)
-                            .antialiased(true)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 270, height: 270)
-                            .clipShape(RoundedRectangle(cornerRadius: 62))
-                            .shadow(color: .black.opacity(0.45), radius: 28, x: 0, y: 16)
-                            .scaleEffect(isHoveringWelcomeIcon ? 1.02 : 1.0)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHoveringWelcomeIcon)
-                    } else {
-                        RoundedRectangle(cornerRadius: 62)
-                            .fill(LinearGradient(colors: [.darkAmber, .brightAmber], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 270, height: 270)
-                            .shadow(color: Color.brightAmber.opacity(0.45), radius: 28)
-                            .overlay(
-                                Text(verbatim: "V")
-                                    .font(.system(size: 96, weight: .bold, design: .rounded))
-                                    .foregroundColor(.white)
-                            )
-                            .scaleEffect(isHoveringWelcomeIcon ? 1.02 : 1.0)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHoveringWelcomeIcon)
+                    Group {
+                        if let icon = welcomeIconImage {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .antialiased(true)
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 270, height: 270)
+                                .clipShape(RoundedRectangle(cornerRadius: 62))
+                        } else {
+                            RoundedRectangle(cornerRadius: 62)
+                                .fill(LinearGradient(colors: [.darkAmber, .brightAmber], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 270, height: 270)
+                                .overlay(
+                                    Text(verbatim: "V")
+                                        .font(.system(size: 96, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                )
+                        }
                     }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 62)
+                            .stroke(
+                                Color.brightAmber.opacity(isHoveringWelcomeIcon ? 0.75 : 0.18),
+                                lineWidth: isHoveringWelcomeIcon ? 2.5 : 1
+                            )
+                    )
+                    .shadow(
+                        color: isHoveringWelcomeIcon ? Color.brightAmber.opacity(0.38) : .black.opacity(0.45),
+                        radius: isHoveringWelcomeIcon ? 32 : 28,
+                        x: 0,
+                        y: 16
+                    )
+                    .scaleEffect(isHoveringWelcomeIcon ? 1.025 : 1.0)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isHoveringWelcomeIcon)
                 }
                 .buttonStyle(.plain)
-                .onHover { isHoveringWelcomeIcon = $0 }
+                .onHover { hovering in
+                    isHoveringWelcomeIcon = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
                 .customTooltip(
                     String(localized: "Open Image or Video...") + " (⌘O)",
                     offsetY: 150
@@ -1644,9 +1747,9 @@ struct ContentView: View {
 
             // 下部ステータス / サポート形式
             VStack(spacing: 6) {
-                Text(LocalizedStringKey("Drop a folder, image, video, .vstereo, or .vslib anywhere to begin"))
+                Text(LocalizedStringKey("Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin"))
                     .appSystemFont(size: 12, weight: .medium)
-                    .foregroundColor(.white.opacity(0.86))
+                    .foregroundColor(.white.opacity(0.88))
                     .shadow(color: .black.opacity(0.80), radius: 6, x: 0, y: 1)
 
                 Text(verbatim: "Supports SBS, L/R Pairs, Apple Spatial (HEIC), MPO, Stereoview Cards, Realist, View-Master, 2D Video")
@@ -2336,13 +2439,49 @@ struct ContentView: View {
             isExpanded: $vm.is2D3DSectionExpanded
         ) {
             VStack(alignment: .leading, spacing: 12) {
+                // Core ML 深度モデル未導入時のみ 1 行の控えめなインライン案内を表示
+                if vm.shouldShowMissingDepthModelBanner {
+                    HStack(spacing: 7) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.brightAmber)
+                        Text(LocalizedStringKey("Missing CoreML Depth Model Banner"))
+                            .appSystemFont(size: 10.5, weight: .medium)
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button {
+                            settings.selectedSettingsTab = .aiModels
+                            openSettings()
+                        } label: {
+                            Text(LocalizedStringKey("AI Models Settings Button"))
+                                .appSystemFont(size: 10, weight: .semibold)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.brightAmber)
+                        .fixedSize()
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .background(Color.brightAmber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke(Color.brightAmber.opacity(0.45), lineWidth: 0.8)
+                    )
+                }
+
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("AI Depth Engine")
                             .appSystemFont(size: 11, weight: .semibold)
                             .foregroundColor(.secondary)
                         Spacer()
-                        SettingsLink {
+                        Button {
+                            settings.selectedSettingsTab = .aiModels
+                            openSettings()
+                        } label: {
                             Label(String(localized: "Model Settings…"), systemImage: "gearshape")
                                 .appSystemFont(size: 10, weight: .medium)
                         }
@@ -2546,7 +2685,10 @@ struct ContentView: View {
                                     .controlSize(.mini)
                                     .tint(.brightAmber)
                                 } else {
-                                    SettingsLink {
+                                    Button {
+                                        settings.selectedSettingsTab = .aiModels
+                                        openSettings()
+                                    } label: {
                                         Text(String(localized: "Model Settings…"))
                                             .font(.system(size: 10, weight: .semibold))
                                     }
@@ -3731,7 +3873,10 @@ struct ContentView: View {
                         .font(.system(size: 10.5))
                         .foregroundColor(.brightTeal)
 
-                    Text(vm.batchOutputFolder?.lastPathComponent ?? "ViewStereo_Output")
+                    Text(vm.batchOutputFolder?.lastPathComponent
+                         ?? (vm.shouldFallbackQuickExportToSavePanel
+                             ? String(localized: "Choose destination on export")
+                             : "ViewStereo_Output"))
                         .appSystemFont(size: 10.5, design: .monospaced)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -3856,7 +4001,10 @@ struct ContentView: View {
                     .font(.system(size: 10.5))
                     .foregroundColor(.brightTeal)
 
-                Text(vm.batchOutputFolder?.lastPathComponent ?? (vm.browserStore.isVirtualSelection ? String(localized: "Select Output...") : "ViewStereo_Output"))
+                Text(vm.batchOutputFolder?.lastPathComponent
+                     ?? ((vm.browserStore.isVirtualSelection || vm.shouldFallbackQuickExportToSavePanel)
+                         ? String(localized: "Choose destination on export")
+                         : "ViewStereo_Output"))
                     .appSystemFont(size: 10.5, design: .monospaced)
                     .foregroundColor(.secondary)
                     .lineLimit(1)

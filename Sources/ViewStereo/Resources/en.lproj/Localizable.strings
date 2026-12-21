@@ -677,7 +677,7 @@
 "Auto-Restore Tooltip" = "Pre-analyze: Runs initial alignment, OCR, and preview generation only (no file export; preserves manually adjusted settings).";
 
 /* UI Polish Step 2 */
-"Batch Export Tooltip" = "Batch Export: Exports restored files in batch to the output folder.";
+"Batch Export Tooltip" = "Batch Export: Automatically aligns and restores unanalyzed files and exports them in batch to the output folder.";
 "Batch 2D→3D Tooltip" = "Batch Export 2D→3D: Exports AI depth-converted 3D still photos to the output folder (videos are exported individually).";
 "Switch Processing Mode" = "Switch Processing Mode (Stereo Restore ⇄ 2D → 3D)";
 "Auto-Align Color Reference" = "Auto-Align Color Reference";
@@ -720,3 +720,16 @@
 "Tone, Colorize & Archival Card" = "Tone, Colorize & Archival Card";
 "Spatial Media Export" = "Spatial Media Export";
 "Spatial Photo, Video & 3D Card" = "Spatial Photo, Video & 3D Card";
+
+/* UI Polish Step 5 (First-Launch Onboarding & Simplified Workflow) */
+"Try Single Media Button" = "Try a Single Photo or Video...";
+"Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin";
+"Library Tab Short" = "Library";
+"Edit Tab Short" = "Edit";
+"Switch Processing Mode Folder Hint" = "Switch processing mode (Stereo Restore ⇄ 2D → 3D · saved for the current folder)";
+"Folder Tools Menu Tooltip" = "Folder Tools (Pre-analyze, Preview Cache, Save Adjustments, Merge .vstereo)";
+"Library Edit Hint Stereo" = "Double-click or press Return to restore in 3D & edit";
+"Library Edit Hint 2D3D" = "Double-click or press Return to convert to 3D & edit";
+"Missing CoreML Depth Model Banner" = "Install a Core ML depth model for higher 3D quality.";
+"AI Models Settings Button" = "AI Models…";
+"Choose destination on export" = "Choose destination on export";

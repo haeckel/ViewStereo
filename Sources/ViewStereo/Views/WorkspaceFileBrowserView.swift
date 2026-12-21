@@ -130,51 +130,6 @@ private struct BrowserHeaderView: View {
                         .truncationMode(.middle)
                 }
 
-                if store.rootFolder != nil {
-                    Menu {
-                        ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.22)) {
-                                    vm.switchPipelineMode(
-                                        to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
-                                    )
-                                }
-                            } label: {
-                                if vm.workspaceMode == mode {
-                                    Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
-                                } else {
-                                    Text(LocalizedStringKey(mode.rawValue))
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: vm.workspaceMode == .stereoRestore ? "rectangle.split.2x1.fill" : "cube.transparent.fill")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 7.5, weight: .bold))
-                        }
-                        .foregroundColor(vm.workspaceMode == .stereoRestore ? .brightAmber : .brightBlue)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill((vm.workspaceMode == .stereoRestore ? Color.brightAmber : Color.brightBlue).opacity(0.16))
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke((vm.workspaceMode == .stereoRestore ? Color.brightAmber : Color.brightBlue).opacity(0.45), lineWidth: 0.8)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(vm.isBatchRunning || vm.isProcessing)
-                    .overlay(
-                        FloatingButtonTooltipOverlay(text: String(localized: "Switch Processing Mode"))
-                    )
-                }
-
                 if store.isScanning {
                     ProgressView()
                         .controlSize(.mini)
@@ -183,78 +138,107 @@ private struct BrowserHeaderView: View {
 
                 Spacer(minLength: 4)
 
-                Button {
-                    vm.openWorkspaceFolderPanel()
-                } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .foregroundColor(.brightAmber)
-                .disabled(vm.isBatchRunning)
-                .customTooltip(String(localized: "Open Workspace Folder...") + " (⇧⌘O)")
-
-                Menu {
+                // フォルダ選択時のみヘッダーツールを表示（ウェルカム時は無効アイコン群を非表示）
+                if store.rootFolder != nil {
                     Button {
-                        vm.buildPreviewCacheForWorkspace(forceRebuild: false)
+                        vm.openWorkspaceFolderPanel()
                     } label: {
-                        Label(String(localized: "Build Missing Preview Cache"), systemImage: "photo.stack")
-                    }
-                    Button {
-                        vm.buildPreviewCacheForWorkspace(forceRebuild: true)
-                    } label: {
-                        Label(String(localized: "Rebuild All Preview Cache"), systemImage: "arrow.triangle.2.circlepath")
-                    }
-                } label: {
-                    if vm.isRunningInitialVerification && !vm.isBlockingInitialVerification {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
-                    } else {
-                        Image(systemName: "photo.stack")
+                        Image(systemName: "folder.badge.plus")
                             .font(.system(size: 12))
                     }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .foregroundColor(.brightTeal)
-                .disabled(store.rootFolder == nil || vm.isBatchRunning || vm.isProcessing || vm.isRunningInitialVerification)
-                .customTooltip(String(localized: "Build Preview Cache"))
+                    .buttonStyle(.borderless)
+                    .foregroundColor(.brightAmber)
+                    .disabled(vm.isBatchRunning)
+                    .customTooltip(String(localized: "Open Workspace Folder...") + " (⇧⌘O)")
 
-                Button {
-                    vm.saveWorkspaceFolderSettings()
-                } label: {
-                    Image(systemName: vm.hasUnsavedFolderSettings ? "square.and.arrow.down.fill" : "square.and.arrow.down")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .foregroundColor(vm.hasUnsavedFolderSettings ? .brightAmber : .secondary)
-                .disabled(store.rootFolder == nil || store.isVirtualSelection || vm.isBatchRunning)
-                .customTooltip(String(localized: "Save Adjustments") + " (⌘S) · \(vm.folderSettingsMap.count)")
+                    Button {
+                        WorkspaceThumbnailCache.shared.invalidateAll()
+                        vm.refreshWorkspaceBrowser()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundColor(.secondary)
+                    .disabled(vm.isBatchRunning)
+                    .customTooltip(String(localized: "Refresh Folder"))
 
-                Button {
-                    vm.openImportSidecarPanel()
-                } label: {
-                    Image(systemName: "square.and.arrow.down.on.square")
-                        .font(.system(size: 11.5))
-                }
-                .buttonStyle(.borderless)
-                .foregroundColor(.secondary)
-                .disabled(store.rootFolder == nil || vm.isBatchRunning)
-                .customTooltip(String(localized: "Import and Merge .vstereo...") + " (⇧⌘I)")
+                    // 上級・保守ツールを … メニューへ収納（事前解析・プレビューキャッシュ・調整保存・.vstereo 統合）
+                    let batchCount = store.selectedBatchCount
+                    Menu {
+                        if vm.workspaceMode == .stereoRestore {
+                            Button {
+                                vm.startManualAutoRestore(selectedOnly: batchCount > 0)
+                            } label: {
+                                Label(
+                                    batchCount > 0
+                                        ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
+                                        : String(localized: "Auto-Restore All in Folder"),
+                                    systemImage: "wand.and.stars"
+                                )
+                            }
+                            .disabled(vm.isRunningInitialVerification || vm.isProcessing || vm.isBatchRunning)
+                        }
 
-                Button {
-                    WorkspaceThumbnailCache.shared.invalidateAll()
-                    vm.refreshWorkspaceBrowser()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5))
+                        Menu {
+                            Button {
+                                vm.buildPreviewCacheForWorkspace(forceRebuild: false)
+                            } label: {
+                                Label(String(localized: "Build Missing Preview Cache"), systemImage: "photo.stack")
+                            }
+                            Button {
+                                vm.buildPreviewCacheForWorkspace(forceRebuild: true)
+                            } label: {
+                                Label(String(localized: "Rebuild All Preview Cache"), systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        } label: {
+                            Label(String(localized: "Build Preview Cache"), systemImage: "photo.stack")
+                        }
+                        .disabled(vm.isBatchRunning || vm.isProcessing || vm.isRunningInitialVerification)
+
+                        Divider()
+
+                        Button {
+                            vm.saveWorkspaceFolderSettings()
+                        } label: {
+                            Label(
+                                String(localized: "Save Adjustments") + " (⌘S · \(vm.folderSettingsMap.count))",
+                                systemImage: vm.hasUnsavedFolderSettings ? "square.and.arrow.down.fill" : "square.and.arrow.down"
+                            )
+                        }
+                        .disabled(store.isVirtualSelection || vm.isBatchRunning)
+
+                        Button {
+                            vm.openImportSidecarPanel()
+                        } label: {
+                            Label(String(localized: "Import and Merge .vstereo..."), systemImage: "square.and.arrow.down.on.square")
+                        }
+                        .disabled(store.isVirtualSelection || vm.isBatchRunning || vm.isProcessing)
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            if vm.isRunningInitialVerification && !vm.isBlockingInitialVerification {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.75)
+                            } else {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(vm.hasUnsavedFolderSettings ? .brightAmber : .secondary)
+                            }
+                            if vm.hasUnsavedFolderSettings {
+                                Circle()
+                                    .fill(Color.brightAmber)
+                                    .frame(width: 5, height: 5)
+                                    .offset(x: 2, y: -1)
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(vm.isBatchRunning)
+                    .customTooltip(String(localized: "Folder Tools Menu Tooltip"))
                 }
-                .buttonStyle(.borderless)
-                .foregroundColor(.secondary)
-                .disabled(store.rootFolder == nil || vm.isBatchRunning)
-                .customTooltip(String(localized: "Refresh Folder"))
             }
 
             if store.rootFolder != nil {
@@ -384,6 +368,21 @@ private struct EmptyWorkspaceView: View {
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(StereoTintedButtonStyle(accent: .brightPurple, compact: true, fullWidth: true))
+
+                Divider()
+                    .opacity(0.25)
+                    .padding(.vertical, 2)
+
+                Button {
+                    vm.openImagesPanel()
+                } label: {
+                    Label(LocalizedStringKey("Try Single Media Button"), systemImage: "photo.badge.plus")
+                        .appSystemFont(size: 11.5, weight: .semibold)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true, fullWidth: true))
+                .customTooltip(String(localized: "Open Image or Video...") + " (⌘O)")
             }
             .padding(.horizontal, 16)
 
@@ -672,27 +671,6 @@ private struct BrowserBottomActionBar: View {
                     .tint(.brightBlue)
                     .disabled(vm.isBatchRunning)
                 }
-            }
-
-            if vm.workspaceMode == .stereoRestore && vm.workspaceRootFolder != nil && !vm.isBatchRunning {
-                Button {
-                    vm.startManualAutoRestore(selectedOnly: batchCount > 0)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "wand.and.stars")
-                        Text(batchCount > 0
-                             ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
-                             : String(localized: "Auto-Restore All in Folder"))
-                            .appSystemFont(size: 11.5, weight: .bold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                }
-                .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
-                .disabled(vm.isRunningInitialVerification || vm.isProcessing)
-                .overlay(
-                    FloatingButtonTooltipOverlay(text: String(localized: "Auto-Restore Tooltip"))
-                )
             }
 
             if vm.isBatchRunning {

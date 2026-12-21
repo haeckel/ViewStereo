@@ -697,7 +697,7 @@
 "Auto-Restore Tooltip" = "事前解析：自動整準・OCR・プレビュー生成のみを行います（ファイルの書き出しは行いません／手動調整済みの設定は保持されます）";
 
 /* UI Polish Step 2 */
-"Batch Export Tooltip" = "一括書出：出力先フォルダへ復元済みファイルを一括書き出しします";
+"Batch Export Tooltip" = "一括書出：未解析ファイルも自動で整準・復元し、出力先フォルダへ一括書き出しします";
 "Batch 2D→3D Tooltip" = "2D→3D 一括書出：静止画を AI 深度変換し、出力先フォルダへ一括書き出しします（動画は対象外）";
 "Switch Processing Mode" = "処理モードを切り替え（Stereo復元 ⇄ 2D → 3D）";
 "Auto-Align Color Reference" = "自動整準時の色基準";
@@ -740,3 +740,16 @@
 "Tone, Colorize & Archival Card" = "退色補正・AI 彩色・台紙生成";
 "Spatial Media Export" = "空間メディア書き出し";
 "Spatial Photo, Video & 3D Card" = "空間写真・空間ビデオ・3Dカード";
+
+/* UI Polish Step 5 (First-Launch Onboarding & Simplified Workflow) */
+"Try Single Media Button" = "まず 1 枚試す（画像・動画を開く…）";
+"Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "アイコンをクリック、またはフォルダ・画像・動画・.vstereo・.vslib をドロップして開始";
+"Library Tab Short" = "一覧";
+"Edit Tab Short" = "編集";
+"Switch Processing Mode Folder Hint" = "処理モードを切り替え（Stereo復元 ⇄ 2D → 3D · 現在のフォルダ設定に記憶されます）";
+"Folder Tools Menu Tooltip" = "フォルダツール（事前解析・プレビューキャッシュ・調整保存・.vstereo 統合）";
+"Library Edit Hint Stereo" = "ダブルクリック / Enter で 3D 復元して編集";
+"Library Edit Hint 2D3D" = "ダブルクリック / Enter で 3D 変換して編集";
+"Missing CoreML Depth Model Banner" = "高精度 AI モデルを導入すると立体品質が向上します";
+"AI Models Settings Button" = "AI モデル設定…";
+"Choose destination on export" = "書き出し時に保存先を選択";

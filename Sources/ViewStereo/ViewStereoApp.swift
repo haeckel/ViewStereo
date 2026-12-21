@@ -451,7 +451,7 @@ struct AppSettingsView: View {
     @StateObject private var downloader = StudioDepthModelDownloader(appFolder: "ViewStereo")
 
     var body: some View {
-        TabView {
+        TabView(selection: $settings.selectedSettingsTab) {
             // タブ1: 全般
             Form {
                 Section("Workspace & Startup") {
@@ -476,18 +476,21 @@ struct AppSettingsView: View {
             .tabItem {
                 Label("General", systemImage: "gearshape")
             }
+            .tag(ViewStereoSettingsTab.general)
 
             // タブ2: AI モデル
             AIModelsSettingsTab(settings: settings, downloader: downloader)
                 .tabItem {
                     Label("AI Models", systemImage: "cpu")
                 }
+                .tag(ViewStereoSettingsTab.aiModels)
 
             // タブ3: ライブラリ管理
             LibrarySettingsTab(settings: settings)
                 .tabItem {
                     Label("Library", systemImage: "books.vertical")
                 }
+                .tag(ViewStereoSettingsTab.library)
         }
         .frame(width: 620, height: 700)
         .preferredColorScheme(.dark)

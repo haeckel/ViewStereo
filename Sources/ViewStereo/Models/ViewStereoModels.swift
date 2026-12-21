@@ -72,11 +72,67 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var hasHandledStartupWorkspacePrompt: Bool = false
     @Published var isShowingStartupFolderSheet: Bool = false
 
+    /// テスト差し替え用フック（nil の場合は通常の openWorkspaceFolderPanel を使用）
+    var startupFolderPanelPresenter: ((NSWindow?) -> Void)? = nil
+
+    /// 起動時フォルダ動作の解決結果（決定論テスト可能）
+    enum StartupLaunchResolution: Equatable {
+        case showWelcome
+        case reopenFolder(URL)
+        case promptFolderSheet
+    }
+
+    static func resolveStartupLaunchAction(
+        action: StartupFolderAction,
+        lastWorkspaceFolderPath: String?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> StartupLaunchResolution {
+        switch action {
+        case .doNothing:
+            return .showWelcome
+        case .reopenLastFolder:
+            if let lastPath = lastWorkspaceFolderPath,
+               !lastPath.isEmpty,
+               fileExists(lastPath) {
+                return .reopenFolder(URL(fileURLWithPath: lastPath, isDirectory: true))
+            }
+            // 初回起動（履歴なし）または記録フォルダ不在時は強制シートを出さずウェルカム画面を維持
+            return .showWelcome
+        case .showSheet:
+            return .promptFolderSheet
+        }
+    }
+
     // MARK: - 上部バー表示・ファイルメニュー有効条件（単一真実ソース）
 
     /// 上部 2 段目モードバーを表示すべきか（フォルダ未選択かつ画像・動画未ロードの初期状態では非表示）
     var shouldShowTopWorkspaceModeBar: Bool {
         hasWorkspaceFolder || hasLoadedImages || isVideoLoaded || leftURL != nil || isProcessing || isBatchRunning
+    }
+
+    /// キャンバス上部ストリップ（表示方式・前後ナビ等）を表示すべきか
+    var shouldShowCanvasTopStrip: Bool {
+        shouldShowTopWorkspaceModeBar
+    }
+
+    /// 単体編集モード（作業フォルダ・出力先フォルダともに未設定）でクイック書き出しを NSSavePanel へフォールバックすべきか
+    var shouldFallbackQuickExportToSavePanel: Bool {
+        workspaceRootFolder == nil && batchOutputFolder == nil && !browserStore.isVirtualSelection
+    }
+
+    /// 2D → 3D 編集時に Core ML 深度モデル未導入バナーを表示すべきか（決定論テスト可能）
+    static func shouldShowMissingDepthModelBanner(
+        isMonocular2DTo3D: Bool,
+        isAnyCoreMLDepthModelInstalled: Bool
+    ) -> Bool {
+        isMonocular2DTo3D && !isAnyCoreMLDepthModelInstalled
+    }
+
+    var shouldShowMissingDepthModelBanner: Bool {
+        Self.shouldShowMissingDepthModelBanner(
+            isMonocular2DTo3D: effectiveItemPipelineMode.isMonocular2DTo3D,
+            isAnyCoreMLDepthModelInstalled: StudioDepthEngine.isAnyModelInstalled(preferredAppFolder: "ViewStereo")
+        )
     }
 
     var canStartNewSessionFromMenu: Bool {
@@ -1375,9 +1431,10 @@ final class ViewStereoViewModel: ObservableObject {
         guard !isProcessing && !isBatchRunning && !isExportingVideo else { return }
         clearRecipeUndoHistory()
         clearVideoState()
-        if surfaceMode == .workbench {
-            surfaceMode = .editor
+        if surfaceMode != .library {
+            surfaceMode = .library
         }
+        isShowingInspector = false
         previewRenderGeneration += 1
 
         rawLeftRGB = nil
@@ -1399,6 +1456,7 @@ final class ViewStereoViewModel: ObservableObject {
         rightURL = nil
         workspaceActiveItemID = nil
         batchInputFolder = nil
+        batchOutputFolder = nil
         browserStore.clearFolder()
         hasWorkspaceFolder = false
         isSingleSBSInput = false
@@ -2029,6 +2087,36 @@ final class ViewStereoViewModel: ObservableObject {
         return target == root.path || target.hasPrefix(rootPath)
     }
 
+    private func prepareStandaloneSingleMediaSessionIfNeeded(for fileURL: URL) {
+        if isURLInsideCurrentWorkspace(fileURL) {
+            return
+        }
+        if workspaceRootFolder != nil || browserStore.isVirtualSelection || hasWorkspaceFolder {
+            cancelInitialVerification()
+            browserStore.clearFolder()
+            hasWorkspaceFolder = false
+            batchInputFolder = nil
+            batchOutputFolder = nil
+            folderSettingsMap.removeAll()
+            initialVerificationsMap.removeAll()
+            hasUnsavedFolderSettings = false
+        } else if let out = batchOutputFolder, isTemporaryLocation(out) {
+            batchOutputFolder = nil
+        }
+    }
+
+    private func enterEditorSurfaceForDirectSingleMedia() {
+        if surfaceMode != .editor {
+            surfaceMode = .editor
+        }
+        isShowingInspector = true
+        browserStore.configureOptions(
+            pairingMode: effectiveBrowserPairingMode,
+            includeSubfolders: batchIncludeSubfolders,
+            outputFolder: batchOutputFolder
+        )
+    }
+
     private func syncWorkspaceRootIfNeeded(for fileURL: URL) {
         if !isTemporaryLocation(fileURL) && !isURLInsideCurrentWorkspace(fileURL) {
             setWorkspaceRootFolder(fileURL.deletingLastPathComponent())
@@ -2084,15 +2172,12 @@ final class ViewStereoViewModel: ObservableObject {
             return
         }
 
-        // 4. 単一動画
+        // 4. 単一動画（親フォルダを勝手に展開せず即座に 2D→3D 編集へ直行）
         if let videoURL = urls.first(where: { WorkspaceScanner.supportedVideoExtensions.contains($0.pathExtension.lowercased()) }),
            urls.count == 1 {
-            syncWorkspaceRootIfNeeded(for: videoURL)
-            if interactionMode == .library {
-                loadOriginalSourceForLibrary(left: videoURL, right: nil, isVideo: true)
-            } else {
-                loadVideo(url: videoURL)
-            }
+            prepareStandaloneSingleMediaSessionIfNeeded(for: videoURL)
+            enterEditorSurfaceForDirectSingleMedia()
+            loadVideo(url: videoURL)
             return
         }
 
@@ -2133,20 +2218,17 @@ final class ViewStereoViewModel: ObservableObject {
                 if isTemporaryLocation(single) {
                     setVirtualWorkspaceSelection(urls: [single])
                 } else {
-                    syncWorkspaceRootIfNeeded(for: single)
-                    if interactionMode == .library {
-                        loadOriginalSourceForLibrary(left: firstSceneURL, right: nil, isVideo: false)
-                    } else {
-                        loadSingleSBSImage(url: firstSceneURL)
-                    }
+                    prepareStandaloneSingleMediaSessionIfNeeded(for: single)
+                    enterEditorSurfaceForDirectSingleMedia()
+                    pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(firstSceneURL)
+                    loadSingleSBSImage(url: firstSceneURL)
                 }
             } else {
-                syncWorkspaceRootIfNeeded(for: single)
-                if interactionMode == .library {
-                    loadOriginalSourceForLibrary(left: single, right: nil, isVideo: false)
-                } else {
-                    loadSingleSBSImage(url: single)
-                }
+                // 単一静止画は親フォルダを勝手に展開せず即編集へ直行（自動整準／2D→3D 自動判定を実行）
+                prepareStandaloneSingleMediaSessionIfNeeded(for: single)
+                enterEditorSurfaceForDirectSingleMedia()
+                pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(single)
+                loadSingleSBSImage(url: single)
             }
         }
     }
@@ -3877,8 +3959,10 @@ final class ViewStereoViewModel: ObservableObject {
         let targetURL: URL
         if let overrideURL = outputURLOverride {
             targetURL = overrideURL
-        } else if toQuickOutput {
-            let outDir = batchOutputFolder ?? sourceURL.deletingLastPathComponent().appendingPathComponent("ViewStereo_Output", isDirectory: true)
+        } else if toQuickOutput && !shouldFallbackQuickExportToSavePanel {
+            let outDir = batchOutputFolder
+                ?? workspaceRootFolder?.appendingPathComponent("ViewStereo_Output", isDirectory: true)
+                ?? sourceURL.deletingLastPathComponent().appendingPathComponent("ViewStereo_Output", isDirectory: true)
             try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
             targetURL = outDir.appendingPathComponent(defaultFilename)
         } else {
@@ -5648,9 +5732,8 @@ final class ViewStereoViewModel: ObservableObject {
             baseDir = chosen
         } else if let root = workspaceRootFolder {
             baseDir = root.appendingPathComponent("ViewStereo_Output", isDirectory: true)
-        } else if let leftParent = leftURL?.deletingLastPathComponent() {
-            baseDir = leftParent.appendingPathComponent("ViewStereo_Output", isDirectory: true)
         } else {
+            // 単体編集モード（workspaceRootFolder == nil）では親フォルダに勝手に ViewStereo_Output を作らず NSSavePanel へフォールバック
             exportImage()
             return
         }
@@ -5822,18 +5905,20 @@ final class ViewStereoViewModel: ObservableObject {
         hasHandledStartupWorkspacePrompt = true
 
         let settings = ViewStereoSettings.shared
-        switch settings.startupFolderAction {
-        case .doNothing:
+        switch Self.resolveStartupLaunchAction(
+            action: settings.startupFolderAction,
+            lastWorkspaceFolderPath: settings.lastWorkspaceFolderPath
+        ) {
+        case .showWelcome:
             return
-        case .reopenLastFolder:
-            if let lastPath = settings.lastWorkspaceFolderPath,
-               FileManager.default.fileExists(atPath: lastPath) {
-                setWorkspaceRootFolder(URL(fileURLWithPath: lastPath, isDirectory: true))
-                return
+        case .reopenFolder(let url):
+            setWorkspaceRootFolder(url)
+        case .promptFolderSheet:
+            if let presenter = startupFolderPanelPresenter {
+                presenter(window)
+            } else {
+                openWorkspaceFolderPanel(in: window)
             }
-            openWorkspaceFolderPanel(in: window)
-        case .showSheet:
-            openWorkspaceFolderPanel(in: window)
         }
     }
 

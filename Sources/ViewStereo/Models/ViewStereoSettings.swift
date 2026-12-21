@@ -2,9 +2,18 @@ import Combine
 import Foundation
 import StereoStudioCore
 
+/// 設定ウィンドウのタブ識別子
+enum ViewStereoSettingsTab: Int, Hashable {
+    case general = 0
+    case aiModels = 1
+    case library = 2
+}
+
 /// アプリ設定（UI大文字モード・AI深度モデル・メモリ管理等）
 final class ViewStereoSettings: ObservableObject {
     static let shared = ViewStereoSettings()
+
+    @Published var selectedSettingsTab: ViewStereoSettingsTab = .general
 
     @Published var autoSwapPseudoscopic: Bool = UserDefaults.standard.object(forKey: "VS.autoSwapPseudoscopic") as? Bool ?? true {
         didSet {

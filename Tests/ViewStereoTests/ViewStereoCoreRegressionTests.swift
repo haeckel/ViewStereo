@@ -2956,4 +2956,236 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertGreaterThan(meanLuma(batchA.0), 180.0, "個別設定 isNegativeInverted=true の plate_A は反転出力されること")
         XCTAssertLessThan(meanLuma(batchB.0), 90.0, "個別設定 isNegativeInverted=false の plate_B は非反転出力されること")
     }
+
+    // MARK: - 19. 初回起動導線・単一メディア即編集直行・Core ML 未導入バナー回帰テスト
+
+    /// 初回起動（lastWorkspaceFolderPath == nil または記録フォルダ不在）時は自動 NSOpenPanel を抑止し、
+    /// 履歴あり時の .reopenLastFolder 即復帰と .showSheet 明示設定は維持することを検証
+    func testFirstLaunchStartupResolutionSuppressesAutoSheetWhenNoHistory() throws {
+        let settings = ViewStereoSettings.shared
+        let prevAction = settings.startupFolderActionRaw
+        let prevLast = settings.lastWorkspaceFolderPath
+        let prevLastStereo = settings.lastStereoRestoreFolderPath
+        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
+        let prevRecent = settings.recentWorkspaceFolderPaths
+        let prevModes = settings.workspaceFolderModes
+        defer {
+            settings.startupFolderActionRaw = prevAction
+            settings.lastWorkspaceFolderPath = prevLast
+            settings.lastStereoRestoreFolderPath = prevLastStereo
+            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
+            settings.recentWorkspaceFolderPaths = prevRecent
+            settings.workspaceFolderModes = prevModes
+        }
+
+        let existingDir = tempWorkspaceDir.appendingPathComponent("Startup_Existing", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingDir, withIntermediateDirectories: true)
+        let missingPath = tempWorkspaceDir.appendingPathComponent("Startup_Missing", isDirectory: true).path
+
+        // 1. 純粋判定ヘルパの網羅検証
+        XCTAssertEqual(
+            ViewStereoViewModel.resolveStartupLaunchAction(action: .reopenLastFolder, lastWorkspaceFolderPath: nil),
+            .showWelcome
+        )
+        XCTAssertEqual(
+            ViewStereoViewModel.resolveStartupLaunchAction(action: .reopenLastFolder, lastWorkspaceFolderPath: missingPath),
+            .showWelcome
+        )
+        XCTAssertEqual(
+            ViewStereoViewModel.resolveStartupLaunchAction(action: .reopenLastFolder, lastWorkspaceFolderPath: existingDir.path),
+            .reopenFolder(URL(fileURLWithPath: existingDir.path, isDirectory: true))
+        )
+        XCTAssertEqual(
+            ViewStereoViewModel.resolveStartupLaunchAction(action: .showSheet, lastWorkspaceFolderPath: nil),
+            .promptFolderSheet
+        )
+        XCTAssertEqual(
+            ViewStereoViewModel.resolveStartupLaunchAction(action: .doNothing, lastWorkspaceFolderPath: existingDir.path),
+            .showWelcome
+        )
+
+        // 2. ViewModel 実呼び出し：初回履歴なし(.reopenLastFolder) → シート抑止・ウェルカム維持
+        settings.startupFolderAction = .reopenLastFolder
+        settings.lastWorkspaceFolderPath = nil
+        var promptCallCount = 0
+        let vmFirst = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vmFirst.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
+        vmFirst.presentStartupFolderPromptIfNeeded(in: nil)
+        XCTAssertEqual(promptCallCount, 0)
+        XCTAssertNil(vmFirst.workspaceRootFolder)
+        XCTAssertFalse(vmFirst.shouldShowTopWorkspaceModeBar)
+        XCTAssertFalse(vmFirst.shouldShowCanvasTopStrip)
+
+        // 3. ViewModel 実呼び出し：履歴あり(.reopenLastFolder) → 前回フォルダへ即復帰
+        settings.lastWorkspaceFolderPath = existingDir.path
+        let vmReopen = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vmReopen.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
+        vmReopen.presentStartupFolderPromptIfNeeded(in: nil)
+        XCTAssertEqual(promptCallCount, 0)
+        XCTAssertEqual(vmReopen.workspaceRootFolder?.standardizedFileURL, existingDir.standardizedFileURL)
+        XCTAssertTrue(vmReopen.shouldShowCanvasTopStrip)
+
+        // 4. ViewModel 実呼び出し：明示 .showSheet → シート起動フックが 1 回呼ばれる
+        settings.startupFolderAction = .showSheet
+        let vmSheet = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vmSheet.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
+        vmSheet.presentStartupFolderPromptIfNeeded(in: nil)
+        XCTAssertEqual(promptCallCount, 1)
+    }
+
+    /// 単一静止画／単一動画ドロップ時は親フォルダを勝手に展開せず即編集へ直行し、
+    /// 単体モードのメニュー・書き出しフォールバック整合および L/R 2ファイルペア／フォルダドロップの回帰防止を検証
+    func testSingleImageAndVideoDropEntersEditorWithoutAdoptingParentFolderAndPreservesLRPair() async throws {
+        let settings = ViewStereoSettings.shared
+        let prevLast = settings.lastWorkspaceFolderPath
+        let prevLastStereo = settings.lastStereoRestoreFolderPath
+        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
+        let prevRecent = settings.recentWorkspaceFolderPaths
+        let prevModes = settings.workspaceFolderModes
+        defer {
+            settings.lastWorkspaceFolderPath = prevLast
+            settings.lastStereoRestoreFolderPath = prevLastStereo
+            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
+            settings.recentWorkspaceFolderPaths = prevRecent
+            settings.workspaceFolderModes = prevModes
+        }
+
+        let desktopLikeDir = tempWorkspaceDir.appendingPathComponent("DesktopLike_SingleDrop", isDirectory: true)
+        try FileManager.default.createDirectory(at: desktopLikeDir, withIntermediateDirectories: true)
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 200, eyeHeight: 150, disparityPx: 4, seed: 91)
+        let singleURL = desktopLikeDir.appendingPathComponent("solo_sbs.png")
+        let unrelatedURL = desktopLikeDir.appendingPathComponent("unrelated_other.png")
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: singleURL)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: unrelatedURL)
+
+        let dummyFrame = makeMockDecodedFrame(r: 80, g: 120, b: 160, actualSeconds: 0.0)
+        let backend = StereoVideoPlaybackBackend(
+            makeSession: { MockVideoDepthSession(engineLabel: "MockSingleDropVideo") },
+            loadMetadata: { url in
+                VideoClipMetadata(
+                    url: url,
+                    durationSeconds: 1.5,
+                    naturalWidth: 320,
+                    naturalHeight: 180,
+                    nominalFPS: 30.0,
+                    estimatedFrameCount: 45,
+                    hasAudio: false,
+                    isHDR: false,
+                    isLikelySBS: false
+                )
+            },
+            decodePreviewFrame: { _, seconds, _, _ in
+                StereoVideoPlaybackBackend.DecodedPreviewFrame(
+                    rgb: dummyFrame.rgb,
+                    cgImage: dummyFrame.cgImage,
+                    width: dummyFrame.width,
+                    height: dummyFrame.height,
+                    actualSeconds: seconds
+                )
+            },
+            synthesizeStereoPair: { baseRGB, _, _, _, _, _, _, _, _ in
+                (baseRGB, baseRGB)
+            }
+        )
+        let coordinator = StereoVideoPlaybackCoordinator(backend: backend)
+        let vm = ViewStereoViewModel(videoPlaybackCoordinator: coordinator)
+        vm.stereoCardMode = .off
+        vm.useCoreMLCardSegmentation = false
+        vm.autoAlignOnLoad = true
+        vm.inputInterpretation = .forceStereo
+
+        // 1. 単一静止画ドロップ：親フォルダを取り込まず即編集へ直行・自動整準まで完了
+        vm.handleDroppedURLs([singleURL])
+        let singleReady = await waitUntil(timeoutSeconds: 12.0) {
+            !vm.isProcessing && vm.hasLoadedImages && vm.isAligned && vm.leftURL == singleURL
+        }
+        XCTAssertTrue(singleReady)
+        XCTAssertNil(vm.workspaceRootFolder, "単一画像ドロップで親フォルダを勝手に展開してはならない")
+        XCTAssertFalse(vm.hasWorkspaceFolder)
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertTrue(vm.isShowingInspector)
+        XCTAssertTrue(vm.shouldShowCanvasTopStrip)
+        // 単体モードのメニュー・書き出し整合
+        XCTAssertFalse(vm.canRunBatchExportFromMenu)
+        XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
+        XCTAssertFalse(vm.canImportSidecarFromMenu)
+        XCTAssertTrue(vm.shouldFallbackQuickExportToSavePanel)
+
+        // 2. 単一動画ドロップ：親フォルダを取り込まず即座に 2D→3D 編集へ直行
+        let videoURL = desktopLikeDir.appendingPathComponent("solo_clip.mov")
+        vm.handleDroppedURLs([videoURL])
+        let videoReady = await waitUntil(timeoutSeconds: 5.0) {
+            !vm.isProcessing && vm.isVideoLoaded && vm.hasLoadedImages
+        }
+        XCTAssertTrue(videoReady)
+        XCTAssertNil(vm.workspaceRootFolder, "単一動画ドロップで親フォルダを勝手に展開してはならない")
+        XCTAssertFalse(vm.hasWorkspaceFolder)
+        XCTAssertEqual(vm.surfaceMode, .editor)
+        XCTAssertTrue(vm.isShowingInspector)
+        XCTAssertTrue(vm.effectiveItemPipelineMode.isMonocular2DTo3D)
+        XCTAssertTrue(vm.shouldFallbackQuickExportToSavePanel)
+
+        // 3. 新規セッションでリセットすると library / inspector 非表示 / ウェルカム状態へ復帰
+        vm.resetToInitialState()
+        XCTAssertEqual(vm.surfaceMode, .library)
+        XCTAssertFalse(vm.isShowingInspector)
+        XCTAssertFalse(vm.shouldShowCanvasTopStrip)
+        XCTAssertNil(vm.workspaceRootFolder)
+
+        // 4. 回帰防止：_L / _R の 2 ファイルペア同時ドロップは従来どおり L/R ペア読み込み（左・右両URLが分離ロードされる）
+        let pairDir = tempWorkspaceDir.appendingPathComponent("LRPairDropDir", isDirectory: true)
+        try FileManager.default.createDirectory(at: pairDir, withIntermediateDirectories: true)
+        let leftURL = pairDir.appendingPathComponent("scene_L.png")
+        let rightURL = pairDir.appendingPathComponent("scene_R.png")
+        let eyeW = 120, eyeH = 90
+        let leftRGB = [UInt8](repeating: 140, count: eyeW * eyeH * 3)
+        let rightRGB = [UInt8](repeating: 150, count: eyeW * eyeH * 3)
+        try writePNG(rgb: leftRGB, width: eyeW, height: eyeH, to: leftURL)
+        try writePNG(rgb: rightRGB, width: eyeW, height: eyeH, to: rightURL)
+
+        vm.handleDroppedURLs([leftURL, rightURL])
+        let pairReady = await waitUntil(timeoutSeconds: 5.0) {
+            vm.leftURL == leftURL && vm.rightURL == rightURL && vm.originalSourceImage != nil
+        }
+        XCTAssertTrue(pairReady)
+        XCTAssertEqual(vm.surfaceMode, .library, "2ファイルペア同時ドロップは従来どおりのライブラリ経路を維持すること")
+        XCTAssertEqual(vm.leftURL, leftURL)
+        XCTAssertEqual(vm.rightURL, rightURL)
+
+        // 5. 回帰防止：フォルダドロップは従来どおり library モードでフォルダを開く
+        vm.setSurfaceMode(.editor)
+        vm.handleDroppedURLs([desktopLikeDir])
+        XCTAssertEqual(vm.workspaceRootFolder?.standardizedFileURL, desktopLikeDir.standardizedFileURL)
+        XCTAssertEqual(vm.surfaceMode, .library)
+        XCTAssertFalse(vm.isShowingInspector)
+        XCTAssertFalse(vm.shouldFallbackQuickExportToSavePanel)
+    }
+
+    /// 2D → 3D 編集時の Core ML 深度モデル未導入インラインバナー表示条件を検証
+    func testMissingDepthModelBannerVisibilityCondition() {
+        XCTAssertTrue(
+            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
+                isMonocular2DTo3D: true,
+                isAnyCoreMLDepthModelInstalled: false
+            )
+        )
+        XCTAssertFalse(
+            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
+                isMonocular2DTo3D: true,
+                isAnyCoreMLDepthModelInstalled: true
+            )
+        )
+        XCTAssertFalse(
+            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
+                isMonocular2DTo3D: false,
+                isAnyCoreMLDepthModelInstalled: false
+            )
+        )
+        XCTAssertFalse(
+            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
+                isMonocular2DTo3D: false,
+                isAnyCoreMLDepthModelInstalled: true
+            )
+        )
+    }
 }
