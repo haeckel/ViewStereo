@@ -4,6 +4,196 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.3.9 リリースノート / Release Notes (2026.12.21)
+
+==================================================
+【ViewStereo v0.3.9 新機能・改善点 / New Features & Improvements】
+==================================================
+- コアアーキテクチャの全面モジュール刷新（14モジュール分離）:
+  - アライメント（StereoAlignmentEngine）、ステレオ窓最適化（StereoWindowOptimizer）、ヴィンテージ修復（StereoVintageRestorationEngine）、動画再生（StereoVideoPlaybackCoordinator）、バッチ処理（StereoBatchProcessor）、書き出し（StereoExportCoordinator）、永続化（StereoPersistenceCoordinator）、メディア読込（StereoMediaIngestor）など14の独立モジュールへ再設計。
+  - 62件の自動テスト（うち37件のコア回帰テストスイート）を整備し、動作の安定性と保守性を大幅に向上。
+- 2D→3D 写真／動画 UI の洗練 & フォルダ別処理モード記憶:
+  - 2D→3D 写真・動画の操作 UI と動画フォールバック保護を強化。
+  - 「最近使ったフォルダ」切替時にフォルダごとの処理モード（Stereo復元／2D→3D）を自動記憶・復元するよう改善。
+
+--------------------------------------------------
+[v0.3.9 New Features & Highlights]
+- Comprehensive Core Architecture Modularization (14 Modules):
+  - Refactored alignment, stereo window optimization, vintage restoration, video playback, batch processing, export, persistence, and media ingestion (StereoMediaIngestor) into 14 independent modules backed by 62 automated tests (including 37 core regression tests).
+- Refined 2D-to-3D UI & Per-Folder Processing Mode Persistence:
+  - Polished 2D-to-3D photo/video UI and video fallback guards, and added automatic per-folder processing mode restoration when switching recent folders.
+
+==================================================
+
+ViewStereo v0.3.8 リリースノート / Release Notes (2026.12.18)
+
+==================================================
+【ViewStereo v0.3.8 新機能・改善点 / New Features & Improvements】
+==================================================
+- View-Master リール処理の大幅強化:
+  - ワークスペースブラウザ上でリール画像を「親コンテナ＋7子シーン」の展開ツリーとして表示。
+  - リール単位の手動オーバーライド（裏表反転・Scene 1 シフト・誤検出解除・微調整）の永続保存およびマルチリール自動スキャンに対応。
+- 対応画像フォーマット拡張 & 統合キャッシュ管理:
+  - HEIF / AVIF / JPEG XL の読み込みに新対応し、ライブラリ統合キャッシュ管理と View-Master 専用単体テストを整備。
+
+--------------------------------------------------
+[v0.3.8 New Features & Highlights]
+- Major View-Master Reel Processing Upgrade:
+  - Displays reels as expandable parent containers with 7 child scenes in the workspace browser, supporting persistent per-reel overrides (back-scanned flip, Scene 1 shift, false-positive disable, fine adjustments) and multi-reel scanning.
+- Expanded Format Support & Centralized Caching:
+  - Added HEIF, AVIF, and JPEG XL image support along with centralized reel caching and dedicated View-Master unit tests.
+
+==================================================
+
+ViewStereo v0.3.7 リリースノート / Release Notes (2026.12.18)
+
+==================================================
+【ViewStereo v0.3.7 新機能・改善点 / New Features & Improvements】
+==================================================
+- 2D→3D 立体視生成パイプライン刷新（LaMa AI クリーンプレート & 前方 Z バッファ DIBR）:
+  - 最新の StereoStudioCore（StudioCleanPlateGenerator / StudioMetalDIBR）と連携し、前景背後のオクルージョン領域を LaMa AI インペイントで自然補完（静止画で既定有効）。ゴーストや背景破綻を大幅に低減。
+  - 静止画・動画双方の 2D→3D 変換時に画面端の引き伸ばしアーティファクトを自動トリミングする自動境界クロップ（autoCropBorders）に対応。
+
+--------------------------------------------------
+[v0.3.7 New Features & Highlights]
+- Upgraded 2D-to-3D Synthesis Pipeline (LaMa Clean-Plate & Forward Z-Buffer DIBR):
+  - Integrated StereoStudioCore's StudioCleanPlateGenerator and forward Z-buffer DIBR (LaMa clean-plate enabled by default for stills) to eliminate ghosting and occlusion artifacts.
+  - Added automatic border cropping (autoCropBorders) for clean edge-stretch-free still and video 2D-to-3D output.
+
+==================================================
+
+ViewStereo v0.3.6 リリースノート / Release Notes (2026.12.17)
+
+==================================================
+【ViewStereo v0.3.6 新機能・改善点 / New Features & Improvements】
+==================================================
+- ツールバー＆ワークスペース UI 刷新・カスタムホバーツールチップ導入:
+  - ツールバーおよびファイルブラウザ周りのレイアウトを洗練し、視認性・応答性の高いカスタムホバーツールチップを新導入。
+  - 日本語 UI 表記（「Stereo復元」・一括書出ラベル等）をわかりやすく統一し、メニューバーおよびワークベンチ操作性を向上。
+
+--------------------------------------------------
+[v0.3.6 New Features & Highlights]
+- Toolbar & Workspace UI Refinement & Custom Hover Tooltips:
+  - Streamlined toolbar and file browser layout with a responsive, high-contrast custom hover tooltip system.
+  - Standardized UI terminology (Stereo Restore, batch export) and enhanced menu bar and workbench ergonomics.
+
+==================================================
+
+ViewStereo v0.3.5 リリースノート / Release Notes (2026.12.17)
+
+==================================================
+【ViewStereo v0.3.5 新機能・改善点 / New Features & Improvements】
+==================================================
+- ステレオスライドショー機能の新搭載:
+  - フルスクリーンおよび外部ディスプレイ／3D TV 出力に対応。Full-SBS・Half-SBS・物理偏光インターレース出力、黒挟みフェード等のトランジション、シャッフル＆先読みプリフェッチ、メインブラウザ連動切替をサポート。
+- Stereo Realist 35mm スライドマウント自動検出:
+  - 黒枠・白紙枠の Stereo Realist スライド（パンチ穴・反射含む）を自動認識し、左右チップ領域を正確に抽出する専用検出器（StereoRealistSlideDetector）を追加。
+
+--------------------------------------------------
+[v0.3.5 New Features & Highlights]
+- New Stereo Slideshow Mode:
+  - Fullscreen and external display / 3D TV output with Full-SBS, Half-SBS, physical polarized interlacing, transitions (dip to black, cut, crossfade), shuffle/prefetch, and browser-synced switching.
+- Stereo Realist 35mm Slide Mount Auto-Detection:
+  - Added StereoRealistSlideDetector to accurately extract left and right chips from black and white paper Stereo Realist slide mounts.
+
+==================================================
+
+ViewStereo v0.3.4 リリースノート / Release Notes (2026.12.17)
+
+==================================================
+【ViewStereo v0.3.4 新機能・改善点 / New Features & Improvements】
+==================================================
+- アプリ内ヘルプ（日英）を全面拡充し、ヘルプウィンドウの初期サイズを 900×680 に拡大。
+- 公式サイトおよびオンラインマニュアルに湾曲台紙（Curved Mount）および経年歪み補正（Aging Warp）の図解ガイドを追加。
+
+--------------------------------------------------
+[v0.3.4 New Features & Highlights]
+- Expanded built-in Help documentation (Japanese & English) and enlarged the default Help window size to 900×680.
+- Added visual diagrams for Curved Mount flattening and Aging Warp correction to the official website and online manual.
+
+==================================================
+
+ViewStereo v0.3.3 リリースノート / Release Notes (2026.12.16)
+
+==================================================
+【ViewStereo v0.3.3 新機能・改善点 / New Features & Improvements】
+==================================================
+- View-Master リール対応: View-Master リール画像の解析・ステレオペア抽出（ViewMasterReelProcessor）を新搭載。
+- ワークベンチ統合パイプライン & 湾曲台紙補正: 幾何・湾曲（Curved Mount）・枠・立体窓を一貫調整できるパイプラインモデルを導入。
+- 品質・安定性強化: ワークベンチパイプラインの自動テストを追加し、セグメンテーションおよびキャッシュ処理の信頼性を向上。
+
+--------------------------------------------------
+[v0.3.3 New Features & Highlights]
+- View-Master Reel Support: Added ViewMasterReelProcessor for automatic analysis and stereo pair extraction from View-Master reels.
+- Unified Workbench Pipeline & Curved Mount Correction: Introduced StereoWorkbenchPipelineModel to seamlessly adjust geometry, curved mounts, masks, and stereo windows.
+- Quality & Stability: Added automated workbench pipeline tests and improved segmentation and preview cache reliability.
+
+==================================================
+
+ViewStereo v0.3.2 リリースノート / Release Notes (2026.12.09)
+
+==================================================
+【ViewStereo v0.3.2 新機能・改善点 / New Features & Improvements】
+==================================================
+- ステレオウィンドウ自動最適化同期の厳密化と状態遷移の改善。
+- 現在のウィンドウ位置が自動最適値と異なる場合のみ「自動最適化」アクションを有効化するよう精緻化。
+
+--------------------------------------------------
+[v0.3.2 New Features & Highlights]
+- Hardened stereo window auto-optimization synchronization and state transitions after loading/alignment.
+- Refined the Auto-Optimize button state to activate only when the current window differs from the computed optimum.
+
+==================================================
+
+ViewStereo v0.3.1 リリースノート / Release Notes (2026.12.09)
+
+==================================================
+【ViewStereo v0.3.1 新機能・改善点 / New Features & Improvements】
+==================================================
+- カード傾き補正（Card Tilt）を搭載し、プレビュー・デジタルリマウント・書き出しへ一貫反映。
+- StereoCardSeg モデル更新およびセグメンテーション／台紙レンダリングのモジュール化により精度・安定性を向上。
+- フォルダ・画像・動画・.vstereo・.vslib のドロップ開始導線に対応。
+
+--------------------------------------------------
+[v0.3.1 New Features & Highlights]
+- Added Card Tilt correction applied consistently across preview, digital remount, and export.
+- Updated StereoCardSeg model and modularized segmentation and mount rendering pipelines.
+- Added drag-and-drop launch support for folders, images, videos, .vstereo, and .vslib files.
+
+==================================================
+
+ViewStereo v0.3.0 リリースノート / Release Notes (2026.12.09)
+
+==================================================
+【ViewStereo v0.3.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- 手動マスクガイドのインセット比率をクロップ境界計算に正確に反映し、縁の台紙巻き込みを防止。
+- 集中ライブラリ管理（.vslib）、ZIP バックアップ／復元、StereoCardSeg v5 信頼領域ガードを集大成した v0.3 マイルストーン。
+
+--------------------------------------------------
+[v0.3.0 New Features & Highlights]
+- Applied manual mask guide inset ratios accurately to crop bounds to prevent mount border bleed.
+- v0.3.0 milestone consolidating centralized library management (.vslib), ZIP backup/restore, and StereoCardSeg v5 trust-region guards.
+
+==================================================
+
+ViewStereo v0.2.8 – v0.2.20 主な進化まとめ / Key Highlights (2026.11.28 – 2026.12.09)
+
+==================================================
+- 1-Click Mask Editor（SAM 2.1 連動）＆ StereoCard Workbench 統合ウィンドウを新設（リアルタイム双方向同期、手動シフト保持）。
+- 一元管理ライブラリ（ViewStereo Library.vslib）・登録フォルダ管理 UI・ZIP バックアップ／復元を導入。
+- StereoCardSeg v3 / v4 / v5 Core ML モデル刷新、SAM 3 自動フォールバック再検出、およびステレオカード向け左右逆視差検出を追加。
+- 赤スタンプ・検印の自動検出＆非破壊修復、片目からの AI 3D 再生成、2パス・アンサンブル Vision OCR＆EXIF 埋め込みを搭載。
+- バックグラウンド差分初期検証＆OCR 全文検索、プレビューキャッシュ即時更新、および自動アップデート配信の安定化を実施。
+
+--------------------------------------------------
+[v0.2.8 – v0.2.20 Summary Highlights]
+- Introduced 1-Click Mask Editor (SAM 2.1), StereoCard Workbench with real-time bidirectional sync, and centralized library management (.vslib) with ZIP backup/restore.
+- Upgraded StereoCardSeg through v3/v4/v5 with SAM 3 fallback, card-level pseudoscopic detection, red stamp non-destructive removal, and 2-pass Vision OCR with EXIF embedding.
+- Added background differential verification, OCR full-text search, instant preview cache updates, and hardened auto-update delivery.
+
+==================================================
+
 ViewStereo v0.2.7 リリースノート / Release Notes (2026.11.26)
 
 ==================================================
