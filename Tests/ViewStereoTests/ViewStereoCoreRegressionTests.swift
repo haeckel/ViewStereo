@@ -3188,4 +3188,210 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
             )
         )
     }
+
+    // MARK: - 20. 一覧（Library）モード表示対象・メタデータ一致＆遅延上書き防止回帰テスト
+
+    /// Core ML 非依存で以下 3 シナリオを決定論的に検証:
+    /// 1) 先頭アイテム読み込み中に別アイテムへ切り替えた際、遅延完了した先頭タスクが後発アイテムの画像・解像度を上書きしないこと
+    /// 2) 一覧（1件目）→ 編集（8件目へ切替）→ 一覧復帰で、1件目の画像・解像度が残らず 8件目へ確実に切り替わること
+    /// 3) フォルダを開き直した直後および高速連続切替でも、最終選択アイテムの URL・画像・解像度が一致すること
+    func testLibraryPreviewMatchesSelectedItemAcrossDelayedLoadEditRoundTripAndFolderReopen() async throws {
+        let settings = ViewStereoSettings.shared
+        let prevLast = settings.lastWorkspaceFolderPath
+        let prevLastStereo = settings.lastStereoRestoreFolderPath
+        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
+        let prevRecent = settings.recentWorkspaceFolderPaths
+        let prevModes = settings.workspaceFolderModes
+        defer {
+            settings.lastWorkspaceFolderPath = prevLast
+            settings.lastStereoRestoreFolderPath = prevLastStereo
+            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
+            settings.recentWorkspaceFolderPaths = prevRecent
+            settings.workspaceFolderModes = prevModes
+        }
+
+        // UUID 末尾が類似する 2 ファイル（実機現象と同構造・異なる解像度＆色）
+        let sampleDir = tempWorkspaceDir.appendingPathComponent("LibrarySyncSample", isDirectory: true)
+        try FileManager.default.createDirectory(at: sampleDir, withIntermediateDirectories: true)
+        let firstURL = sampleDir.appendingPathComponent("5fb9bd93-b2f1-44d0-8f65-6a695c018654_3000.jpg")
+        let eighthURL = sampleDir.appendingPathComponent("635b4f49-c122-44fe-86b7-3e38b3346fc4_3000.jpg")
+
+        // 1件目: 160x100 赤系、8件目: 180x90 青系（サイズ・色ともに明確に識別可能）
+        var redRGB = [UInt8](repeating: 0, count: 160 * 100 * 3)
+        for i in 0..<(160 * 100) {
+            redRGB[i * 3] = 220; redRGB[i * 3 + 1] = 30; redRGB[i * 3 + 2] = 30
+        }
+        var blueRGB = [UInt8](repeating: 0, count: 180 * 90 * 3)
+        for i in 0..<(180 * 90) {
+            blueRGB[i * 3] = 25; blueRGB[i * 3 + 1] = 70; blueRGB[i * 3 + 2] = 230
+        }
+        try writePNG(rgb: redRGB, width: 160, height: 100, to: firstURL)
+        try writePNG(rgb: blueRGB, width: 180, height: 90, to: eighthURL)
+
+        let sampleCenterRGB: (NSImage) -> (Int, Int, Int)? = { img in
+            guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let w = cg.width, h = cg.height
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            guard let ctx = CGContext(
+                data: &buf,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let idx = ((h / 2) * w + (w / 2)) * 4
+            return (Int(buf[idx]), Int(buf[idx + 1]), Int(buf[idx + 2]))
+        }
+
+        // ---------------------------------------------------------------
+        // シナリオ 1: 先頭アイテム読み込みを人工遅延させ、後発アイテムへ切替後に
+        //            遅延完了した先頭タスクが上書きしないことを決定論的に検証
+        // ---------------------------------------------------------------
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vm.inputInterpretation = .forceStereo
+
+        final class GateBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            private var opened = false
+            private var startedFirst = false
+
+            func markFirstStartedAndWait() async {
+                let alreadyOpen: Bool = lock.withLock {
+                    startedFirst = true
+                    return opened
+                }
+                if alreadyOpen { return }
+                await withCheckedContinuation { cont in
+                    lock.withLock {
+                        if opened {
+                            cont.resume()
+                        } else {
+                            continuation = cont
+                        }
+                    }
+                }
+            }
+
+            func isFirstStarted() -> Bool {
+                lock.withLock { startedFirst }
+            }
+
+            func releaseFirst() {
+                let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                    opened = true
+                    let c = continuation
+                    continuation = nil
+                    return c
+                }
+                cont?.resume()
+            }
+        }
+
+        let gate = GateBox()
+        let redImg = try XCTUnwrap(StereoImageIO.makeNSImage(from: redRGB, width: 160, height: 100))
+        let blueImg = try XCTUnwrap(StereoImageIO.makeNSImage(from: blueRGB, width: 180, height: 90))
+        let firstStd = firstURL.standardizedFileURL
+        let eighthStd = eighthURL.standardizedFileURL
+
+        // キャンセルされても遅延後に値を返す非協力ローダーで、世代＆URL一致ガードの堅牢性を検証
+        vm.originalSourceLoaderOverride = { left, _, _ in
+            if left.standardizedFileURL == firstStd {
+                await gate.markFirstStartedAndWait()
+                return (redImg, "160×100")
+            }
+            if left.standardizedFileURL == eighthStd {
+                return (blueImg, "180×90")
+            }
+            return nil
+        }
+
+        vm.loadOriginalSourceForLibrary(left: firstURL, right: nil, isVideo: false)
+        let firstStarted = await waitUntil(timeoutSeconds: 3.0) { gate.isFirstStarted() }
+        XCTAssertTrue(firstStarted)
+
+        // 先頭タスク進行中に 8 件目へ切替
+        vm.loadOriginalSourceForLibrary(left: eighthURL, right: nil, isVideo: false)
+        let eighthLoaded = await waitUntil(timeoutSeconds: 3.0) {
+            vm.originalSourceIdentity?.leftURL == eighthStd && vm.originalSourceImage != nil
+        }
+        XCTAssertTrue(eighthLoaded)
+        XCTAssertEqual(vm.leftURL?.standardizedFileURL, eighthStd)
+        XCTAssertEqual(vm.originalSourceInfoText, "180×90")
+
+        // 先頭タスクの遅延ブロックを解放し、完了後もしばらく待って上書きされないことを確認
+        gate.releaseFirst()
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        XCTAssertEqual(vm.leftURL?.standardizedFileURL, eighthStd)
+        XCTAssertEqual(vm.originalSourceIdentity?.leftURL, eighthStd)
+        XCTAssertEqual(vm.originalSourceInfoText, "180×90", "遅延完了した先頭タスクが解像度メタデータを上書きしてはならない")
+        let afterDelayPixel = try XCTUnwrap(vm.originalSourceImage.flatMap(sampleCenterRGB))
+        XCTAssertGreaterThan(afterDelayPixel.2, 180, "遅延完了した先頭タスク（赤）が後発画像（青）を上書きしてはならない")
+        XCTAssertLessThan(afterDelayPixel.0, 60)
+
+        // ---------------------------------------------------------------
+        // シナリオ 2: 実デコーダでの「一覧(1件目) → 編集(8件目へ切替) → 一覧復帰」
+        //            （実機再現パス：編集時の stale 残留で 1件目が表示される不具合の回帰防止）
+        // ---------------------------------------------------------------
+        vm.originalSourceLoaderOverride = nil
+        vm.setSurfaceMode(.library)
+        vm.loadOriginalSourceForLibrary(left: firstURL, right: nil, isVideo: false)
+        let firstRealLoaded = await waitUntil(timeoutSeconds: 5.0) {
+            vm.originalSourceIdentity?.leftURL == firstStd && vm.originalSourceInfoText == "160×100"
+        }
+        XCTAssertTrue(firstRealLoaded)
+        let firstPixel = try XCTUnwrap(vm.originalSourceImage.flatMap(sampleCenterRGB))
+        XCTAssertGreaterThan(firstPixel.0, 180)
+
+        // 編集モードへ移り、8件目を選択・ロード
+        vm.setSurfaceMode(.editor)
+        vm.loadSingleSBSImage(url: eighthURL)
+        let eighthEditLoaded = await waitUntil(timeoutSeconds: 5.0) {
+            !vm.isProcessing && vm.hasLoadedImages && vm.leftURL?.standardizedFileURL == eighthStd
+        }
+        XCTAssertTrue(eighthEditLoaded)
+        // 編集で別アイテムへ切り替えた時点で旧 1件目の originalSourceImage は無効化されていること
+        XCTAssertNil(vm.originalSourceImage)
+        XCTAssertNil(vm.originalSourceIdentity)
+
+        // 一覧へ戻す → 8件目の元画像（青・180×90）が確実にロード・表示されること
+        vm.setSurfaceMode(.library)
+        let eighthLibrarySynced = await waitUntil(timeoutSeconds: 5.0) {
+            vm.originalSourceIdentity?.leftURL == eighthStd && vm.originalSourceImage != nil
+        }
+        XCTAssertTrue(eighthLibrarySynced)
+        XCTAssertEqual(vm.leftURL?.standardizedFileURL, eighthStd)
+        XCTAssertEqual(vm.originalSourceInfoText, "180×90")
+        let eighthPixel = try XCTUnwrap(vm.originalSourceImage.flatMap(sampleCenterRGB))
+        XCTAssertGreaterThan(eighthPixel.2, 180)
+        XCTAssertLessThan(eighthPixel.0, 60)
+
+        // ---------------------------------------------------------------
+        // シナリオ 3: フォルダを開き直した直後＆高速連続切替でも一致すること
+        // ---------------------------------------------------------------
+        vm.setWorkspaceRootFolder(sampleDir, explicitWorkspaceMode: .stereoRestore)
+        let scanned = await waitUntil(timeoutSeconds: 5.0) {
+            !vm.browserStore.isScanning && vm.browserStore.allVisibleItems().count == 2
+        }
+        XCTAssertTrue(scanned)
+        // 高速に 1件目 → 8件目 → 1件目 → 8件目 と連続切替
+        vm.loadOriginalSourceForLibrary(left: firstURL, right: nil, isVideo: false)
+        vm.loadOriginalSourceForLibrary(left: eighthURL, right: nil, isVideo: false)
+        vm.loadOriginalSourceForLibrary(left: firstURL, right: nil, isVideo: false)
+        vm.loadOriginalSourceForLibrary(left: eighthURL, right: nil, isVideo: false)
+
+        let rapidSynced = await waitUntil(timeoutSeconds: 5.0) {
+            vm.originalSourceIdentity?.leftURL == eighthStd
+                && vm.originalSourceInfoText == "180×90"
+                && vm.originalSourceImage != nil
+        }
+        XCTAssertTrue(rapidSynced)
+        let rapidPixel = try XCTUnwrap(vm.originalSourceImage.flatMap(sampleCenterRGB))
+        XCTAssertGreaterThan(rapidPixel.2, 180)
+        XCTAssertLessThan(rapidPixel.0, 60)
+    }
 }

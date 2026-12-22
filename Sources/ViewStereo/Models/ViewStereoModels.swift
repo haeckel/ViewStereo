@@ -35,6 +35,31 @@ final class ViewStereoViewModel: ObservableObject {
     private var pendingForceAutoAlignOnLoad: Bool = false
     private var currentImageLoadTask: Task<Void, Never>? = nil
     private var imageLoadGeneration: Int = 0
+    private var currentOriginalSourceTask: Task<Void, Never>? = nil
+    private var originalSourceLoadGeneration: Int = 0
+
+    /// 一覧（Library）プレビュー画像の帰属対象（URL 正規化済み・単一画像時の right==left を吸収）
+    struct OriginalSourceIdentity: Equatable, Sendable {
+        let leftURL: URL
+        let rightURL: URL?
+        let isVideo: Bool
+
+        init(leftURL: URL, rightURL: URL?, isVideo: Bool) {
+            let stdLeft = leftURL.standardizedFileURL
+            self.leftURL = stdLeft
+            if let r = rightURL {
+                let stdRight = r.standardizedFileURL
+                self.rightURL = (stdRight == stdLeft) ? nil : stdRight
+            } else {
+                self.rightURL = nil
+            }
+            self.isVideo = isVideo
+        }
+    }
+
+    typealias OriginalSourceLoader = @Sendable (_ left: URL, _ right: URL?, _ isVideo: Bool) async -> (NSImage?, String)?
+    /// テスト差し替え用フック（nil の場合は通常の StereoImageIO / AVAssetImageGenerator デコードを使用）
+    var originalSourceLoaderOverride: OriginalSourceLoader? = nil
 
     var browserViewMode: WorkspaceBrowserViewMode {
         get { browserStore.viewMode }
@@ -263,6 +288,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     @Published var originalSourceImage: NSImage? = nil
     @Published var originalSourceInfoText: String = ""
+    @Published private(set) var originalSourceIdentity: OriginalSourceIdentity? = nil
     @Published var pendingPairRenameFiles: (left: URL, right: URL)? = nil
     private var hasPreparedEditPipelineForCurrentItem: Bool = false
     @Published var is2D3DSectionExpanded: Bool = true
@@ -1534,8 +1560,7 @@ final class ViewStereoViewModel: ObservableObject {
         restorationProgressMessage = ""
         statusMessage = ""
         displayImage = nil
-        originalSourceImage = nil
-        originalSourceInfoText = ""
+        clearOriginalSourcePreview()
         hasPreparedEditPipelineForCurrentItem = false
         isCurrentItemVideo = false
     }
@@ -1935,8 +1960,17 @@ final class ViewStereoViewModel: ObservableObject {
                       let item = self.browserStore.selectedSingleFileItem() else {
                     return
                 }
-                if (self.leftURL == item.leftURL &&
-                    self.rightURL == item.rightURL &&
+                let itemIdentity = OriginalSourceIdentity(leftURL: item.leftURL, rightURL: item.rightURL, isVideo: item.isVideo)
+                let currentIdentity: OriginalSourceIdentity? = self.leftURL.map {
+                    OriginalSourceIdentity(leftURL: $0, rightURL: self.rightURL, isVideo: self.isVideoLoaded || self.isCurrentItemVideo)
+                }
+                if self.interactionMode == .library {
+                    if currentIdentity == itemIdentity,
+                       self.originalSourceIdentity == itemIdentity,
+                       self.originalSourceImage != nil {
+                        return
+                    }
+                } else if (currentIdentity == itemIdentity &&
                     (self.hasLoadedImages || self.isVideoLoaded || self.isProcessing)) ||
                    (self.workspaceActiveItemID == item.id && self.isProcessing) {
                     return
@@ -2274,6 +2308,7 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceItemStatuses[url.path] = .processing
         leftURL = url
         rightURL = url
+        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil, isVideo: false))
         isAligned = false
         lastRequestedDepthEngine = nil
         windowShiftX = 0
@@ -2612,6 +2647,7 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceItemStatuses[activeID] = .processing
         leftURL = left
         rightURL = right
+        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: false))
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
@@ -3762,6 +3798,7 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceItemStatuses[url.path] = .processing
         leftURL = url
         rightURL = url
+        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil, isVideo: true))
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
@@ -5986,6 +6023,12 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func setWorkspaceRootFolder(_ folder: URL, explicitWorkspaceMode: ViewStereoWorkspaceMode? = nil) {
+        browserSelectionPreviewTask?.cancel()
+        browserSelectionPreviewTask = nil
+        currentImageLoadTask?.cancel()
+        currentImageLoadTask = nil
+        imageLoadGeneration += 1
+        clearOriginalSourcePreview()
         enterLibraryMode()
         cancelInitialVerification()
         if isBatchRunning || batchTask != nil {
@@ -5994,6 +6037,14 @@ final class ViewStereoViewModel: ObservableObject {
         if isVideoLoaded || videoPlaybackCoordinator.hasActiveSession {
             clearVideoState()
         }
+        leftURL = nil
+        rightURL = nil
+        workspaceActiveItemID = nil
+        isCurrentItemVideo = false
+        hasPreparedEditPipelineForCurrentItem = false
+        clearStaticImageBuffers()
+        displayImage = nil
+        isAligned = false
 
         let stdFolder = folder.standardizedFileURL
         let outDir = stdFolder.appendingPathComponent("ViewStereo_Output", isDirectory: true)
@@ -6391,8 +6442,14 @@ final class ViewStereoViewModel: ObservableObject {
                 includeSubfolders: batchIncludeSubfolders,
                 outputFolder: batchOutputFolder
             )
-            if originalSourceImage == nil, let l = leftURL {
-                refreshOriginalSourceImageOnly(left: l, right: rightURL, isVideo: isVideoLoaded || isCurrentItemVideo)
+            if let l = leftURL {
+                let isVid = isVideoLoaded || isCurrentItemVideo
+                let expected = OriginalSourceIdentity(leftURL: l, rightURL: rightURL, isVideo: isVid)
+                if originalSourceImage == nil || originalSourceIdentity != expected {
+                    refreshOriginalSourceImageOnly(left: l, right: rightURL, isVideo: isVid)
+                }
+            } else {
+                clearOriginalSourcePreview()
             }
             return true
 
@@ -6465,7 +6522,24 @@ final class ViewStereoViewModel: ObservableObject {
         return true
     }
 
+    private func clearOriginalSourcePreview() {
+        currentOriginalSourceTask?.cancel()
+        currentOriginalSourceTask = nil
+        originalSourceLoadGeneration += 1
+        originalSourceImage = nil
+        originalSourceInfoText = ""
+        originalSourceIdentity = nil
+    }
+
+    private func invalidateOriginalSourcePreviewIfNeeded(for targetIdentity: OriginalSourceIdentity) {
+        if originalSourceIdentity != targetIdentity {
+            clearOriginalSourcePreview()
+        }
+    }
+
     func loadOriginalSourceForLibrary(left: URL, right: URL?, isVideo: Bool) {
+        browserSelectionPreviewTask?.cancel()
+        browserSelectionPreviewTask = nil
         currentImageLoadTask?.cancel()
         if isWorkbenchMode, let session = activeWorkbenchSession, session.isDirty {
             session.saveCurrentChangesToQueue(applyToMainVM: false)
@@ -6479,6 +6553,9 @@ final class ViewStereoViewModel: ObservableObject {
         clearVideoState()
         imageLoadGeneration += 1
         let gen = imageLoadGeneration
+
+        let targetIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: isVideo)
+        invalidateOriginalSourcePreviewIfNeeded(for: targetIdentity)
 
         let activeID = (right != nil) ? (left.path + right!.path) : left.path
         workspaceActiveItemID = activeID
@@ -6504,53 +6581,88 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func refreshOriginalSourceImageOnly(left: URL, right: URL?, isVideo: Bool, generationOverride: Int? = nil) {
-        let gen = generationOverride ?? imageLoadGeneration
-        currentImageLoadTask = Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (NSImage?, String)? in
-                if Task.isCancelled { return nil }
-                if isVideo {
-                    let asset = AVURLAsset(url: left)
-                    let generator = AVAssetImageGenerator(asset: asset)
-                    generator.appliesPreferredTrackTransform = true
-                    generator.maximumSize = CGSize(width: Self.previewMaxDimension, height: Self.previewMaxDimension)
-                    if let cgImg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
-                        let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
-                        return (nsImg, "Video · \(cgImg.width)×\(cgImg.height)")
-                    }
-                    return nil
-                }
+        currentOriginalSourceTask?.cancel()
+        originalSourceLoadGeneration += 1
+        let origGen = originalSourceLoadGeneration
+        let imgGen = generationOverride ?? imageLoadGeneration
+        let expectedIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: isVideo)
+        if originalSourceIdentity != expectedIdentity {
+            originalSourceImage = nil
+            originalSourceInfoText = ""
+            originalSourceIdentity = nil
+        }
+        let customLoader = originalSourceLoaderOverride
 
-                if let r = right, r != left {
-                    guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
-                          let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: r) else {
+        let task = Task { [weak self] in
+            let result: (NSImage?, String)?
+            if let customLoader {
+                result = await customLoader(left, right, isVideo)
+            } else {
+                result = await Task.detached(priority: .userInitiated) { () -> (NSImage?, String)? in
+                    if Task.isCancelled { return nil }
+                    if isVideo {
+                        let asset = AVURLAsset(url: left)
+                        let generator = AVAssetImageGenerator(asset: asset)
+                        generator.appliesPreferredTrackTransform = true
+                        generator.maximumSize = CGSize(width: Self.previewMaxDimension, height: Self.previewMaxDimension)
+                        if let cgImg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+                            let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                            return (nsImg, "Video · \(cgImg.width)×\(cgImg.height)")
+                        }
                         return nil
                     }
-                    if Task.isCancelled { return nil }
-                    let rRGB = (lw == rw && lh == rh) ? rRGBRaw : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
-                    let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
-                    let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
-                    let combined = StereoImageComposer.combineSBS(left: pL, right: pR, width: pw, height: ph)
-                    let img = StereoImageIO.makeNSImage(from: combined, width: pw * 2, height: ph)
-                    return (img, "L/R Pair · \(lw)×\(lh)")
-                } else {
-                    guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: left) else {
-                        return nil
-                    }
-                    if Task.isCancelled { return nil }
-                    let (pRGB, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: w, height: h, maxDim: Self.previewMaxDimension)
-                    let img = StereoImageIO.makeNSImage(from: pRGB, width: pw, height: ph)
-                    return (img, "\(w)×\(h)")
-                }
-            }.value
 
-            guard !Task.isCancelled, self.imageLoadGeneration == gen else { return }
+                    if let r = right, r != left {
+                        guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
+                              let (rRGBRaw, rw, rh) = StereoImageIO.loadNormalizedRGB(url: r) else {
+                            return nil
+                        }
+                        if Task.isCancelled { return nil }
+                        let rRGB = (lw == rw && lh == rh) ? rRGBRaw : StereoImageComposer.resizeBilinearRGB(rRGBRaw, sw: rw, sh: rh, dw: lw, dh: lh)
+                        let (pL, pw, ph) = StereoImageComposer.downsampleForPreview(lRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                        let (pR, _, _) = StereoImageComposer.downsampleForPreview(rRGB, width: lw, height: lh, maxDim: Self.previewMaxDimension / 2)
+                        let combined = StereoImageComposer.combineSBS(left: pL, right: pR, width: pw, height: ph)
+                        let img = StereoImageIO.makeNSImage(from: combined, width: pw * 2, height: ph)
+                        return (img, "L/R Pair · \(lw)×\(lh)")
+                    } else {
+                        guard let (rgb, w, h) = StereoImageIO.loadNormalizedRGB(url: left) else {
+                            return nil
+                        }
+                        if Task.isCancelled { return nil }
+                        let (pRGB, pw, ph) = StereoImageComposer.downsampleForPreview(rgb, width: w, height: h, maxDim: Self.previewMaxDimension)
+                        let img = StereoImageIO.makeNSImage(from: pRGB, width: pw, height: ph)
+                        return (img, "\(w)×\(h)")
+                    }
+                }.value
+            }
+
+            guard let self else { return }
+            guard !Task.isCancelled,
+                  self.originalSourceLoadGeneration == origGen,
+                  self.imageLoadGeneration == imgGen,
+                  let currentLeft = self.leftURL else {
+                return
+            }
+            let currentIdentity = OriginalSourceIdentity(
+                leftURL: currentLeft,
+                rightURL: self.rightURL,
+                isVideo: self.isVideoLoaded || self.isCurrentItemVideo
+            )
+            guard currentIdentity == expectedIdentity else { return }
+
             if let (img, info) = result {
                 self.originalSourceImage = img
                 self.originalSourceInfoText = info
+                self.originalSourceIdentity = expectedIdentity
             } else {
                 self.originalSourceImage = nil
                 self.originalSourceInfoText = ""
+                self.originalSourceIdentity = nil
             }
+        }
+        currentOriginalSourceTask = task
+        if generationOverride != nil {
+            currentImageLoadTask = task
         }
     }
 

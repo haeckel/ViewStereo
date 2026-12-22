@@ -774,6 +774,11 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
+                    } else if vm.leftURL != nil {
+                        // 選択中アイテムのプレビュー読込中（旧画像の残留・ウェルカム画面のチラつきを防止）
+                        ProgressView()
+                            .controlSize(.regular)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         landingView
                     }
