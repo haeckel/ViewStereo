@@ -21,8 +21,24 @@ final class KeyHandlingOutlineView: NSOutlineView {
 final class WorkspaceOutlineRowView: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .emphasized }
 
+    override var isSelected: Bool {
+        didSet {
+            if oldValue != isSelected {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override var isEmphasized: Bool {
+        didSet {
+            if oldValue != isEmphasized {
+                needsDisplay = true
+            }
+        }
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
+        guard selectionHighlightStyle != .none, isSelected else { return }
         let rect = bounds.insetBy(dx: 4, dy: 1)
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         NSColor(calibratedRed: 0.22, green: 0.52, blue: 0.85, alpha: 0.34).setFill()
@@ -195,6 +211,8 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         func syncFromSwiftUIProps() {
             if lastIsLargeText != parent.isLargeText {
                 syncAll(forceReload: false)
+            } else if !isSyncingSelectionFromOutline, let outline = outlineView {
+                applyStoreSelection(to: outline)
             }
         }
 
@@ -220,10 +238,13 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 lastAdjustedItemKeys = store.adjustedItemKeys
                 lastReconstructionModes = store.itemReconstructionModes
 
+                // reloadData() 中に AppKit が選択変更通知を発火して store.selectedNodeIDs を破壊するのを防ぐ
+                isSyncingSelectionFromStore = true
                 isSyncingExpansion = true
                 outline.reloadData()
                 restoreExpansion(in: outline, nodes: store.rootNodes())
                 isSyncingExpansion = false
+                isSyncingSelectionFromStore = false
 
                 applyStoreSelection(to: outline)
                 return
@@ -255,31 +276,49 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
         private func applyStoreSelection(to outline: NSOutlineView) {
             let storeIDs = parent.store.selectedNodeIDs
-            var currentIDs = Set<String>()
-            outline.selectedRowIndexes.forEach { row in
-                if let node = outline.item(atRow: row) as? WorkspaceBrowserNode {
-                    currentIDs.insert(node.id)
+            var expectedIndexes = IndexSet()
+            var visibleMatchedIDs = Set<String>()
+            for row in 0..<outline.numberOfRows {
+                if let node = outline.item(atRow: row) as? WorkspaceBrowserNode,
+                   storeIDs.contains(node.id) {
+                    expectedIndexes.insert(row)
+                    visibleMatchedIDs.insert(node.id)
                 }
             }
-            guard currentIDs != storeIDs else { return }
 
-            isSyncingSelectionFromStore = true
-            if storeIDs.isEmpty {
-                outline.deselectAll(nil)
-            } else {
-                var indexes = IndexSet()
-                for row in 0..<outline.numberOfRows {
-                    if let node = outline.item(atRow: row) as? WorkspaceBrowserNode,
-                       storeIDs.contains(node.id) {
-                        indexes.insert(row)
+            if outline.selectedRowIndexes != expectedIndexes {
+                isSyncingSelectionFromStore = true
+                if expectedIndexes.isEmpty {
+                    outline.deselectAll(nil)
+                } else {
+                    outline.selectRowIndexes(expectedIndexes, byExtendingSelection: false)
+                    if expectedIndexes.count == 1, let row = expectedIndexes.first {
+                        outline.scrollRowToVisible(row)
                     }
                 }
-                outline.selectRowIndexes(indexes, byExtendingSelection: false)
-                if indexes.count == 1, let row = indexes.first {
-                    outline.scrollRowToVisible(row)
+                // AppKit が選択変更後の行ハイライト再描画を遅延・省略するケースを防ぐ
+                outline.enumerateAvailableRowViews { rowView, row in
+                    let shouldSelect = expectedIndexes.contains(row)
+                    if rowView.isSelected != shouldSelect {
+                        rowView.isSelected = shouldSelect
+                    }
+                    rowView.needsDisplay = true
+                }
+                isSyncingSelectionFromStore = false
+            }
+
+            // 表示中ツリー上で選択できない孤立 ID が store に残っていた場合は実態と一致させる（スキャン中を除く）
+            if !parent.store.isScanning && outline.numberOfRows > 0 && visibleMatchedIDs != storeIDs {
+                // 折りたたまれた展開可能コンテナ配下の ID のみ除外され得るため、存在する可視行と一致させる
+                let collapsedChildrenKept = storeIDs.filter { id in
+                    visibleMatchedIDs.contains(id) || parent.store.selectedNodes().contains(where: { $0.id == id })
+                }
+                if collapsedChildrenKept != storeIDs {
+                    isSyncingSelectionFromOutline = true
+                    parent.store.updateSelection(collapsedChildrenKept)
+                    isSyncingSelectionFromOutline = false
                 }
             }
-            isSyncingSelectionFromStore = false
         }
 
         private func refreshVisibleRowStates(in outline: NSOutlineView) {
@@ -400,12 +439,18 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             if node.isDirectory {
                 parent.store.loadChildrenIfNeeded(for: node)
             }
+            if let outline = outlineView {
+                applyStoreSelection(to: outline)
+            }
         }
 
         func outlineViewItemDidCollapse(_ notification: Notification) {
             guard !isSyncingExpansion,
                   let node = notification.userInfo?["NSObject"] as? WorkspaceBrowserNode else { return }
             parent.store.expandedFolderIDs.remove(node.id)
+            if let outline = outlineView {
+                applyStoreSelection(to: outline)
+            }
         }
 
         func outlineViewSelectionDidChange(_ notification: Notification) {

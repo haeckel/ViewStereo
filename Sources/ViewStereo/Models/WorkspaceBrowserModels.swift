@@ -560,6 +560,14 @@ enum WorkspaceScanner {
 /// 左ファイルブラウザ専用の状態ストア（ViewStereoViewModel から完全分離し、選択操作でアプリ全体を再描画させない）
 @MainActor
 final class WorkspaceBrowserStore: ObservableObject {
+    /// 一括書出／事前解析ボタンの対象スコープ（見た目・文言・件数の単一真実ソース）
+    enum BatchTargetScope: Equatable {
+        /// 明示的な選択なし（フォルダ全件フォールバック）
+        case folderAll
+        /// 1 件以上の有効ノードが明示選択されている
+        case selectedItems
+    }
+
     @Published var rootFolder: URL? = nil
     @Published private(set) var isVirtualSelection: Bool = false
     @Published private(set) var virtualTitle: String? = nil
@@ -593,6 +601,15 @@ final class WorkspaceBrowserStore: ObservableObject {
     @Published var selectedNodeIDs: Set<String> = []
     /// 選択から即時計算されるバッチ対象件数
     @Published private(set) var selectedBatchCount: Int = 0
+    /// バッチ対象が「明示選択」か「未選択時のフォルダ全件フォールバック」か（単一真実ソース）
+    @Published private(set) var selectedBatchScope: BatchTargetScope = .folderAll
+    /// 非同期バッチ件数計算の世代トークン（遅延完了タスクによる stale 上書きを防止）
+    private var batchCountGeneration: Int = 0
+
+    /// 現在有効な選択ノードが 1 件以上あるか
+    var hasExplicitSelection: Bool {
+        selectedBatchScope == .selectedItems
+    }
     /// 現在中央キャンバスで開いているアイテム ID
     @Published var activeItemID: String? = nil {
         didSet {
@@ -622,6 +639,8 @@ final class WorkspaceBrowserStore: ObservableObject {
         isScanning = false
         selectedNodeIDs = []
         selectedBatchCount = 0
+        selectedBatchScope = .folderAll
+        batchCountGeneration &+= 1
         activeItemID = nil
         itemStatuses = [:]
         adjustedItemKeys = []
@@ -686,6 +705,8 @@ final class WorkspaceBrowserStore: ObservableObject {
         childrenCache.removeAll()
         nodesByID.removeAll()
         selectedBatchCount = 0
+        selectedBatchScope = .folderAll
+        batchCountGeneration &+= 1
         treeRevision += 1
         refreshAsync()
     }
@@ -765,7 +786,10 @@ final class WorkspaceBrowserStore: ObservableObject {
         guard let root = rootFolder else {
             childrenCache.removeAll()
             nodesByID.removeAll()
+            selectedNodeIDs = []
             selectedBatchCount = 0
+            selectedBatchScope = .folderAll
+            batchCountGeneration &+= 1
             treeRevision += 1
             return
         }
@@ -852,6 +876,13 @@ final class WorkspaceBrowserStore: ObservableObject {
             }
         }
         nodesByID = idx
+        // ツリー再構築後に存在しない stale 選択 ID が残ると「選択あり扱いなのに全件フォールバック」となるため必ず除去する
+        if !selectedNodeIDs.isEmpty {
+            let pruned = selectedNodeIDs.filter { idx[$0] != nil }
+            if pruned != selectedNodeIDs {
+                selectedNodeIDs = pruned
+            }
+        }
         rebuildFilteredCacheIfNeeded()
     }
 
@@ -951,8 +982,14 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
 
     func updateSelection(_ newSelection: Set<String>) {
-        guard newSelection != selectedNodeIDs else { return }
-        selectedNodeIDs = newSelection
+        // nodesByID 構築済みの場合は存在する有効ノード ID のみに正規化し、stale ID による件数・文言乖離を構造的に防ぐ
+        let normalized: Set<String> = nodesByID.isEmpty
+            ? newSelection
+            : newSelection.filter { nodesByID[$0] != nil }
+        let changed = (normalized != selectedNodeIDs)
+        if changed {
+            selectedNodeIDs = normalized
+        }
         recomputeSelectedBatchCount()
     }
 
@@ -999,6 +1036,9 @@ final class WorkspaceBrowserStore: ObservableObject {
         var ids = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
             for n in nodes {
+                if n.isOutputFolder {
+                    continue
+                }
                 if n.isExpandableContainer {
                     if expandedFolderIDs.contains(n.id) {
                         walk(childNodes(of: n))
@@ -1034,7 +1074,14 @@ final class WorkspaceBrowserStore: ObservableObject {
     }
 
     func recomputeSelectedBatchCount() {
+        batchCountGeneration &+= 1
+        let gen = batchCountGeneration
         let selected = selectedNodes()
+        let nextScope: BatchTargetScope = selected.isEmpty ? .folderAll : .selectedItems
+        if selectedBatchScope != nextScope {
+            selectedBatchScope = nextScope
+        }
+
         if !selected.isEmpty && selected.allSatisfy({ !$0.isDirectory }) {
             var seen = Set<String>()
             var c = 0
@@ -1076,7 +1123,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                 }
             }
         }
-        // 未キャッシュのフォルダや再帰ONのときだけ非同期カウント（メインスレッドをブロックしない）
+        // 未キャッシュのフォルダや再帰ONのときだけ非同期カウント（世代トークンで古いタスクの上書きを防止）
         let root = rootFolder
         let pairing = currentPairingMode
         let rec = includeSubfolders
@@ -1092,7 +1139,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                     customOutputFolder: out
                 ).filter { !$0.isVideo }.count
             }.value
-            if self.selectedNodeIDs == snapshot && self.selectedBatchCount != count {
+            if self.batchCountGeneration == gen && self.selectedNodeIDs == snapshot && self.selectedBatchCount != count {
                 self.selectedBatchCount = count
             }
         }
@@ -1138,6 +1185,9 @@ final class WorkspaceBrowserStore: ObservableObject {
         var seenIDs = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
             for n in nodes {
+                if n.isOutputFolder {
+                    continue
+                }
                 if let it = n.item, !seenIDs.contains(it.id) {
                     seenIDs.insert(it.id)
                     items.append(it)

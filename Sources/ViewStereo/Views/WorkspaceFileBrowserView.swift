@@ -165,13 +165,14 @@ private struct BrowserHeaderView: View {
 
                     // 上級・保守ツールを … メニューへ収納（事前解析・プレビューキャッシュ・調整保存・.vstereo 統合）
                     let batchCount = store.selectedBatchCount
+                    let hasExplicitSel = store.hasExplicitSelection
                     Menu {
                         if vm.workspaceMode == .stereoRestore {
                             Button {
-                                vm.startManualAutoRestore(selectedOnly: batchCount > 0)
+                                vm.startManualAutoRestore(selectedOnly: hasExplicitSel && batchCount > 0)
                             } label: {
                                 Label(
-                                    batchCount > 0
+                                    hasExplicitSel
                                         ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
                                         : String(localized: "Auto-Restore All in Folder"),
                                     systemImage: "wand.and.stars"
@@ -568,6 +569,7 @@ private struct BrowserBottomActionBar: View {
 
     var body: some View {
         let batchCount = store.selectedBatchCount
+        let batchScope = store.selectedBatchScope
         let selectedCount = store.selectedNodeIDs.count
 
         VStack(alignment: .leading, spacing: 8) {
@@ -689,7 +691,7 @@ private struct BrowserBottomActionBar: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: is2D3D ? "cube.transparent.fill" : "square.and.arrow.up.fill")
-                            Text(batchButtonTitle(itemCount: batchCount, selectionCount: selectedCount))
+                            Text(batchButtonTitle(itemCount: batchCount, scope: batchScope))
                                 .appSystemFont(size: 11.5, weight: .bold)
                                 .lineLimit(1)
                         }
@@ -847,21 +849,21 @@ private struct BrowserBottomActionBar: View {
         }
     }
 
-    private func verifyButtonTitle(itemCount: Int, selectionCount: Int) -> String {
-        if selectionCount == 0 {
+    private func verifyButtonTitle(itemCount: Int, scope: WorkspaceBrowserStore.BatchTargetScope) -> String {
+        if scope == .folderAll {
             return String(format: String(localized: "Verify Folder (%lld)"), Int64(itemCount))
         }
         return String(format: String(localized: "Verify Selected (%lld)"), Int64(itemCount))
     }
 
-    private func batchButtonTitle(itemCount: Int, selectionCount: Int) -> String {
+    private func batchButtonTitle(itemCount: Int, scope: WorkspaceBrowserStore.BatchTargetScope) -> String {
         if vm.workspaceMode == .convert2DTo3D {
-            if selectionCount == 0 {
+            if scope == .folderAll {
                 return String(format: String(localized: "Batch 2D→3D (%lld)"), Int64(itemCount))
             }
             return String(format: String(localized: "Convert Selected 2D→3D (%lld)"), Int64(itemCount))
         }
-        if selectionCount == 0 {
+        if scope == .folderAll {
             return String(format: String(localized: "Batch Folder (%lld)"), Int64(itemCount))
         }
         return String(format: String(localized: "Batch Selected (%lld)"), Int64(itemCount))

@@ -3394,4 +3394,160 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertGreaterThan(rapidPixel.2, 180)
         XCTAssertLessThan(rapidPixel.0, 60)
     }
+
+    // MARK: - 21. サイドバー選択状態・NSOutlineView同期・一括書出件数の 1 対 1 一致回帰テスト
+
+    /// 単一選択・複数選択・全選択(ViewStereo_Output除外)・解除・stale ID prune・再スキャン・
+    /// アクティブ同期(←/→)および実 NSOutlineView の選択行とバッチ対象件数/スコープが常に 1 対 1 で一致することを検証
+    func testBrowserSelectionScopeCountAndOutlineSyncConsistency() async throws {
+        let workDir = tempWorkspaceDir.appendingPathComponent("BrowserSelectionSync", isDirectory: true)
+        let outDir = workDir.appendingPathComponent("ViewStereo_Output", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let tinyRGB = [UInt8](repeating: 120, count: 32 * 24 * 3)
+        var fileURLs: [URL] = []
+        for idx in 1...5 {
+            let u = workDir.appendingPathComponent(String(format: "img_%02d.png", idx))
+            try writePNG(rgb: tinyRGB, width: 32, height: 24, to: u)
+            fileURLs.append(u)
+        }
+        // ViewStereo_Output 配下にも出力済み画像を配置（全選択・フォルダ全件のどちらでも除外されるべき）
+        try writePNG(rgb: tinyRGB, width: 32, height: 24, to: outDir.appendingPathComponent("exported_01.png"))
+        try writePNG(rgb: tinyRGB, width: 32, height: 24, to: outDir.appendingPathComponent("exported_02.png"))
+
+        let store = WorkspaceBrowserStore()
+        store.setRootFolder(workDir, pairingMode: .auto, outputFolder: outDir, includeSubfolders: false)
+        let scanned = await waitUntil(timeoutSeconds: 5.0) {
+            !store.isScanning && store.allVisibleItems().count == 5
+        }
+        XCTAssertTrue(scanned)
+
+        let rootNodes = store.rootNodes()
+        let outputNode = try XCTUnwrap(rootNodes.first(where: { $0.isOutputFolder }))
+        let fileNodes = rootNodes.filter { !$0.isDirectory }
+        XCTAssertEqual(fileNodes.count, 5)
+
+        // 1. 初期状態（未選択）：フォルダ全件フォールバック（5件、ViewStereo_Output 除外）
+        XCTAssertTrue(store.selectedNodeIDs.isEmpty)
+        XCTAssertEqual(store.selectedBatchScope, .folderAll)
+        XCTAssertFalse(store.hasExplicitSelection)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+
+        // 2. 単一選択 → 選択項目 1 件
+        store.updateSelection([fileNodes[2].id])
+        XCTAssertEqual(store.selectedNodeIDs.count, 1)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertTrue(store.hasExplicitSelection)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+
+        // 3. 複数選択（Shift / ⌘クリック相当） → 選択項目 3 件
+        let threeIDs: Set<String> = [fileNodes[0].id, fileNodes[2].id, fileNodes[4].id]
+        store.updateSelection(threeIDs)
+        XCTAssertEqual(store.selectedNodeIDs, threeIDs)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 3)
+
+        // 4. 複数選択中のアイテムへアクティブ移動（←/→相当）→ 複数選択を維持
+        store.activeItemID = fileNodes[2].item?.id
+        XCTAssertEqual(store.selectedNodeIDs, threeIDs)
+        XCTAssertEqual(store.selectedBatchCount, 3)
+
+        // 複数選択外のアイテムへアクティブ移動 → 単一選択へ追従
+        store.activeItemID = fileNodes[1].item?.id
+        XCTAssertEqual(store.selectedNodeIDs, [fileNodes[1].id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+
+        // 5. ViewStereo_Output を展開した状態で全選択しても出力フォルダ配下は除外され 5 件のみ選択
+        store.expandedFolderIDs.insert(outputNode.id)
+        store.loadChildrenIfNeeded(for: outputNode)
+        _ = await waitUntil(timeoutSeconds: 3.0) { !store.childNodes(of: outputNode).isEmpty }
+        store.selectAllVisibleFiles()
+        XCTAssertEqual(store.selectedNodeIDs.count, 5)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+        XCTAssertFalse(store.selectedNodeIDs.contains(outputNode.id))
+        for outChild in store.childNodes(of: outputNode) {
+            XCTAssertFalse(store.selectedNodeIDs.contains(outChild.id))
+        }
+
+        // 6. ViewStereo_Output 単体選択 → 0 件
+        store.updateSelection([outputNode.id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 0)
+
+        // 7. 解除（deselectAll）→ 未選択・フォルダ全件フォールバック（5件）
+        store.deselectAll()
+        XCTAssertTrue(store.selectedNodeIDs.isEmpty)
+        XCTAssertEqual(store.selectedBatchScope, .folderAll)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+
+        // 8. 存在しない stale ID を渡しても自動 prune され「選択あり扱いなのに全件表示」にならないこと
+        store.updateSelection(["item::/nonexistent/stale_file.jpg"])
+        XCTAssertTrue(store.selectedNodeIDs.isEmpty)
+        XCTAssertEqual(store.selectedBatchScope, .folderAll)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+
+        // 9. 実 NSOutlineView（Coordinator）と store 選択の 1 対 1 同期検証
+        let outlineRep = WorkspaceOutlineView(
+            store: store,
+            isLargeText: false,
+            currentWorkspaceMode: { .stereoRestore },
+            isBatchRunning: { false },
+            onOpenItem: { _ in },
+            onOpenForce2D: { _ in },
+            onOpenForceStereo: { _ in },
+            onOpenLRPair: { _, _ in },
+            onRequestRenameLRPair: { _, _ in },
+            onBatchSelection: {},
+            onVerifySelection: {},
+            onSetRootFolder: { _ in }
+        )
+        let coordinator = outlineRep.makeCoordinator()
+        let outline = KeyHandlingOutlineView()
+        outline.allowsMultipleSelection = true
+        outline.allowsEmptySelection = true
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MainColumn"))
+        outline.addTableColumn(col)
+        outline.outlineTableColumn = col
+        outline.dataSource = coordinator
+        outline.delegate = coordinator
+        coordinator.outlineView = outline
+        coordinator.bindStore(store)
+        coordinator.syncAll(forceReload: true)
+
+        // 1件選択 → outline も 1 行選択
+        store.updateSelection([fileNodes[3].id])
+        let synced1 = await waitUntil(timeoutSeconds: 2.0) { outline.selectedRowIndexes.count == 1 }
+        XCTAssertTrue(synced1)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+
+        // 全選択 → outline も 5 行すべて選択（見た目と件数が 1 対 1 一致）
+        store.selectAllVisibleFiles()
+        let synced5 = await waitUntil(timeoutSeconds: 2.0) { outline.selectedRowIndexes.count == 5 }
+        XCTAssertTrue(synced5)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+
+        // 解除 → outline も 0 行選択・スコープは .folderAll
+        store.deselectAll()
+        let synced0 = await waitUntil(timeoutSeconds: 2.0) { outline.selectedRowIndexes.isEmpty }
+        XCTAssertTrue(synced0)
+        XCTAssertEqual(store.selectedBatchCount, 5)
+        XCTAssertEqual(store.selectedBatchScope, .folderAll)
+
+        // 10. 選択中ファイルがディスクから削除されて再スキャンされた場合も stale ID が除去されること
+        store.updateSelection([fileNodes[4].id])
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        try FileManager.default.removeItem(at: fileURLs[4])
+        store.refreshAsync()
+        let rescanned = await waitUntil(timeoutSeconds: 5.0) {
+            !store.isScanning && store.allVisibleItems().count == 4
+        }
+        XCTAssertTrue(rescanned)
+        XCTAssertTrue(store.selectedNodeIDs.isEmpty)
+        XCTAssertEqual(store.selectedBatchScope, .folderAll)
+        XCTAssertEqual(store.selectedBatchCount, 4)
+    }
 }
