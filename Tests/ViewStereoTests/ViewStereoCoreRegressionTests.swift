@@ -3550,4 +3550,206 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(store.selectedBatchScope, .folderAll)
         XCTAssertEqual(store.selectedBatchCount, 4)
     }
+
+    /// ViewStereo_Output（出力画像15件入り）の折りたたみ → 展開（行番号+15シフト） → スクロール／リロード → 再折りたたみの
+    /// 全遷移を通じて、1 行選択なら件数 1・selectedRowIndexes / 可視 rowView.isSelected も該当 1 行のみと一致し、
+    /// ViewStereo_Output 配下ファイルやフィルタ非表示行がカウント・選択に混入しないことを実 NSOutlineView 上で検証
+    func testOutputFolderExpansionScrollReloadAndCollapseSelectionConsistency() async throws {
+        let workDir = tempWorkspaceDir.appendingPathComponent("SampleOutputExpandSync", isDirectory: true)
+        let outDir = workDir.appendingPathComponent("ViewStereo_Output", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let tinyRGB = [UInt8](repeating: 120, count: 32 * 24 * 3)
+        let names = [
+            "5fb9bd93-b2f1-44d0-8f65-6a695c018654_3000.jpg",
+            "7f9e0baf-414b-4d49-bcd5-178efb2c885e_3000.jpg",
+            "16bbea9d-ad69-4c74-8e86-0e085b8b4fda_3000.jpg",
+            "26cc8df6-cfb3-4e47-abc6-77a4d5af2093_3000.jpg",
+            "62d1a3ab-83e9-4410-ad8d-3398e2985cae_3000.jpg",
+            "97f30667-1024-40bb-ae77-4d984ea042bc_3000.jpg",
+            "359a762d-d57f-4cfc-8494-41cad84557c4_3000.jpg",
+            "635b4f49-c122-44fe-86b7-3e38b3346fc4_3000.jpg",
+            "74887434-a7d3-4e12-b877-572216a1a77e_3000.jpg",
+            "Ans_05092-150-Print_on_demand.jpg",
+            "ce161087-52b7-4482-af1f-67b2219b96b8_3000.jpg",
+            "dad05eab-4b43-4243-a095-a8b49cd4c612_3000.jpg",
+            "e346f28a-2bee-43d8-8d2f-ed4b75a9c45f_3000.jpg",
+            "e9e14f0e-6122-4d2e-b794-5e5a8083d707_3000.jpg",
+            "fc1066df-0fc0-4645-903c-c14ec508cfee_3000.jpg"
+        ]
+        for name in names {
+            try writePNG(rgb: tinyRGB, width: 32, height: 24, to: workDir.appendingPathComponent(name))
+            let stem = (name as NSString).deletingPathExtension
+            try writePNG(rgb: tinyRGB, width: 32, height: 24, to: outDir.appendingPathComponent("\(stem)_GrayAnaglyph.jpg"))
+        }
+
+        let store = WorkspaceBrowserStore()
+        store.setRootFolder(workDir, pairingMode: .auto, outputFolder: outDir, includeSubfolders: false)
+        let scanned = await waitUntil(timeoutSeconds: 5.0) {
+            !store.isScanning && store.allVisibleItems().count == 15
+        }
+        XCTAssertTrue(scanned)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 640),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 280, height: 640))
+        scrollView.hasVerticalScroller = true
+        let outline = KeyHandlingOutlineView(frame: NSRect(x: 0, y: 0, width: 280, height: 640))
+        outline.headerView = nil
+        outline.allowsMultipleSelection = true
+        outline.allowsEmptySelection = true
+        outline.selectionHighlightStyle = .regular
+        outline.style = .plain
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MainColumn"))
+        col.width = 280
+        outline.addTableColumn(col)
+        outline.outlineTableColumn = col
+        let outlineRep = WorkspaceOutlineView(
+            store: store,
+            isLargeText: false,
+            currentWorkspaceMode: { .stereoRestore },
+            isBatchRunning: { false },
+            onOpenItem: { _ in },
+            onOpenForce2D: { _ in },
+            onOpenForceStereo: { _ in },
+            onOpenLRPair: { _, _ in },
+            onRequestRenameLRPair: { _, _ in },
+            onBatchSelection: {},
+            onVerifySelection: {},
+            onSetRootFolder: { _ in }
+        )
+        let coordinator = outlineRep.makeCoordinator()
+        outline.dataSource = coordinator
+        outline.delegate = coordinator
+        scrollView.documentView = outline
+        window.contentView = scrollView
+        coordinator.outlineView = outline
+        coordinator.bindStore(store)
+        coordinator.syncAll(forceReload: true)
+        window.layoutIfNeeded()
+
+        func assertRowViewsMatchSelection(file: StaticString = #filePath, line: UInt = #line) {
+            window.layoutIfNeeded()
+            outline.layoutSubtreeIfNeeded()
+            outline.enumerateAvailableRowViews { rowView, row in
+                let expected = outline.selectedRowIndexes.contains(row)
+                XCTAssertEqual(rowView.isSelected, expected, "Row \(row) isSelected mismatch", file: file, line: line)
+            }
+        }
+
+        let rootNodes = store.rootNodes()
+        let outputNode = try XCTUnwrap(rootNodes.first(where: { $0.isOutputFolder }))
+        let firstFile = try XCTUnwrap(rootNodes.first(where: { !$0.isDirectory && $0.displayName.hasPrefix("5fb9bd93") }))
+
+        // 1. 折りたたみ状態：1 行目（5fb9bd93）のみ選択 → count=1, row=1 のみ選択
+        store.activeItemID = firstFile.item?.id
+        let collapsedSynced = await waitUntil(timeoutSeconds: 2.0) {
+            outline.numberOfRows == 16 && outline.selectedRowIndexes == IndexSet(integer: 1)
+        }
+        XCTAssertTrue(collapsedSynced)
+        XCTAssertEqual(store.selectedNodeIDs, [firstFile.id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.resolveBatchItems().count, 1)
+        assertRowViewsMatchSelection()
+
+        // 2. ViewStereo_Output 展開（初回非同期ロード → 行番号が row 1 → row 16 へ +15 シフト）
+        if coordinator.outlineView(outline, shouldExpandItem: outputNode) {
+            outline.expandItem(outputNode)
+        }
+        let expandedSynced = await waitUntil(timeoutSeconds: 3.0) {
+            !store.childNodes(of: outputNode).isEmpty
+                && outline.numberOfRows == 31
+                && outline.selectedRowIndexes == IndexSet(integer: 16)
+        }
+        XCTAssertTrue(expandedSynced)
+        XCTAssertEqual(store.selectedNodeIDs, [firstFile.id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.resolveBatchItems().count, 1)
+        XCTAssertEqual((outline.item(atRow: 16) as? WorkspaceBrowserNode)?.id, firstFile.id)
+        assertRowViewsMatchSelection()
+
+        // 3. 展開状態でのスクロール（先頭→中部→末尾→中部）＋ refreshAsync リロードでも 1 行選択と一致
+        for targetRow in [0, 18, 30, 16] {
+            outline.scrollRowToVisible(targetRow)
+            window.layoutIfNeeded()
+            outline.layoutSubtreeIfNeeded()
+            XCTAssertEqual(store.selectedNodeIDs, [firstFile.id])
+            XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+            XCTAssertEqual(store.selectedBatchCount, 1)
+            XCTAssertEqual(outline.selectedRowIndexes, IndexSet(integer: 16))
+            assertRowViewsMatchSelection()
+        }
+
+        store.refreshAsync()
+        let reloaded = await waitUntil(timeoutSeconds: 3.0) {
+            !store.isScanning && outline.numberOfRows == 31 && outline.selectedRowIndexes == IndexSet(integer: 16)
+        }
+        XCTAssertTrue(reloaded)
+        XCTAssertEqual(store.selectedNodeIDs, [firstFile.id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.resolveBatchItems().count, 1)
+        assertRowViewsMatchSelection()
+
+        // 4. 再折りたたみ → 行番号が row 16 → row 1 へ戻っても 1 行選択・count=1 を維持
+        outline.collapseItem(outputNode)
+        let recollapsed = await waitUntil(timeoutSeconds: 2.0) {
+            outline.numberOfRows == 16 && outline.selectedRowIndexes == IndexSet(integer: 1)
+        }
+        XCTAssertTrue(recollapsed)
+        XCTAssertEqual(store.selectedNodeIDs, [firstFile.id])
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.resolveBatchItems().count, 1)
+        assertRowViewsMatchSelection()
+
+        // 5. ViewStereo_Output を再展開し、配下の出力画像（1件・全15件）を選択しても一括書出対象は常に 0 件（誤カウント・再処理防止）
+        if coordinator.outlineView(outline, shouldExpandItem: outputNode) {
+            outline.expandItem(outputNode)
+        }
+        let reexpanded = await waitUntil(timeoutSeconds: 2.0) { outline.numberOfRows == 31 }
+        XCTAssertTrue(reexpanded)
+        let outputChildren = store.childNodes(of: outputNode)
+        XCTAssertEqual(outputChildren.count, 15)
+        XCTAssertTrue(outputChildren.allSatisfy { $0.isInsideOutputFolder })
+
+        outline.selectRowIndexes(IndexSet(1...15), byExtendingSelection: false)
+        let outputChildrenSelected = await waitUntil(timeoutSeconds: 2.0) {
+            store.selectedNodeIDs.count == 15
+        }
+        XCTAssertTrue(outputChildrenSelected)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 0)
+        XCTAssertTrue(store.resolveBatchItems().isEmpty)
+        assertRowViewsMatchSelection()
+
+        // 6. 展開中に全選択(⌘A相当) → 出力フォルダ配下は除外され本体 15 件のみ選択、さらに検索フィルタで 1 行のみ表示されたら
+        // 非表示 14 行は選択から即時除去され count=1 / outlineSel.count=1 で 1 対 1 一致すること
+        store.selectAllVisibleFiles()
+        let allSelected = await waitUntil(timeoutSeconds: 2.0) {
+            outline.selectedRowIndexes == IndexSet(16...30)
+        }
+        XCTAssertTrue(allSelected)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 15)
+        XCTAssertEqual(store.resolveBatchItems().count, 15)
+        assertRowViewsMatchSelection()
+
+        store.searchText = "5fb9bd93"
+        let filteredSynced = await waitUntil(timeoutSeconds: 2.0) {
+            outline.selectedRowIndexes.count == 1 && store.selectedNodeIDs == [firstFile.id]
+        }
+        XCTAssertTrue(filteredSynced)
+        XCTAssertEqual(store.selectedBatchScope, .selectedItems)
+        XCTAssertEqual(store.selectedBatchCount, 1)
+        XCTAssertEqual(store.resolveBatchItems().count, 1)
+        assertRowViewsMatchSelection()
+    }
 }

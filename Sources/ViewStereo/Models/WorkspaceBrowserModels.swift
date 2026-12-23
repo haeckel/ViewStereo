@@ -92,6 +92,8 @@ final class WorkspaceBrowserNode: NSObject, Identifiable {
     let displayName: String
     let isDirectory: Bool
     let isOutputFolder: Bool
+    /// 出力フォルダ自体、または出力フォルダ（ViewStereo_Output / カスタム出力先）配下のノードか
+    let isInsideOutputFolder: Bool
     let isReelContainer: Bool
     let reelIndex: Int
     let reelCount: Int
@@ -109,6 +111,7 @@ final class WorkspaceBrowserNode: NSObject, Identifiable {
         isDirectory: Bool,
         isOutputFolder: Bool,
         item: StereoBatchItem?,
+        isInsideOutputFolder: Bool = false,
         isReelContainer: Bool = false,
         reelIndex: Int = 0,
         reelCount: Int = 1,
@@ -119,6 +122,7 @@ final class WorkspaceBrowserNode: NSObject, Identifiable {
         self.displayName = displayName
         self.isDirectory = isDirectory
         self.isOutputFolder = isOutputFolder
+        self.isInsideOutputFolder = isOutputFolder || isInsideOutputFolder
         self.isReelContainer = isReelContainer
         self.reelIndex = reelIndex
         self.reelCount = reelCount
@@ -264,6 +268,22 @@ enum WorkspaceScanner {
         return false
     }
 
+    /// URL 自体が出力フォルダ、または出力フォルダ配下の子孫かどうかを判定する
+    static func isInsideOutputFolder(_ url: URL, customOutputFolder: URL?) -> Bool {
+        let stdURL = url.standardizedFileURL
+        if stdURL.pathComponents.contains("ViewStereo_Output") {
+            return true
+        }
+        if let custom = customOutputFolder {
+            let outPath = custom.standardizedFileURL.path
+            let urlPath = stdURL.path
+            if urlPath == outPath || urlPath.hasPrefix(outPath + "/") {
+                return true
+            }
+        }
+        return false
+    }
+
     /// 1 回の FileManager 列挙でサブフォルダとペア統合済み画像アイテムを同時に構築（2重 I/O を排除）
     static func scanDirectory(
         _ dir: URL,
@@ -278,6 +298,7 @@ enum WorkspaceScanner {
             return []
         }
 
+        let dirInsideOutput = isInsideOutputFolder(dir, customOutputFolder: customOutputFolder)
         var dirNodes: [WorkspaceBrowserNode] = []
         var reelNodes: [WorkspaceBrowserNode] = []
         var imageFiles: [URL] = []
@@ -300,14 +321,16 @@ enum WorkspaceScanner {
                         displayName: url.lastPathComponent,
                         isDirectory: true,
                         isOutputFolder: isOut,
-                        item: nil
+                        item: nil,
+                        isInsideOutputFolder: dirInsideOutput || isOut
                     )
                 )
             } else if vals?.isRegularFile == true {
                 let ext = url.pathExtension.lowercased()
                 if supportedImageExtensions.contains(ext) {
                     let ov = overridesByName[url.lastPathComponent]
-                    if ov?.disabled != true,
+                    if !dirInsideOutput,
+                       ov?.disabled != true,
                        let expandedReels = ViewMasterReelProcessor.expandReels(
                            fileURL: url,
                            cacheRoot: cacheRoot,
@@ -359,7 +382,8 @@ enum WorkspaceScanner {
                 displayName: item.displayLabel,
                 isDirectory: false,
                 isOutputFolder: false,
-                item: item
+                item: item,
+                isInsideOutputFolder: dirInsideOutput
             )
         }
 
@@ -544,6 +568,9 @@ enum WorkspaceScanner {
         }
 
         for node in selectedNodes {
+            if node.isOutputFolder || node.isInsideOutputFolder || isInsideOutputFolder(node.url, customOutputFolder: customOutputFolder) {
+                continue
+            }
             if node.isDirectory {
                 scanFolder(node.url)
             } else if node.isReelContainer {
@@ -597,8 +624,8 @@ final class WorkspaceBrowserStore: ObservableObject {
 
     /// ツリー構造のバージョン（ディレクトリ再スキャン・展開時のみインクリメント）
     @Published private(set) var treeRevision: Int = 0
-    /// 選択中ノード ID（選択変更はブラウザと小さな件数ボタンだけが購読）
-    @Published var selectedNodeIDs: Set<String> = []
+    /// 選択中ノード ID（updateSelection / selectAllVisibleFiles / deselectAll の単一経路でのみ更新）
+    @Published private(set) var selectedNodeIDs: Set<String> = []
     /// 選択から即時計算されるバッチ対象件数
     @Published private(set) var selectedBatchCount: Int = 0
     /// バッチ対象が「明示選択」か「未選択時のフォルダ全件フォールバック」か（単一真実ソース）
@@ -680,11 +707,12 @@ final class WorkspaceBrowserStore: ObservableObject {
     ) {
         let pairingChanged = currentPairingMode != pairingMode
         let recursiveChanged = self.includeSubfolders != includeSubfolders
+        let outputFolderChanged = currentOutputFolder?.standardizedFileURL != outputFolder?.standardizedFileURL
         currentPairingMode = pairingMode
         self.includeSubfolders = includeSubfolders
         currentOutputFolder = outputFolder
 
-        if pairingChanged {
+        if pairingChanged || outputFolderChanged {
             refreshAsync()
         } else if recursiveChanged {
             recomputeSelectedBatchCount()
@@ -1036,7 +1064,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         var ids = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
             for n in nodes {
-                if n.isOutputFolder {
+                if n.isOutputFolder || n.isInsideOutputFolder {
                     continue
                 }
                 if n.isExpandableContainer {
@@ -1073,6 +1101,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         return (first, second)
     }
 
+    /// 単一のバッチ対象件数計算（resolveBatchItems と同一の除外・重複排除ルールを適用）
     func recomputeSelectedBatchCount() {
         batchCountGeneration &+= 1
         let gen = batchCountGeneration
@@ -1082,39 +1111,55 @@ final class WorkspaceBrowserStore: ObservableObject {
             selectedBatchScope = nextScope
         }
 
-        if !selected.isEmpty && selected.allSatisfy({ !$0.isDirectory }) {
-            var seen = Set<String>()
-            var c = 0
-            for n in selected {
-                if n.isReelContainer {
-                    for child in n.reelChildren {
-                        if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { c += 1 }
-                    }
-                } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
-                    c += 1
-                }
-            }
-            if selectedBatchCount != c { selectedBatchCount = c }
-            return
+        // 出力フォルダ自体・配下ノードを除いた有効選択ノード群
+        let eligibleSelected = selected.filter {
+            !$0.isOutputFolder
+                && !$0.isInsideOutputFolder
+                && !WorkspaceScanner.isInsideOutputFolder($0.url, customOutputFolder: currentOutputFolder)
         }
+
+        // 明示選択があり、有効選択ノードに通常ディレクトリが含まれない場合は同期的に厳密カウント
+        // （例: 単一ファイル選択は最大 1、ViewStereo_Output 本体または配下ファイルのみ選択は 0）
+        if !selected.isEmpty {
+            let selectedNormalDirs = eligibleSelected.filter { $0.isDirectory }
+            if selectedNormalDirs.isEmpty {
+                var seen = Set<String>()
+                var c = 0
+                for n in eligibleSelected {
+                    if n.isReelContainer {
+                        for child in n.reelChildren {
+                            if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { c += 1 }
+                        }
+                    } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
+                        c += 1
+                    }
+                }
+                if selectedBatchCount != c { selectedBatchCount = c }
+                return
+            }
+        }
+
         if isVirtualSelection {
             let key = Self.virtualRootURL.standardizedFileURL.path
             let c = (childrenCache[key] ?? []).reduce(0) { acc, n in
+                if n.isOutputFolder || n.isInsideOutputFolder { return acc }
                 if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
                 return acc + (n.item.map { !$0.isVideo } == true ? 1 : 0)
             }
             if selectedBatchCount != c { selectedBatchCount = c }
             return
         }
+
         if !includeSubfolders {
-            let dir: URL? = selected.first(where: { $0.isDirectory })?.url ?? rootFolder
-            if selected.count <= 1, let dir {
-                if WorkspaceScanner.isOutputFolder(dir, customOutputFolder: currentOutputFolder) {
+            let dir: URL? = eligibleSelected.first(where: { $0.isDirectory })?.url ?? rootFolder
+            if eligibleSelected.count <= 1, let dir {
+                if WorkspaceScanner.isInsideOutputFolder(dir, customOutputFolder: currentOutputFolder) {
                     if selectedBatchCount != 0 { selectedBatchCount = 0 }
                     return
                 }
                 if let cached = childrenCache[dir.standardizedFileURL.path] {
                     let c = cached.reduce(0) { acc, n in
+                        if n.isOutputFolder || n.isInsideOutputFolder { return acc }
                         if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
                         return acc + (!n.isDirectory && n.item.map { !$0.isVideo } == true ? 1 : 0)
                     }
@@ -1123,16 +1168,34 @@ final class WorkspaceBrowserStore: ObservableObject {
                 }
             }
         }
+
+        // 非同期フォールバック前に、前回の古いカウント（例: 15）が過渡表示されないよう同期解決分で初期化
+        if !selected.isEmpty {
+            var seen = Set<String>()
+            var immediateCount = 0
+            for n in eligibleSelected where !n.isDirectory {
+                if n.isReelContainer {
+                    for child in n.reelChildren {
+                        if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { immediateCount += 1 }
+                    }
+                } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
+                    immediateCount += 1
+                }
+            }
+            if selectedBatchCount != immediateCount { selectedBatchCount = immediateCount }
+        }
+
         // 未キャッシュのフォルダや再帰ONのときだけ非同期カウント（世代トークンで古いタスクの上書きを防止）
         let root = rootFolder
         let pairing = currentPairingMode
         let rec = includeSubfolders
         let out = currentOutputFolder
         let snapshot = selectedNodeIDs
+        let targetNodes = selected.isEmpty ? [] : eligibleSelected
         Task {
             let count = await Task.detached(priority: .utility) {
                 WorkspaceScanner.collectBatchItems(
-                    from: selected,
+                    from: targetNodes,
                     rootFolder: root,
                     pairingMode: pairing,
                     includeSubfolders: rec,
@@ -1148,7 +1211,7 @@ final class WorkspaceBrowserStore: ObservableObject {
     func resolveBatchItems() -> [StereoBatchItem] {
         if isVirtualSelection {
             var selected: [StereoBatchItem] = []
-            for n in selectedNodes() {
+            for n in selectedNodes() where !n.isOutputFolder && !n.isInsideOutputFolder {
                 if n.isReelContainer {
                     selected.append(contentsOf: n.reelChildren.compactMap(\.item))
                 } else if let it = n.item {
@@ -1161,6 +1224,7 @@ final class WorkspaceBrowserStore: ObservableObject {
             }
             let key = Self.virtualRootURL.standardizedFileURL.path
             return (childrenCache[key] ?? []).flatMap { n -> [StereoBatchItem] in
+                if n.isOutputFolder || n.isInsideOutputFolder { return [] }
                 if n.isReelContainer { return n.reelChildren.compactMap(\.item) }
                 return n.item.map { [$0] } ?? []
             }
@@ -1185,7 +1249,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         var seenIDs = Set<String>()
         func walk(_ nodes: [WorkspaceBrowserNode]) {
             for n in nodes {
-                if n.isOutputFolder {
+                if n.isOutputFolder || n.isInsideOutputFolder {
                     continue
                 }
                 if let it = n.item, !seenIDs.contains(it.id) {

@@ -18,11 +18,41 @@ final class KeyHandlingOutlineView: NSOutlineView {
 }
 
 /// ダークスタジオ UI に合わせた行ハイライト描画用 NSTableRowView
+/// AppKit の drawSelection 遅延や isEmphasized / macOS バージョン差によるハイライト欠落を防ぐため、
+/// 専用の layer-backed 背景ビューを isSelected に 1 対 1 同期して描画する。
 final class WorkspaceOutlineRowView: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .emphasized }
 
+    private let selectionHighlightView: NSView = {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 6
+        v.layer?.backgroundColor = NSColor(calibratedRed: 0.22, green: 0.52, blue: 0.85, alpha: 0.34).cgColor
+        v.layer?.borderColor = NSColor(calibratedRed: 0.40, green: 0.78, blue: 1.0, alpha: 0.65).cgColor
+        v.layer?.borderWidth = 1.0
+        v.isHidden = true
+        return v
+    }()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupSelectionLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setupSelectionLayer()
+    }
+
+    private func setupSelectionLayer() {
+        wantsLayer = true
+        addSubview(selectionHighlightView, positioned: .below, relativeTo: nil)
+        syncSelectionHighlight()
+    }
+
     override var isSelected: Bool {
         didSet {
+            syncSelectionHighlight()
             if oldValue != isSelected {
                 needsDisplay = true
             }
@@ -31,21 +61,34 @@ final class WorkspaceOutlineRowView: NSTableRowView {
 
     override var isEmphasized: Bool {
         didSet {
+            syncSelectionHighlight()
             if oldValue != isEmphasized {
                 needsDisplay = true
             }
         }
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        syncSelectionHighlight()
+    }
+
+    override func layout() {
+        super.layout()
+        selectionHighlightView.frame = bounds.insetBy(dx: 4, dy: 1)
+        if subviews.first !== selectionHighlightView {
+            addSubview(selectionHighlightView, positioned: .below, relativeTo: nil)
+        }
+        syncSelectionHighlight()
+    }
+
+    private func syncSelectionHighlight() {
+        let visible = (selectionHighlightStyle != .none) && isSelected
+        selectionHighlightView.isHidden = !visible
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none, isSelected else { return }
-        let rect = bounds.insetBy(dx: 4, dy: 1)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-        NSColor(calibratedRed: 0.22, green: 0.52, blue: 0.85, alpha: 0.34).setFill()
-        path.fill()
-        NSColor(calibratedRed: 0.40, green: 0.78, blue: 1.0, alpha: 0.65).setStroke()
-        path.lineWidth = 1.0
-        path.stroke()
+        // selectionHighlightView が常に最背面で同期描画するためシステムの二重描画を抑止
     }
 }
 
@@ -246,12 +289,12 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 isSyncingExpansion = false
                 isSyncingSelectionFromStore = false
 
-                applyStoreSelection(to: outline)
+                applyStoreSelection(to: outline, forceRowViewRefresh: true)
                 return
             }
 
             if !isSyncingSelectionFromOutline {
-                applyStoreSelection(to: outline)
+                applyStoreSelection(to: outline, forceRowViewRefresh: false)
             }
 
             if lastActiveItemID != store.activeItemID || lastItemStatuses != store.itemStatuses || lastAdjustedItemKeys != store.adjustedItemKeys || lastReconstructionModes != store.itemReconstructionModes {
@@ -274,7 +317,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             }
         }
 
-        private func applyStoreSelection(to outline: NSOutlineView) {
+        private func applyStoreSelection(to outline: NSOutlineView, forceRowViewRefresh: Bool = false) {
             let storeIDs = parent.store.selectedNodeIDs
             var expectedIndexes = IndexSet()
             var visibleMatchedIDs = Set<String>()
@@ -286,7 +329,8 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 }
             }
 
-            if outline.selectedRowIndexes != expectedIndexes {
+            let indexesChanged = (outline.selectedRowIndexes != expectedIndexes)
+            if indexesChanged {
                 isSyncingSelectionFromStore = true
                 if expectedIndexes.isEmpty {
                     outline.deselectAll(nil)
@@ -296,7 +340,12 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                         outline.scrollRowToVisible(row)
                     }
                 }
-                // AppKit が選択変更後の行ハイライト再描画を遅延・省略するケースを防ぐ
+                isSyncingSelectionFromStore = false
+            }
+
+            // 行番号シフト（ViewStereo_Output 展開・折りたたみ）で selectedRowIndexes が偶然一致した場合でも
+            // 利用可能 rowView のハイライト描画が確実に 1 対 1 一致するよう毎回同期する
+            if indexesChanged || forceRowViewRefresh {
                 outline.enumerateAvailableRowViews { rowView, row in
                     let shouldSelect = expectedIndexes.contains(row)
                     if rowView.isSelected != shouldSelect {
@@ -304,20 +353,20 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                     }
                     rowView.needsDisplay = true
                 }
-                isSyncingSelectionFromStore = false
             }
 
-            // 表示中ツリー上で選択できない孤立 ID が store に残っていた場合は実態と一致させる（スキャン中を除く）
-            if !parent.store.isScanning && outline.numberOfRows > 0 && visibleMatchedIDs != storeIDs {
-                // 折りたたまれた展開可能コンテナ配下の ID のみ除外され得るため、存在する可視行と一致させる
-                let collapsedChildrenKept = storeIDs.filter { id in
-                    visibleMatchedIDs.contains(id) || parent.store.selectedNodes().contains(where: { $0.id == id })
-                }
-                if collapsedChildrenKept != storeIDs {
-                    isSyncingSelectionFromOutline = true
-                    parent.store.updateSelection(collapsedChildrenKept)
-                    isSyncingSelectionFromOutline = false
-                }
+            // 現在ツリー上に表示されていない（折りたたみ配下・フィルタで隠れた・削除済み）ID が
+            // store に残ると「画面上の選択ハイライト行数 ≠ 一括書出ボタン件数」となるため即時除去する
+            // ただし outline が最新 treeRevision をリロード済みの安定状態でのみ実行する
+            let hasStableTree = !parent.store.isScanning
+                && lastTreeRevision == parent.store.treeRevision
+                && lastSearchText == parent.store.searchText
+                && lastShowWarningsOnly == parent.store.showWarningsOnly
+                && (outline.numberOfRows > 0 || !parent.store.rootNodes().isEmpty || !parent.store.searchText.isEmpty || parent.store.showWarningsOnly)
+            if hasStableTree && visibleMatchedIDs != storeIDs {
+                isSyncingSelectionFromOutline = true
+                parent.store.updateSelection(visibleMatchedIDs)
+                isSyncingSelectionFromOutline = false
             }
         }
 
@@ -423,11 +472,9 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
             guard let node = item as? WorkspaceBrowserNode, node.isExpandableContainer else { return false }
-            if !isSyncingExpansion {
-                parent.store.expandedFolderIDs.insert(node.id)
-                if node.isDirectory {
-                    parent.store.loadChildrenIfNeeded(for: node)
-                }
+            // AppKit 展開処理の最中に @Published expandedFolderIDs を更新して SwiftUI updateNSView が再入するのを防ぐ
+            if !isSyncingExpansion, node.isDirectory {
+                parent.store.loadChildrenIfNeeded(for: node)
             }
             return true
         }
@@ -440,7 +487,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 parent.store.loadChildrenIfNeeded(for: node)
             }
             if let outline = outlineView {
-                applyStoreSelection(to: outline)
+                applyStoreSelection(to: outline, forceRowViewRefresh: true)
             }
         }
 
@@ -449,17 +496,25 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                   let node = notification.userInfo?["NSObject"] as? WorkspaceBrowserNode else { return }
             parent.store.expandedFolderIDs.remove(node.id)
             if let outline = outlineView {
-                applyStoreSelection(to: outline)
+                applyStoreSelection(to: outline, forceRowViewRefresh: true)
             }
         }
 
         func outlineViewSelectionDidChange(_ notification: Notification) {
             guard !isSyncingSelectionFromStore, let outline = outlineView else { return }
+            let selectedIndexes = outline.selectedRowIndexes
             var selectedIDs = Set<String>()
-            outline.selectedRowIndexes.forEach { row in
+            selectedIndexes.forEach { row in
                 if let node = outline.item(atRow: row) as? WorkspaceBrowserNode {
                     selectedIDs.insert(node.id)
                 }
+            }
+            outline.enumerateAvailableRowViews { rowView, row in
+                let shouldSelect = selectedIndexes.contains(row)
+                if rowView.isSelected != shouldSelect {
+                    rowView.isSelected = shouldSelect
+                }
+                rowView.needsDisplay = true
             }
             isSyncingSelectionFromOutline = true
             parent.store.updateSelection(selectedIDs)
