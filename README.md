@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.3.9-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.4.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,10 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 ---
 
 ## 🚀 Key Features
+
+### 🥽 v0.4.0 New: Purified Real-Stereo Restoration Studio & UI Polish
+- **リアルステレオ修復専用スタジオへ純化**: 2D→3D 専用ワークスペースモードおよび 2D 動画パイプラインを姉妹アプリ **2DtoStereo** へ独立分離し、動画ドロップ時の 2DtoStereo 案内導線を新設。
+- **ネガポジ反転の完全伝播 & サイドバー／Library 堅牢化**: ネガポジ反転（`isNegativeInverted`）の書き出し・バッチ・空間配信・Handoff 伝播を修正し、Library プレビューの世代ガード、サイドバー選択範囲・バッチ件数・ハイライト同期、出力フォルダ除外、ウェルカム画面・ツールバースライドショー UI を統一・強化。
 
 ### 🥽 v0.3.9 New: 14-Module Core Architecture & Per-Folder Processing Mode
 - **コアアーキテクチャの全面モジュール刷新**: アライメント（`StereoAlignmentEngine`）・ステレオ窓最適化（`StereoWindowOptimizer`）・ヴィンテージ修復（`StereoVintageRestorationEngine`）・動画再生（`StereoVideoPlaybackCoordinator`）・バッチ処理（`StereoBatchProcessor`）・書き出し（`StereoExportCoordinator`）・永続化（`StereoPersistenceCoordinator`）・メディア読込（`StereoMediaIngestor`）など14の独立モジュールへ再設計し、全62件の自動テスト（コア回帰テスト37件含む）を整備。

@@ -4,6 +4,29 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.4.0 リリースノート / Release Notes (2026.12.24)
+
+==================================================
+【ViewStereo v0.4.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- リアルステレオ修復専用スタジオへの純化（2DtoStereo 独立分離）:
+  - 2D→3D 専用ワークスペースモードおよび 2D 動画変換パイプラインを独立アプリ「2DtoStereo」へ分離し、動画ドロップ時は 2DtoStereo へ案内するよう整理。
+  - 19世紀ステレオカード・View-Master・Stereo Realist・SBS/MPO/L-R ペアのリアルステレオ修復ワークフローを純化（片側損傷時の片眼 AI Depth 救済は引き続き内蔵）。
+- ネガポジ反転伝播修正 & ワークスペース安定性強化:
+  - ネガポジ反転（isNegativeInverted）が静止画書き出し・一括バッチ・空間配信・Send to Studio すべてに確実に反映されるよう修正。
+  - Library プレビューに識別子・世代ガードを導入して古い画像／メタデータの不整合を解消。
+  - サイドバーの選択範囲・バッチ件数計算・ハイライト同期、出力フォルダ自動除外、初回起動オンボーディング、ウェルカム画面およびツールバースライドショー UI を統一・改善。
+
+--------------------------------------------------
+[v0.4.0 New Features & Highlights]
+- Purified Real-Stereo Restoration Studio (2DtoStereo Spinoff):
+  - Separated the dedicated 2D-to-3D workspace mode and 2D video pipeline into the standalone 2DtoStereo app (with guidance when dropping videos), purifying ViewStereo for real-stereo restoration.
+- Negative Inversion Propagation & Workspace Hardening:
+  - Fixed `isNegativeInverted` propagation across still export, batch processing, Spatial Delivery, and Studio Handoff.
+  - Added identity and generation guards for Library previews, unified welcome screen and slideshow toolbar styling, and hardened sidebar selection sync, batch count calculation, and output-folder exclusion.
+
+==================================================
+
 ViewStereo v0.3.9 リリースノート / Release Notes (2026.12.21)
 
 ==================================================
