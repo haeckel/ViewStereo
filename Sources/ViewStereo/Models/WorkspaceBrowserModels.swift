@@ -4,52 +4,6 @@ import Foundation
 import ImageIO
 import SwiftUI
 
-/// フォルダ選択パネル用：作業モード選択状態
-final class WorkspacePanelModeSelection: ObservableObject {
-    @Published var selectedMode: ViewStereoWorkspaceMode
-
-    init(selectedMode: ViewStereoWorkspaceMode) {
-        self.selectedMode = selectedMode
-    }
-}
-
-/// NSOpenPanel の accessoryView として表示する作業モード選択ビュー
-struct WorkspacePanelModeAccessoryView: View {
-    @ObservedObject var selection: WorkspacePanelModeSelection
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text(LocalizedStringKey("Processing Mode"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.secondary)
-
-                Picker("", selection: $selection.selectedMode) {
-                    ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                        Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 260)
-            }
-
-            Text(LocalizedStringKey(
-                selection.selectedMode == .stereoRestore
-                    ? "mode_desc_stereo_restore"
-                    : "mode_desc_2d_to_3d"
-            ))
-            .font(.system(size: 11))
-            .foregroundColor(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(width: 520, alignment: .leading)
-        .preferredColorScheme(.dark)
-    }
-}
-
 /// 起動時の作業フォルダ動作設定
 enum StartupFolderAction: String, CaseIterable, Identifiable {
     case showSheet = "Ask for Workspace Folder"

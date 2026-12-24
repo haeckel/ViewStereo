@@ -76,14 +76,13 @@ private struct BrowserHeaderView: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(vm.workspaceMode == .stereoRestore ? .brightAmber : .brightBlue)
+                    .foregroundColor(.brightAmber)
 
                 if store.rootFolder != nil && !settings.recentWorkspaceFolderPaths.isEmpty {
                     Menu {
                         Section(String(localized: "RECENT FOLDERS")) {
                             ForEach(settings.recentWorkspaceFolderPaths.prefix(ViewStereoSettings.maxRecentWorkspaceFolderCount), id: \.self) { path in
                                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                                let savedMode = settings.savedWorkspaceMode(forPath: path)
                                 let isCurrent = store.rootFolder.map {
                                     ViewStereoSettings.normalizedFolderKey(for: $0) == ViewStereoSettings.normalizedFolderKey(forPath: path)
                                 } ?? false
@@ -92,9 +91,7 @@ private struct BrowserHeaderView: View {
                                         vm.setWorkspaceRootFolder(url)
                                     }
                                 } label: {
-                                    let suffix = savedMode.map { " · " + String(localized: String.LocalizationValue($0.rawValue)) } ?? ""
-                                    let icon = savedMode == .convert2DTo3D ? "cube.transparent" : (savedMode == .stereoRestore ? "rectangle.split.2x1" : "folder")
-                                    Label(url.lastPathComponent + suffix, systemImage: isCurrent ? "checkmark" : icon)
+                                    Label(url.lastPathComponent, systemImage: isCurrent ? "checkmark" : "folder")
                                 }
                                 .disabled(vm.isBatchRunning || vm.isProcessing || isCurrent)
                             }
@@ -167,19 +164,17 @@ private struct BrowserHeaderView: View {
                     let batchCount = store.selectedBatchCount
                     let hasExplicitSel = store.hasExplicitSelection
                     Menu {
-                        if vm.workspaceMode == .stereoRestore {
-                            Button {
-                                vm.startManualAutoRestore(selectedOnly: hasExplicitSel && batchCount > 0)
-                            } label: {
-                                Label(
-                                    hasExplicitSel
-                                        ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
-                                        : String(localized: "Auto-Restore All in Folder"),
-                                    systemImage: "wand.and.stars"
-                                )
-                            }
-                            .disabled(vm.isRunningInitialVerification || vm.isProcessing || vm.isBatchRunning)
+                        Button {
+                            vm.startManualAutoRestore(selectedOnly: hasExplicitSel && batchCount > 0)
+                        } label: {
+                            Label(
+                                hasExplicitSel
+                                    ? String(format: String(localized: "Auto-Restore Selected (%lld)"), Int64(batchCount))
+                                    : String(localized: "Auto-Restore All in Folder"),
+                                systemImage: "wand.and.stars"
+                            )
                         }
+                        .disabled(vm.isRunningInitialVerification || vm.isProcessing || vm.isBatchRunning)
 
                         Menu {
                             Button {
@@ -351,24 +346,14 @@ private struct EmptyWorkspaceView: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
                 Button {
-                    vm.openWorkspaceFolderPanel(initialMode: .stereoRestore)
+                    vm.openWorkspaceFolderPanel()
                 } label: {
-                    Label("Open Stereo Folder...", systemImage: "rectangle.split.2x1")
+                    Label("Open Workspace Folder...", systemImage: "folder.badge.plus")
                         .appSystemFont(size: 11.5, weight: .semibold)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true, fullWidth: true))
-
-                Button {
-                    vm.openWorkspaceFolderPanel(initialMode: .convert2DTo3D)
-                } label: {
-                    Label("Open 2D → 3D Folder...", systemImage: "cube.transparent")
-                        .appSystemFont(size: 11.5, weight: .semibold)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(StereoTintedButtonStyle(accent: .brightPurple, compact: true, fullWidth: true))
             }
             .padding(.horizontal, 16)
 
@@ -384,51 +369,28 @@ private struct EmptyWorkspaceView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(settings.recentWorkspaceFolderPaths.prefix(ViewStereoSettings.maxRecentWorkspaceFolderCount), id: \.self) { path in
                                 let url = URL(fileURLWithPath: path, isDirectory: true)
-                                let savedMode = settings.savedWorkspaceMode(forPath: path)
-                                let accent: Color = (savedMode == .convert2DTo3D) ? .brightBlue : .brightAmber
-                                let iconName: String = (savedMode == .convert2DTo3D)
-                                    ? "cube.transparent.fill"
-                                    : (savedMode == .stereoRestore ? "rectangle.split.2x1.fill" : "clock.arrow.circlepath")
                                 Button {
                                     if FileManager.default.fileExists(atPath: path) {
                                         vm.setWorkspaceRootFolder(url)
                                     }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Image(systemName: iconName)
+                                        Image(systemName: "rectangle.split.2x1.fill")
                                             .font(.system(size: 10))
-                                            .foregroundColor(accent.opacity(0.9))
+                                            .foregroundColor(Color.brightAmber.opacity(0.9))
                                         Text(url.lastPathComponent)
                                             .appSystemFont(size: 11.5, weight: .medium)
                                             .foregroundColor(.white)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                         Spacer(minLength: 4)
-                                        if let savedMode {
-                                            Text(LocalizedStringKey(savedMode.rawValue))
-                                                .appSystemFont(size: 9, weight: .semibold)
-                                                .foregroundColor(accent)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(
-                                                    Capsule()
-                                                        .fill(accent.opacity(0.16))
-                                                )
-                                                .overlay(
-                                                    Capsule()
-                                                        .stroke(accent.opacity(0.4), lineWidth: 0.7)
-                                                )
-                                                .fixedSize()
-                                        }
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 3.5)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .customTooltip(
-                                    savedMode.map { "\(path) (\(String(localized: String.LocalizationValue($0.rawValue))))" } ?? path
-                                )
+                                .customTooltip(path)
                             }
                         }
                         .padding(.bottom, 10)
@@ -453,7 +415,6 @@ private struct BrowserTreeContainerView: View {
             WorkspaceOutlineView(
                 store: store,
                 isLargeText: settings.useLargeTextMode,
-                currentWorkspaceMode: { vm.workspaceMode },
                 isBatchRunning: { vm.isBatchRunning },
                 onOpenItem: { item in
                     if vm.interactionMode == .library {
@@ -470,14 +431,6 @@ private struct BrowserTreeContainerView: View {
                     if vm.canEnterWorkbench {
                         vm.onOpenWorkbenchRequested?()
                     }
-                },
-                onOpenForce2D: { url in
-                    if vm.interactionMode == .library {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            vm.enterEditMode()
-                        }
-                    }
-                    vm.loadSingleSBSImage(url: url, interpretationOverride: .force2D)
                 },
                 onOpenForceStereo: { url in
                     if vm.interactionMode == .library {
@@ -675,29 +628,23 @@ private struct BrowserBottomActionBar: View {
                 .buttonStyle(StereoTintedButtonStyle(accent: .palestineRed, compact: true, fullWidth: true))
             } else {
                 VStack(spacing: 6) {
-                    let is2D3D = vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
                     let isBatchDisabled = batchCount == 0 || vm.isProcessing
-                    let batchTooltipText: String = {
-                        if batchCount == 0 {
-                            return String(localized: "Batch Photos Only Disabled Tooltip")
-                        }
-                        return is2D3D
-                            ? String(localized: "Batch 2D→3D Tooltip")
-                            : String(localized: "Batch Export Tooltip")
-                    }()
+                    let batchTooltipText: String = batchCount == 0
+                        ? String(localized: "Batch Photos Only Disabled Tooltip")
+                        : String(localized: "Batch Export Tooltip")
 
                     Button {
                         vm.startBatchProcessingFromBrowser()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: is2D3D ? "cube.transparent.fill" : "square.and.arrow.up.fill")
+                            Image(systemName: "square.and.arrow.up.fill")
                             Text(batchButtonTitle(itemCount: batchCount, scope: batchScope))
                                 .appSystemFont(size: 11.5, weight: .bold)
                                 .lineLimit(1)
                         }
                         .padding(.vertical, 2)
                     }
-                    .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, compact: true, fullWidth: true))
+                    .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true, fullWidth: true))
                     .disabled(isBatchDisabled)
                     .overlay(
                         FloatingButtonTooltipOverlay(text: batchTooltipText)
@@ -709,11 +656,9 @@ private struct BrowserBottomActionBar: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.8))
-                    Text(vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
-                         ? String(localized: "Sidebar 2D3D Tip")
-                         : (isJapanese
-                             ? "ヒント: 同名ファイル末尾に _L / _R を付けると自動でペア認識されます"
-                             : "Tip: Files ending with _L / _R are automatically paired"))
+                    Text(isJapanese
+                         ? "ヒント: 同名ファイル末尾に _L / _R を付けると自動でペア認識されます"
+                         : "Tip: Files ending with _L / _R are automatically paired")
                         .appSystemFont(size: 10)
                         .foregroundColor(.secondary.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
@@ -857,12 +802,6 @@ private struct BrowserBottomActionBar: View {
     }
 
     private func batchButtonTitle(itemCount: Int, scope: WorkspaceBrowserStore.BatchTargetScope) -> String {
-        if vm.workspaceMode == .convert2DTo3D {
-            if scope == .folderAll {
-                return String(format: String(localized: "Batch 2D→3D (%lld)"), Int64(itemCount))
-            }
-            return String(format: String(localized: "Convert Selected 2D→3D (%lld)"), Int64(itemCount))
-        }
         if scope == .folderAll {
             return String(format: String(localized: "Batch Folder (%lld)"), Int64(itemCount))
         }

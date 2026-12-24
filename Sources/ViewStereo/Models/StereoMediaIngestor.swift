@@ -187,37 +187,7 @@ struct SeparateLRPairAdapter: StereoPairExtractorAdapter {
     }
 }
 
-/// 2. 明示的 2D 強制モード（`.force2D` 指定時のみ発火）
-struct Force2DOverrideAdapter: StereoPairExtractorAdapter {
-    let kind: StereoDetectedMediaKind = .monocular2DPhoto
-
-    func tryExtract(
-        context: StereoIngestionContext,
-        cardMode: StereoCardMode,
-        useCoreML: Bool,
-        overrides: StereoIngestionOverrides?
-    ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation == .force2D else { return nil }
-        guard let decoded = context.decodedSingleRGB() else { return nil }
-        return StereoIngestedMedia(
-            detectedKind: .monocular2DPhoto,
-            leftRGB: decoded.rgb,
-            rightRGB: decoded.rgb,
-            width: decoded.width,
-            height: decoded.height,
-            preservedArch: false,
-            rawMountContext: nil,
-            mountContext: nil,
-            is2DPhoto: true,
-            isContainerStereo: false,
-            polarityHint: StereoPolarityHint(),
-            segGateReport: nil,
-            didApplyDewarpOrOverride: false
-        )
-    }
-}
-
-/// 3. MPO / Apple Spatial Photo HEIC マルチイメージコンテナ（単一フレーム RGB デコード 0 回）
+/// 2. MPO / Apple Spatial Photo HEIC マルチイメージコンテナ（単一フレーム RGB デコード 0 回）
 struct StereoContainerAdapter: StereoPairExtractorAdapter {
     let kind: StereoDetectedMediaKind = .stereoContainer
 
@@ -227,7 +197,7 @@ struct StereoContainerAdapter: StereoPairExtractorAdapter {
         useCoreML: Bool,
         overrides: StereoIngestionOverrides?
     ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation != .force2D else { return nil }
+        guard context.rightURL == nil else { return nil }
         guard let pair = context.decodedContainerStereoPair() else { return nil }
         return StereoIngestedMedia(
             detectedKind: .stereoContainer,
@@ -257,7 +227,7 @@ struct ViewMasterExtractedSceneAdapter: StereoPairExtractorAdapter {
         useCoreML: Bool,
         overrides: StereoIngestionOverrides?
     ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation != .force2D, context.isViewMasterScene else { return nil }
+        guard context.rightURL == nil, context.isViewMasterScene else { return nil }
         guard let decoded = context.decodedSingleRGB() else { return nil }
         let split = StereoMediaIngestor.splitSideBySideHalf(
             rgb: decoded.rgb,
@@ -292,7 +262,7 @@ struct StereoRealistSlideAdapter: StereoPairExtractorAdapter {
         useCoreML: Bool,
         overrides: StereoIngestionOverrides?
     ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation != .force2D, cardMode != .off, !context.isViewMasterScene else { return nil }
+        guard context.rightURL == nil, cardMode != .off, !context.isViewMasterScene else { return nil }
         guard let decoded = context.decodedSingleRGB() else { return nil }
         let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
 
@@ -342,7 +312,7 @@ struct StereoviewCardAdapter: StereoPairExtractorAdapter {
         useCoreML: Bool,
         overrides: StereoIngestionOverrides?
     ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation != .force2D, cardMode != .off, !context.isViewMasterScene else { return nil }
+        guard context.rightURL == nil, cardMode != .off, !context.isViewMasterScene else { return nil }
         guard let decoded = context.decodedSingleRGB() else { return nil }
         let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
 
@@ -410,7 +380,7 @@ struct Auto2DOrRawSBSFallbackAdapter: StereoPairExtractorAdapter {
         useCoreML: Bool,
         overrides: StereoIngestionOverrides?
     ) -> StereoIngestedMedia? {
-        guard context.rightURL == nil, context.interpretation != .force2D else { return nil }
+        guard context.rightURL == nil else { return nil }
         guard let decoded = context.decodedSingleRGB() else { return nil }
         if context.interpretation == .auto
             && ViewStereoViewModel.detectIs2DPhoto(rgb: decoded.rgb, width: decoded.width, height: decoded.height) {
@@ -468,7 +438,6 @@ final class StereoMediaIngestor: Sendable {
     ) -> [any StereoPairExtractorAdapter] {
         var list: [any StereoPairExtractorAdapter] = [
             SeparateLRPairAdapter(),
-            Force2DOverrideAdapter(),
             StereoContainerAdapter(),
             ViewMasterExtractedSceneAdapter(),
             StereoRealistSlideAdapter()

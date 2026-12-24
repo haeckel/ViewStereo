@@ -11,7 +11,7 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment companion to **SplatStereo**, **DepthStereo**, and **PanorStereo** in the **Stereo Creative Studio** family, **ViewStereo** combines Core ML segmentation (`StereoCardSeg` + `MobileSAM` / `SAM 2.1 Tiny`), 7-DoF symmetric homography optimization, intelligent stereo window placement, and historical digital remounting in a native Dark-First macOS workflow.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `MobileSAM` / `SAM 2.1 Tiny`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, and historical digital remounting in a native Dark-First macOS workflow. For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
@@ -220,7 +220,8 @@ ViewStereo shares the Dark-First studio design DNA and `StereoStudioCore` archit
 | **SplatStereo** | 🔴 Red | 3D Gaussian Splatting & Free-viewpoint Synthesis | [https://splatstereo.p-media.jp/](https://splatstereo.p-media.jp/) |
 | **DepthStereo** | 🟢 Green | 2.5D Monocular AI Metric Depth & Spatial Video | [https://depthstereo.p-media.jp/](https://depthstereo.p-media.jp/) |
 | **PanorStereo** | ⚪️ White | 360° Equirectangular Panoramic AI Depth & ODS Stereo | [https://panorstereo.p-media.jp/](https://panorstereo.p-media.jp/) |
-| **ViewStereo** | 🟠 Amber Gold | 19th-Century Stereoview Restoration, 7-DoF Alignment & Remount | [https://viewstereo.p-media.jp/](https://viewstereo.p-media.jp/) |
+| **ViewStereo** | 🟠 Amber Gold | 19th-Century Stereoview Restoration, 7-DoF Alignment, Single-Eye Salvage & Remount | [https://viewstereo.p-media.jp/](https://viewstereo.p-media.jp/) |
+| **2DtoStereo** | 🔵 Cobalt Blue | Dedicated AI 2D-to-3D Photo & Video Spatial Conversion (MV-HEVC / SBS / Restoration) | Stereo Creative Studio |
 
 ---
 

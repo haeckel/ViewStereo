@@ -266,47 +266,7 @@ final class ViewStereoLibraryManager: @unchecked Sendable {
         }
     }
 
-    /// ライブラリマニフェストに記録されたフォルダ別の最終処理モードを取得する
-    func savedWorkspaceMode(for folderURL: URL) -> ViewStereoWorkspaceMode? {
-        guard useCentralLibrary else { return nil }
-        let hash = folderHash(for: folderURL)
-        lock.lock()
-        defer { lock.unlock() }
-        let manifest = readManifestLocked()
-        guard let raw = manifest.folderMeta?[hash]?.workspaceModeRaw else { return nil }
-        return ViewStereoWorkspaceMode(rawValue: raw)
-    }
-
-    /// フォルダ別の最終処理モードをライブラリマニフェストへ永続化する
-    func setWorkspaceMode(_ mode: ViewStereoWorkspaceMode, for folderURL: URL) {
-        guard useCentralLibrary else { return }
-        let stdURL = folderURL.standardizedFileURL
-        let stdPath = stdURL.path
-        let hash = folderHash(for: stdURL)
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            var manifest = self.readManifestLocked()
-            manifest.folders[hash] = stdPath
-            var metaMap = manifest.folderMeta ?? [:]
-            var record = metaMap[hash] ?? FolderMetadataRecord(
-                path: stdPath,
-                bookmarkBase64: nil,
-                sampleFingerprints: nil,
-                workspaceModeRaw: nil,
-                updatedAt: Date()
-            )
-            guard record.workspaceModeRaw != mode.rawValue else { return }
-            record.path = stdPath
-            record.workspaceModeRaw = mode.rawValue
-            record.updatedAt = Date()
-            metaMap[hash] = record
-            manifest.folderMeta = metaMap
-            manifest.updatedAt = Date()
-            self.writeManifestLocked(manifest)
-        }
-    }
+    /// 既存 `.vslib` のマニフェスト（`workspaceModeRaw` フィールド含む）は `FolderMetadataRecord` の Optional プロパティで後方互換デコードされる。
 
     // MARK: - Library Management & Inspection
 

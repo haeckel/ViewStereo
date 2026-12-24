@@ -733,6 +733,10 @@
 "AI Models Settings Button" = "AI Models…";
 "Choose destination on export" = "Choose destination on export";
 
+"Select a working folder containing stereo cards, L/R pairs, or 3D photos." = "Select a working folder containing stereo cards, L/R pairs, or 3D photos.";
+"AI 7-DoF Alignment" = "AI 7-DoF Alignment";
+"Rectify, Window & Single-Eye Salvage" = "Rectify, Window & Single-Eye Salvage";
+
 /* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
 "Unsupported Video Title" = "Use 2DtoStereo for Video Files";
 "Unsupported Video 2DtoStereo Message" = "ViewStereo is dedicated to still stereo photography. For 2D-to-3D video conversion, please use our companion app, 2DtoStereo.";

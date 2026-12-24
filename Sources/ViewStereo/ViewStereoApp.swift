@@ -109,9 +109,7 @@ struct ViewStereoApp: App {
                     } else {
                         ForEach(recentPaths, id: \.self) { path in
                             let url = URL(fileURLWithPath: path, isDirectory: true)
-                            let savedMode = settings.savedWorkspaceMode(forPath: path)
-                            let suffix = savedMode.map { " — " + String(localized: String.LocalizationValue($0.rawValue)) } ?? ""
-                            Button(url.lastPathComponent + suffix) {
+                            Button(url.lastPathComponent) {
                                 if FileManager.default.fileExists(atPath: path) {
                                     vm.setWorkspaceRootFolder(url)
                                     vm.isShowingFileBrowser = true
@@ -226,27 +224,6 @@ struct ViewStereoApp: App {
                 .disabled(!vm.canPerformRedo || vm.isProcessing || vm.isBatchRunning)
             }
             CommandMenu("Stereo") {
-                Menu(String(localized: "Processing Mode")) {
-                    ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                vm.switchPipelineMode(
-                                    to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
-                                )
-                            }
-                        } label: {
-                            if vm.workspaceMode == mode {
-                                Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
-                            } else {
-                                Text(LocalizedStringKey(mode.rawValue))
-                            }
-                        }
-                    }
-                }
-                .disabled(vm.isProcessing || vm.isBatchRunning)
-
-                Divider()
-
                 Button("Auto Align & Window") {
                     vm.runAutoAlignment()
                 }

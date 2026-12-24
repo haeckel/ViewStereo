@@ -145,21 +145,6 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceRootFolder == nil && batchOutputFolder == nil && !browserStore.isVirtualSelection
     }
 
-    /// 2D → 3D 編集時に Core ML 深度モデル未導入バナーを表示すべきか（決定論テスト可能）
-    static func shouldShowMissingDepthModelBanner(
-        isMonocular2DTo3D: Bool,
-        isAnyCoreMLDepthModelInstalled: Bool
-    ) -> Bool {
-        isMonocular2DTo3D && !isAnyCoreMLDepthModelInstalled
-    }
-
-    var shouldShowMissingDepthModelBanner: Bool {
-        Self.shouldShowMissingDepthModelBanner(
-            isMonocular2DTo3D: effectiveItemPipelineMode.isMonocular2DTo3D,
-            isAnyCoreMLDepthModelInstalled: StudioDepthEngine.isAnyModelInstalled(preferredAppFolder: "ViewStereo")
-        )
-    }
-
     var canStartNewSessionFromMenu: Bool {
         (hasLoadedImages || batchCompletionSummary != nil || hasWorkspaceFolder) && !isProcessing && !isBatchRunning
     }
@@ -169,7 +154,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var canRunPreAnalyzeFromMenu: Bool {
-        hasWorkspaceFolder && !workspaceDefaultPipelineMode.isMonocular2DTo3D && !isBatchRunning && !isProcessing
+        hasWorkspaceFolder && !isBatchRunning && !isProcessing
     }
 
     var canSelectAllBrowserFilesFromMenu: Bool {
@@ -193,62 +178,47 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var fileMenuBatchExportTitle: String {
-        workspaceDefaultPipelineMode.isMonocular2DTo3D
-            ? String(localized: "Batch Export 2D→3D Menu")
-            : String(localized: "Batch Process Selection / Folder")
+        String(localized: "Batch Process Selection / Folder")
     }
 
-    // MARK: - 直交 2 軸モード状態（StudioSurfaceMode × StudioPipelineMode）
+    // MARK: - サーフェス ＆ 実写ステレオ復元パイプライン状態
 
     /// 【軸 1：表示画面軸】起動時は必ずライブラリーモード（元画像表示）をデフォルトにする
     @Published private(set) var surfaceMode: StudioSurfaceMode = .library
 
-    /// 【軸 2：処理パイプライン軸（ワークスペース既定）】フォルダ／ワークスペース単位の既定パイプライン
+    /// 【軸 2：処理パイプライン軸】実写ステレオ復元パイプライン（作業プリセット保持）
     @Published private(set) var workspaceDefaultPipelineMode: StudioPipelineMode = StudioModePersistence.load().pipelineMode
 
-    /// Stereo 復元パイプラインで直近に選択されていた作業プリセット（2D→3D 往復時も維持）
+    /// Stereo 復元パイプラインの作業プリセット
     private var lastSelectedRestoreTaskPreset: StereoRestoreTaskType = StudioModePersistence.load().lastRestoreTaskPreset
 
-    /// 現在アイテムに対する実効パイプライン
+    /// 現在アイテムに対する実効パイプライン（常に実写ステレオ復元）
     var effectiveItemPipelineMode: StudioPipelineMode {
         workspaceDefaultPipelineMode
     }
 
-    /// 現在アイテムを StereoMediaIngestor 等へ渡す際の入力解釈（実効パイプラインから一意に導出）
+    /// 現在アイテムを StereoMediaIngestor 等へ渡す際の入力解釈
     var effectiveInputInterpretation: StereoInputInterpretation {
-        switch effectiveItemPipelineMode {
-        case .monocular2DTo3D:
-            return .force2D
-        case .stereoRestore:
-            return inputInterpretation
-        }
+        inputInterpretation
     }
 
     /// フォルダ一括処理・初期検証・プリキャッシュ用のワークスペース既定入力解釈
     var workspaceDefaultInputInterpretation: StereoInputInterpretation {
-        switch workspaceDefaultPipelineMode {
-        case .monocular2DTo3D:
-            return .force2D
-        case .stereoRestore:
-            return inputInterpretation
-        }
+        inputInterpretation
     }
 
-    /// 現在アイテムの実効パイプラインで Workbench サーフェスへ遷移可能か
+    /// 現在アイテムで Workbench サーフェスへ遷移可能か
     var canEnterWorkbench: Bool {
-        effectiveItemPipelineMode.isStereoRestore
+        true
     }
 
-    /// 後方互換ブリッジ：ワークスペース既定モード（明示的遷移メソッド `switchPipelineMode` へ委譲）
+    /// 後方互換ブリッジ：ワークスペース既定モード（常に `.stereoRestore`）
     var workspaceMode: ViewStereoWorkspaceMode {
-        get { workspaceDefaultPipelineMode.workspaceMode }
+        get { .stereoRestore }
         set {
             switchPipelineMode(
-                to: StudioPipelineMode.from(
-                    workspaceMode: newValue,
-                    restoreTaskType: lastSelectedRestoreTaskPreset
-                ),
-                reloadCurrentItemIfNeeded: true
+                to: .stereoRestore(taskPreset: lastSelectedRestoreTaskPreset),
+                reloadCurrentItemIfNeeded: false
             )
         }
     }
@@ -268,7 +238,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    /// 後方互換ブリッジ：ワークベンチ表示状態（`setSurfaceMode` の不正遷移ガードを経由）
+    /// 後方互換ブリッジ：ワークベンチ表示状態（`setSurfaceMode` を経由）
     var isWorkbenchMode: Bool {
         get { surfaceMode == .workbench }
         set {
@@ -285,21 +255,11 @@ final class ViewStereoViewModel: ObservableObject {
     @Published private(set) var originalSourceIdentity: OriginalSourceIdentity? = nil
     @Published var pendingPairRenameFiles: (left: URL, right: URL)? = nil
     private var hasPreparedEditPipelineForCurrentItem: Bool = false
-    @Published var is2D3DSectionExpanded: Bool = true
     @Published var lastDepthEngineLabel: String = ""
     @Published var lastDepthInferenceMs: Double = 0.0
-    private var lastRequestedDepthEngine: StudioDepthEngine? = nil
-
-    /// 選択中の優先 AI Depth Engine が現在推論済みエンジンと異なるか（2D→3D 再推論ボタンの Pending 強調用）
-    var hasPendingDepthEngineChange: Bool {
-        guard effectiveItemPipelineMode.isMonocular2DTo3D else { return false }
-        let preferred = ViewStereoSettings.shared.preferredDepthEngine
-        guard hasLoadedImages, isAligned, let applied = lastRequestedDepthEngine else { return false }
-        return applied != preferred
-    }
 
     var effectiveBrowserPairingMode: StereoBatchPairingMode {
-        (surfaceMode != .library && workspaceDefaultPipelineMode.isMonocular2DTo3D) ? .sbsOnly : batchPairingMode
+        batchPairingMode
     }
 
     @Published var isShowingInspector: Bool = false
@@ -586,7 +546,6 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var hasOriginalCardMount: Bool {
-        guard effectiveItemPipelineMode.isStereoRestore else { return false }
         if currentMountContext != nil || hasPreservedArch || currentMaskGuideOverride != nil {
             return true
         }
@@ -881,15 +840,13 @@ final class ViewStereoViewModel: ObservableObject {
             UserDefaults.standard.set(removeUnilateralNoise, forKey: "VS.removeUnilateralNoise")
         }
     }
-    /// 後方互換ブリッジ：Stereo 復元プリセット（`workspaceDefaultPipelineMode` / `lastSelectedRestoreTaskPreset` と同期）
+    /// Stereo 復元プリセット（`workspaceDefaultPipelineMode` / `lastSelectedRestoreTaskPreset` と同期）
     var restoreTaskType: StereoRestoreTaskType {
-        get { workspaceDefaultPipelineMode.restoreTaskPreset ?? lastSelectedRestoreTaskPreset }
+        get { workspaceDefaultPipelineMode.restoreTaskPreset }
         set {
             lastSelectedRestoreTaskPreset = newValue
             StudioModePersistence.saveRestoreTaskPreset(newValue)
-            if workspaceDefaultPipelineMode.isStereoRestore {
-                workspaceDefaultPipelineMode = .stereoRestore(taskPreset: newValue)
-            }
+            workspaceDefaultPipelineMode = .stereoRestore(taskPreset: newValue)
         }
     }
     @Published var stereoCardMode: StereoCardMode = .cropInner {
@@ -909,12 +866,9 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    /// 作業タイプに応じた最適な基本設定を適用する（実効パイプラインが monocular2DTo3D の間は遮断）
+    /// 作業タイプに応じた最適な基本設定を適用する
     @discardableResult
     func applyRestoreTaskType(_ type: StereoRestoreTaskType) -> Bool {
-        guard effectiveItemPipelineMode.isStereoRestore else {
-            return false
-        }
         restoreTaskType = type
         switch type {
         case .stereoCard:
@@ -1184,10 +1138,10 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
     var effectiveRemoveUnilateralNoise: Bool {
-        isRestorationEnabled && removeUnilateralNoise && effectiveItemPipelineMode.isStereoRestore
+        isRestorationEnabled && removeUnilateralNoise
     }
     var workspaceDefaultRemoveUnilateralNoise: Bool {
-        isRestorationEnabled && removeUnilateralNoise && workspaceDefaultPipelineMode.isStereoRestore
+        isRestorationEnabled && removeUnilateralNoise
     }
     @Published var removeRedStamp: Bool = false {
         didSet {
@@ -1452,7 +1406,6 @@ final class ViewStereoViewModel: ObservableObject {
         rectifiedPreviewHeight = 0
 
         isAligned = false
-        lastRequestedDepthEngine = nil
         processingTimeMs = 0.0
         verticalRMSE = 0.0
         matchCount = 0
@@ -2146,7 +2099,7 @@ final class ViewStereoViewModel: ObservableObject {
         let vmCacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
         let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
 
-        if filtered.count >= 3 || (surfaceMode != .library && workspaceDefaultPipelineMode.isMonocular2DTo3D && filtered.count >= 2) {
+        if filtered.count >= 3 {
             setVirtualWorkspaceSelection(urls: filtered)
         } else if filtered.count == 2 {
             // 2 枚選択時でも View-Master リールが含まれる場合は L/R ペア誤処理を回避し仮想ワークスペースへ展開
@@ -2235,7 +2188,6 @@ final class ViewStereoViewModel: ObservableObject {
         rightURL = url
         invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil))
         isAligned = false
-        lastRequestedDepthEngine = nil
         windowShiftX = 0
         autoOptimalShiftX = 0
         cardDewarpParams = CardDewarpParams()
@@ -3442,7 +3394,6 @@ final class ViewStereoViewModel: ObservableObject {
                 self.verticalRMSE = 0.0
                 self.lastDepthEngineLabel = depthRes.engineName
                 self.lastDepthInferenceMs = depthRes.elapsedMs
-                self.lastRequestedDepthEngine = preferredEngine
                 self.isProcessing = false
                 self.statusMessage = String(format: String(localized: "2D→3D Conversion Done (%@) | Disp: %.1f%% | %.0f ms"), depthRes.engineName, targetDispPct, depthRes.elapsedMs)
                 if let activeID {
@@ -5489,42 +5440,29 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    /// フォルダ選択シート（NSOpenPanel）のモード連動メッセージ文言
-    static func workspaceFolderPanelMessage(for initialMode: ViewStereoWorkspaceMode?) -> String {
-        switch initialMode {
-        case .stereoRestore:
-            return String(localized: "Select a folder for Stereo Restore (mode can be changed below).")
-        case .convert2DTo3D:
-            return String(localized: "Select a folder for 2D → 3D Conversion (mode can be changed below).")
-        case nil:
-            return String(localized: "Select a working folder and choose the processing mode.")
-        }
+    /// フォルダ選択シート（NSOpenPanel）の案内メッセージ文言
+    static func workspaceFolderPanelMessage() -> String {
+        String(localized: "Select a working folder containing stereo cards, L/R pairs, or 3D photos.")
     }
 
-    func openWorkspaceFolderPanel(in window: NSWindow? = nil, initialMode: ViewStereoWorkspaceMode? = nil) {
+    func openWorkspaceFolderPanel(in window: NSWindow? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.prompt = String(localized: "Open Workspace Folder")
-        panel.message = Self.workspaceFolderPanelMessage(for: initialMode)
-        if let initialURL = ViewStereoSettings.shared.preferredInitialFolderURL(for: initialMode) {
+        panel.message = Self.workspaceFolderPanelMessage()
+        if let initialURL = ViewStereoSettings.shared.preferredInitialFolderURL() {
             panel.directoryURL = initialURL
         } else if let pics = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first {
             panel.directoryURL = pics
         }
 
-        let modeSelection = WorkspacePanelModeSelection(selectedMode: initialMode ?? workspaceMode)
-        let accessoryHost = NSHostingView(rootView: WorkspacePanelModeAccessoryView(selection: modeSelection))
-        accessoryHost.frame = NSRect(origin: .zero, size: accessoryHost.fittingSize)
-        panel.accessoryView = accessoryHost
-        panel.isAccessoryViewDisclosed = true
-
         let handleResult: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
             if response == .OK, let dir = panel.url {
-                self.setWorkspaceRootFolder(dir, explicitWorkspaceMode: modeSelection.selectedMode)
+                self.setWorkspaceRootFolder(dir)
                 self.isShowingFileBrowser = true
             }
         }
@@ -5536,23 +5474,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    /// フォルダに記憶されている最終処理モードを取得する（Settings → .vslib の順で照会）
-    func savedWorkspaceMode(for folderURL: URL) -> ViewStereoWorkspaceMode? {
-        if let mode = ViewStereoSettings.shared.savedWorkspaceMode(for: folderURL) {
-            return mode
-        }
-        return ViewStereoLibraryManager.shared.savedWorkspaceMode(for: folderURL)
-    }
-
-    /// フォルダの最終処理モードを Settings と集中ライブラリの両方へ即時永続化する
-    private func persistWorkspaceMode(_ mode: ViewStereoWorkspaceMode, for folderURL: URL) {
-        ViewStereoSettings.shared.setWorkspaceMode(mode, for: folderURL)
-        if ViewStereoLibraryManager.shared.useCentralLibrary {
-            ViewStereoLibraryManager.shared.setWorkspaceMode(mode, for: folderURL)
-        }
-    }
-
-    func setWorkspaceRootFolder(_ folder: URL, explicitWorkspaceMode: ViewStereoWorkspaceMode? = nil) {
+    func setWorkspaceRootFolder(_ folder: URL) {
         browserSelectionPreviewTask?.cancel()
         browserSelectionPreviewTask = nil
         currentImageLoadTask?.cancel()
@@ -5601,36 +5523,18 @@ final class ViewStereoViewModel: ObservableObject {
             )
         }
 
-        // フォルダごとの処理モード解決（明示指定 ＞ 記憶済みモード自動復元 ＞ 未記録時は現行モード維持）
-        let resolvedMode: ViewStereoWorkspaceMode
-        if let explicitMode = explicitWorkspaceMode {
-            resolvedMode = explicitMode
-        } else if let rememberedMode = savedWorkspaceMode(for: stdFolder) {
-            resolvedMode = rememberedMode
-        } else {
-            resolvedMode = workspaceDefaultPipelineMode.workspaceMode
-        }
-        let targetPipeline = StudioPipelineMode.from(
-            workspaceMode: resolvedMode,
-            restoreTaskType: lastSelectedRestoreTaskPreset
-        )
-        if workspaceDefaultPipelineMode != targetPipeline {
-            switchPipelineMode(to: targetPipeline, reloadCurrentItemIfNeeded: false, persistToActiveFolder: false)
-        }
-
         if let doc = WorkspaceFolderSettingsStore.load(from: stdFolder) {
             folderSettingsMap = doc.items
             initialVerificationsMap = doc.initialVerifications ?? [:]
         }
         if ViewStereoLibraryManager.shared.useCentralLibrary {
             ViewStereoLibraryManager.shared.recordFolderAccess(stdFolder)
-            ViewStereoLibraryManager.shared.setWorkspaceMode(resolvedMode, for: stdFolder)
         }
         migrateLegacySidecarsIntoFolderSettings(folder: stdFolder)
         browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
         syncBrowserReconstructionModes()
         syncBrowserOCRSearchIndex()
-        ViewStereoSettings.shared.recordWorkspaceFolder(stdFolder, mode: resolvedMode)
+        ViewStereoSettings.shared.recordWorkspaceFolder(stdFolder)
         browserStore.setRootFolder(
             stdFolder,
             pairingMode: effectiveBrowserPairingMode,
@@ -5905,46 +5809,18 @@ final class ViewStereoViewModel: ObservableObject {
 
     // MARK: - 直交 2 軸モード遷移（Surface × Pipeline） & 元画像プレビュー
 
-    /// ワークスペース既定の処理パイプラインを明示的に切り替える（再入フラグ・didSet 副作用を撤廃）
+    /// ワークスペース既定のステレオ復元プリセットを切り替える
     func switchPipelineMode(
         to targetMode: StudioPipelineMode,
-        reloadCurrentItemIfNeeded: Bool = true,
-        persistToActiveFolder: Bool = true
+        reloadCurrentItemIfNeeded _: Bool = true,
+        persistToActiveFolder _: Bool = true
     ) {
-        let oldWorkspaceMode = workspaceDefaultPipelineMode.workspaceMode
-        if case .stereoRestore(let preset) = targetMode {
-            lastSelectedRestoreTaskPreset = preset
-            StudioModePersistence.saveRestoreTaskPreset(preset)
-        }
+        let preset = targetMode.restoreTaskPreset
+        lastSelectedRestoreTaskPreset = preset
+        StudioModePersistence.saveRestoreTaskPreset(preset)
         guard workspaceDefaultPipelineMode != targetMode else { return }
-
         workspaceDefaultPipelineMode = targetMode
         StudioModePersistence.saveWorkspaceMode(targetMode)
-        if persistToActiveFolder, let activeRoot = workspaceRootFolder, !browserStore.isVirtualSelection {
-            persistWorkspaceMode(targetMode.workspaceMode, for: activeRoot)
-            ViewStereoSettings.shared.setLastWorkspaceFolderPath(activeRoot.standardizedFileURL.path, for: targetMode.workspaceMode)
-        }
-
-        // monocular2DTo3D へ切り替えた時点でワークベンチが開いていれば自動でエディタへ降格
-        if targetMode.isMonocular2DTo3D && surfaceMode == .workbench {
-            surfaceMode = .editor
-        }
-
-        browserStore.configureOptions(
-            pairingMode: effectiveBrowserPairingMode,
-            includeSubfolders: batchIncludeSubfolders,
-            outputFolder: batchOutputFolder
-        )
-
-        if reloadCurrentItemIfNeeded,
-           oldWorkspaceMode != targetMode.workspaceMode,
-           surfaceMode == .editor,
-           hasLoadedImages,
-           let url = leftURL,
-           !isProcessing,
-           !isBatchRunning {
-            loadSingleSBSImage(url: url, resetRestoration: false)
-        }
     }
 
     /// 表示画面サーフェス（Library / Editor / Workbench）を明示的に切り替える
@@ -5977,11 +5853,9 @@ final class ViewStereoViewModel: ObservableObject {
             return true
 
         case .editor:
-            let prevWorkspaceMode = workspaceDefaultPipelineMode.workspaceMode
             if let targetPipeline {
                 switchPipelineMode(to: targetPipeline, reloadCurrentItemIfNeeded: false)
             }
-            let targetWorkspaceModeChanged = (targetPipeline != nil && prevWorkspaceMode != workspaceDefaultPipelineMode.workspaceMode)
             let wasWorkbench = (surfaceMode == .workbench)
             surfaceMode = .editor
             isShowingInspector = true
@@ -5991,7 +5865,7 @@ final class ViewStereoViewModel: ObservableObject {
                 outputFolder: batchOutputFolder
             )
             if !wasWorkbench, let l = leftURL, !isProcessing && !isBatchRunning {
-                if !hasPreparedEditPipelineForCurrentItem || targetWorkspaceModeChanged {
+                if !hasPreparedEditPipelineForCurrentItem {
                     if let r = rightURL, r != l {
                         pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(l)
                         loadSeparateImages(left: l, right: r)
@@ -6005,10 +5879,8 @@ final class ViewStereoViewModel: ObservableObject {
 
         case .workbench:
             if let targetPipeline {
-                guard targetPipeline.isStereoRestore else { return false }
                 switchPipelineMode(to: targetPipeline, reloadCurrentItemIfNeeded: false)
             }
-            guard canEnterWorkbench else { return false }
             if surfaceMode != .workbench {
                 surfaceMode = .workbench
             }
@@ -6028,11 +5900,8 @@ final class ViewStereoViewModel: ObservableObject {
         _ = setSurfaceMode(.library)
     }
 
-    func enterEditMode(targetWorkspaceMode: ViewStereoWorkspaceMode? = nil) {
-        let targetPipeline = targetWorkspaceMode.map {
-            StudioPipelineMode.from(workspaceMode: $0, restoreTaskType: lastSelectedRestoreTaskPreset)
-        }
-        _ = setSurfaceMode(.editor, targetPipeline: targetPipeline)
+    func enterEditMode() {
+        _ = setSurfaceMode(.editor)
     }
 
     private func shouldForceAutoAlignForURL(_ url: URL) -> Bool {
@@ -6503,7 +6372,6 @@ final class ViewStereoViewModel: ObservableObject {
         let removeRedStampGlobal = removeRedStamp
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
 
-        let isDedicated2D3D = workspaceDefaultPipelineMode.isMonocular2DTo3D
         if cardTextMode != .manualTypeset {
             clearCardMountTexts()
         }
@@ -6512,7 +6380,7 @@ final class ViewStereoViewModel: ObservableObject {
             outDir: outDir,
             verifyOnly: verifyOnly,
             suppressCompletionUI: suppressCompletionUI,
-            warningPolicy: isDedicated2D3D ? .exportAll : batchWarningPolicy,
+            warningPolicy: batchWarningPolicy,
             cardMode: stereoCardMode,
             useCoreML: useCoreMLCardSegmentation,
             interpretation: workspaceDefaultInputInterpretation,

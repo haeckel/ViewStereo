@@ -192,33 +192,18 @@ struct ContentView: View {
 
                     toolbarDivider
 
-                    // Zone 2: 解析・整準（または 2D→3D 再推論）
+                    // Zone 2: 解析・整準
                     ControlGroup {
-                        if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-                            Button {
-                                if vm.surfaceMode == .library {
-                                    vm.enterEditMode()
-                                }
-                                if let url = vm.leftURL {
-                                    vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
-                                }
-                            } label: {
-                                Label("Toolbar Re-Depth", systemImage: "cube.transparent")
+                        Button {
+                            if vm.interactionMode == .library {
+                                vm.enterEditMode()
                             }
-                            .customTooltip(String(localized: "Re-run AI 2D → 3D Conversion"))
-                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing || vm.isWorkbenchMode)
-                        } else {
-                            Button {
-                                if vm.interactionMode == .library {
-                                    vm.enterEditMode()
-                                }
-                                vm.runAutoAlignment()
-                            } label: {
-                                Label("Toolbar Align", systemImage: "wand.and.stars")
-                            }
-                            .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
-                            .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing || vm.isWorkbenchMode)
+                            vm.runAutoAlignment()
+                        } label: {
+                            Label("Toolbar Align", systemImage: "wand.and.stars")
                         }
+                        .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
+                        .disabled((!vm.hasLoadedImages && vm.leftURL == nil) || vm.isProcessing || vm.isWorkbenchMode)
                     } label: {
                         Text("Toolbar Align")
                     }
@@ -423,93 +408,53 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Top Workspace Mode Bar (上位処理モード切替)
+    // MARK: - Top Workspace Mode Bar (一覧 / 編集切替)
 
     private var topWorkspaceModeBar: some View {
         let isLibrary = vm.interactionMode == .library
-        let isStereoRestore = !isLibrary && vm.workspaceMode == .stereoRestore
-        let accentColor: Color = isLibrary ? .brightTeal : (isStereoRestore ? .brightAmber : .brightBlue)
+        let accentColor: Color = isLibrary ? .brightTeal : .brightAmber
         let isLocked = vm.isBatchRunning || vm.isProcessing
         let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
 
-        // バー全体の背景グラデーション（ライブラリー: スレート系 / Stereo Restore: アンバー系 / 2D→3D: インディゴ系）
+        // バー全体の背景グラデーション（ライブラリー: スレート系 / Stereo Restore: アンバー系）
         let barGradientColors: [Color] = isLibrary
             ? [
                 Color(red: 0.12, green: 0.14, blue: 0.18),
                 Color(red: 0.08, green: 0.10, blue: 0.13),
                 Color(red: 0.11, green: 0.13, blue: 0.17)
             ]
-            : (isStereoRestore
-                ? [
-                    Color(red: 0.36, green: 0.18, blue: 0.02),
-                    Color(red: 0.22, green: 0.11, blue: 0.02),
-                    Color(red: 0.29, green: 0.15, blue: 0.02)
-                ]
-                : [
-                    Color(red: 0.09, green: 0.14, blue: 0.38),
-                    Color(red: 0.05, green: 0.16, blue: 0.30),
-                    Color(red: 0.08, green: 0.12, blue: 0.34)
-                ])
+            : [
+                Color(red: 0.36, green: 0.18, blue: 0.02),
+                Color(red: 0.22, green: 0.11, blue: 0.02),
+                Color(red: 0.29, green: 0.15, blue: 0.02)
+            ]
 
         let rightDescription: String = isLibrary
             ? (isJapanese ? "元画像プレビュー · L/G: 一覧  E/D: 編集" : "Original source preview · L/G: Library  E/D: Edit")
-            : String(localized: isStereoRestore ? "mode_desc_stereo_restore" : "mode_desc_2d_to_3d")
-
-        let activeMode = vm.workspaceMode
-        let isStereoMode = activeMode == .stereoRestore
-        let modeBadgeAccent: Color = isStereoMode ? .brightAmber : .brightBlue
-        let modeBadgeIcon: String = isStereoMode ? "rectangle.split.2x1.fill" : "cube.transparent.fill"
+            : String(localized: "mode_desc_stereo_restore")
 
         return ZStack(alignment: .bottom) {
             HStack(spacing: 14) {
-                // 左: 処理モード切替（控えめなバッジ／ドロップダウン 1 箇所へ集約）
-                HStack(spacing: 8) {
-                    Menu {
-                        ForEach(ViewStereoWorkspaceMode.allCases) { mode in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.22)) {
-                                    vm.switchPipelineMode(
-                                        to: StudioPipelineMode.from(workspaceMode: mode, restoreTaskType: vm.restoreTaskType)
-                                    )
-                                }
-                            } label: {
-                                if vm.workspaceMode == mode {
-                                    Label(LocalizedStringKey(mode.rawValue), systemImage: "checkmark")
-                                } else {
-                                    Text(LocalizedStringKey(mode.rawValue))
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: modeBadgeIcon)
-                                .font(.system(size: 10.5, weight: .bold))
-                            Text(LocalizedStringKey(activeMode.rawValue))
-                                .appSystemFont(size: 11.5, weight: .bold)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .bold))
-                                .opacity(0.8)
-                        }
-                        .foregroundColor(modeBadgeAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule()
-                                .fill(modeBadgeAccent.opacity(0.16))
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(modeBadgeAccent.opacity(0.55), lineWidth: 1)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(isLocked)
-                    .opacity(isLocked ? 0.55 : 1.0)
-                    .customTooltip(String(localized: "Switch Processing Mode Folder Hint"))
+                // 左: 実写ステレオ復元バッジ
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.split.2x1.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text(LocalizedStringKey("Stereo Restore"))
+                        .appSystemFont(size: 11.5, weight: .bold)
+                        .lineLimit(1)
                 }
+                .foregroundColor(.brightAmber)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(Color.brightAmber.opacity(0.16))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(Color.brightAmber.opacity(0.5), lineWidth: 1)
+                )
+                .fixedSize()
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // 中央: 純粋な画面切替 2 択カプセル [ 一覧 | 編集 ]（Library | Edit）
@@ -528,17 +473,17 @@ struct ContentView: View {
                     }
 
                     let isEditSelected = !isLibrary
-                    let editGradientColors: [Color] = isStereoMode
-                        ? [Color(red: 0.82, green: 0.46, blue: 0.04), Color(red: 0.60, green: 0.28, blue: 0.01)]
-                        : [Color(red: 0.28, green: 0.22, blue: 0.82), Color(red: 0.02, green: 0.50, blue: 0.78)]
-                    let editStrokeColor: Color = isStereoMode ? .brightAmber : .brightBlue
+                    let editGradientColors: [Color] = [
+                        Color(red: 0.82, green: 0.46, blue: 0.04),
+                        Color(red: 0.60, green: 0.28, blue: 0.01)
+                    ]
 
                     modeCapsuleButton(
                         title: String(localized: "Edit Tab Short"),
                         iconName: "slider.horizontal.3",
                         isSelected: isEditSelected,
                         gradientColors: editGradientColors,
-                        strokeColor: editStrokeColor
+                        strokeColor: .brightAmber
                     ) {
                         guard !isEditSelected else { return }
                         withAnimation(.easeInOut(duration: 0.22)) {
@@ -560,7 +505,7 @@ struct ContentView: View {
                 .opacity(isLocked ? 0.55 : 1.0)
                 .customTooltip(isJapanese ? "一覧 (L/G) と編集 (E/D) を切り替え" : "Switch between Library (L/G) and Edit (E/D)")
 
-                // 右: 現在モードの簡潔な説明
+                // 右: 現在画面の簡潔な説明
                 HStack(spacing: 6) {
                     Text(rightDescription)
                         .appSystemFont(size: 11, weight: .medium)
@@ -713,8 +658,6 @@ struct ContentView: View {
 
                         // 一覧（未編集）画面下部：次の 1 歩ヒント＆ワンクリック編集導線
                         if vm.interactionMode == .library && vm.leftURL != nil && !vm.isBatchRunning && !vm.isProcessing {
-                            let is2D3DHint = vm.effectiveItemPipelineMode.isMonocular2DTo3D
-                            let hintAccent: Color = is2D3DHint ? .brightBlue : .brightAmber
                             VStack {
                                 Spacer()
                                 Button {
@@ -723,10 +666,10 @@ struct ContentView: View {
                                     }
                                 } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: is2D3DHint ? "cube.transparent.fill" : "wand.and.stars")
+                                        Image(systemName: "wand.and.stars")
                                             .font(.system(size: 12, weight: .bold))
-                                            .foregroundColor(hintAccent)
-                                        Text(LocalizedStringKey(is2D3DHint ? "Library Edit Hint 2D3D" : "Library Edit Hint Stereo"))
+                                            .foregroundColor(.brightAmber)
+                                        Text(LocalizedStringKey("Library Edit Hint Stereo"))
                                             .appSystemFont(size: 12, weight: .semibold)
                                             .foregroundColor(.white)
                                         Image(systemName: "chevron.right")
@@ -738,7 +681,7 @@ struct ContentView: View {
                                     .background(.ultraThinMaterial, in: Capsule())
                                     .overlay(
                                         Capsule()
-                                            .stroke(hintAccent.opacity(0.65), lineWidth: 1)
+                                            .stroke(Color.brightAmber.opacity(0.65), lineWidth: 1)
                                     )
                                     .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 4)
                                 }
@@ -1581,8 +1524,8 @@ struct ContentView: View {
 
                     WelcomeStepItem(
                         icon: "sparkles",
-                        title: "AI Alignment & 3D",
-                        desc: "7-DoF Rectify & AI Depth",
+                        title: "AI 7-DoF Alignment",
+                        desc: "Rectify, Window & Single-Eye Salvage",
                         color: subtleIndigo
                     )
 
@@ -1651,7 +1594,7 @@ struct ContentView: View {
 
                 HStack(spacing: 8) {
                     Circle().fill(Color.palestineGreen).frame(width: 6, height: 6)
-                    Text(verbatim: "READY FOR STEREO & 2D→3D")
+                    Text(verbatim: "READY FOR STEREO RESTORATION")
                         .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                         .foregroundColor(.white.opacity(0.66))
                         .kerning(1.0)
@@ -1761,12 +1704,8 @@ struct ContentView: View {
                         case 0:
                             VStack(alignment: .leading, spacing: 14) {
                                 statusSummarySection
-                                if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-                                    depth2D3DConversionSection
-                                } else {
-                                    stereoWindowSection
-                                    basicRecipeDisclosure
-                                }
+                                stereoWindowSection
+                                basicRecipeDisclosure
                             }
                             .id("tab_top_0")
                         case 1:
@@ -1805,18 +1744,15 @@ struct ContentView: View {
 
     @ViewBuilder
     private func inspectorTabBar(contentWidth: CGFloat) -> some View {
-        let is2D3DMode = vm.effectiveItemPipelineMode.isMonocular2DTo3D
-        let tab0Pending = !is2D3DMode && vm.hasPendingRecipeChanges
-
         HStack(spacing: 5) {
             tabButtonWithPendingBadge(
-                titleKey: is2D3DMode ? "tab_2d3d_short" : "tab_basic_short",
-                icon: is2D3DMode ? "cube.transparent.fill" : "slider.horizontal.3",
+                titleKey: "tab_basic_short",
+                icon: "slider.horizontal.3",
                 darkColor: .darkPurple,
                 brightColor: .brightPurple,
                 shortcut: "⌥⌘1",
                 isSelected: vm.selectedInspectorTab == 0,
-                hasPendingChanges: tab0Pending
+                hasPendingChanges: vm.hasPendingRecipeChanges
             ) {
                 selectInspectorTab(0)
             }
@@ -1945,10 +1881,6 @@ struct ContentView: View {
         if vm.isBatchRunning || vm.isProcessing { return .brightBlue }
         if !vm.hasLoadedImages { return .secondary }
         if !vm.isAligned { return .brightAmber }
-        if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-            if vm.maxDisparityPercent > 8.0 { return .brightAmber }
-            return .brightTeal
-        }
         if vm.hasWindowViolationRisk || vm.maxDisparityPercent > 8.0 { return .brightAmber }
         return .brightTeal
     }
@@ -1957,13 +1889,6 @@ struct ContentView: View {
         if vm.isBatchRunning { return "Batch Running" }
         if vm.isProcessing { return "Processing..." }
         if !vm.hasLoadedImages { return "Ready to Drop" }
-        if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-            if !vm.isAligned {
-                return "Not Converted"
-            }
-            if vm.maxDisparityPercent > 8.0 { return "Check Depth" }
-            return "3D Converted"
-        }
         if !vm.isAligned { return "Unaligned" }
         if vm.hasWindowViolationRisk || vm.maxDisparityPercent > 8.0 { return "Check Window" }
         return "Auto-Restored"
@@ -1974,7 +1899,7 @@ struct ContentView: View {
     private var statusSummarySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                sectionHeader(title: vm.effectiveItemPipelineMode.isMonocular2DTo3D ? "2D → 3D STATUS" : "RESTORATION STATUS", color: .brightBlue)
+                sectionHeader(title: "RESTORATION STATUS", color: .brightBlue)
                 Circle()
                     .fill(statusBadgeColor)
                     .frame(width: 6, height: 6)
@@ -1983,31 +1908,29 @@ struct ContentView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 Spacer()
-                if vm.effectiveItemPipelineMode.isStereoRestore {
-                    HStack(spacing: 6) {
-                        Button {
-                            vm.runAutoAlignment()
-                        } label: {
-                            Label("Re-Align", systemImage: "sparkles")
-                                .appSystemFont(size: 10.5, weight: .semibold)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .tint(.brightBlue)
-                        .disabled(!vm.hasLoadedImages || vm.isProcessing)
-                        .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
-
-                        Button {
-                            vm.resetAlignment()
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 10.5))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .disabled(!vm.isAligned || vm.isProcessing)
-                        .customTooltip(String(localized: "Reset Alignment"))
+                HStack(spacing: 6) {
+                    Button {
+                        vm.runAutoAlignment()
+                    } label: {
+                        Label("Re-Align", systemImage: "sparkles")
+                            .appSystemFont(size: 10.5, weight: .semibold)
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.brightBlue)
+                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
+                    .customTooltip(String(localized: "Auto Align & Window") + " (⇧⌘A)")
+
+                    Button {
+                        vm.resetAlignment()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 10.5))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!vm.isAligned || vm.isProcessing)
+                    .customTooltip(String(localized: "Reset Alignment"))
                 }
             }
 
@@ -2017,59 +1940,41 @@ struct ContentView: View {
                     value: vm.isAligned ? "\(vm.croppedWidth) × \(vm.croppedHeight)" : (vm.imageWidth > 0 ? "\(vm.imageWidth) × \(vm.imageHeight)" : "—")
                 )
 
-                if vm.effectiveItemPipelineMode.isMonocular2DTo3D {
-                    telemetryRow(
-                        label: "AI Depth Engine",
-                        value: vm.lastDepthEngineLabel.isEmpty ? settings.preferredDepthEngine.shortLabel : vm.lastDepthEngineLabel,
-                        highlight: .brightPurple
-                    )
-                    telemetryRow(
-                        label: "Inference Time",
-                        value: vm.lastDepthInferenceMs > 0 ? String(format: "%.0f ms", vm.lastDepthInferenceMs) : "—",
-                        highlight: .brightTeal
-                    )
-                    telemetryRow(
-                        label: "Stereo Base",
-                        value: vm.isAligned ? String(format: "%.1f %%", vm.virtualDepthBasePercent) : "—",
-                        highlight: vm.isAligned ? .brightAmber : .secondary
-                    )
-                } else {
-                    telemetryRow(
-                        label: "Vertical RMSE",
-                        value: vm.isAligned ? String(format: "%.3f px", vm.verticalRMSE) : "—",
-                        highlight: vm.isAligned ? (vm.verticalRMSE < 0.1 ? .brightTeal : .brightAmber) : .secondary
-                    )
-                    telemetryRow(
-                        label: "Disparity Range",
-                        value: vm.isAligned ? String(format: "%.2f %%", vm.maxDisparityPercent) : "—",
-                        highlight: vm.isAligned ? (vm.maxDisparityPercent > 8.0 ? .palestineRed : (vm.maxDisparityPercent > 4.0 ? .brightAmber : .brightTeal)) : .secondary
-                    )
-                    telemetryRow(
-                        label: "Window",
-                        value: {
-                            guard vm.isAligned else { return "—" }
-                            if vm.isStereoMismatchSuspected {
-                                return String(localized: "⚠️ Mismatched (Invalid Stereo)")
-                            }
-                            if vm.isPseudoscopicSuspected {
-                                return String(localized: vm.isSwapped ? "⚠️ Reversed (Auto-Swapped)" : "⚠️ Reversed (Pseudoscopic)")
-                            }
-                            return String(localized: vm.hasWindowViolationRisk ? "Detected (Edge)" : "Clear")
-                        }(),
-                        highlight: {
-                            guard vm.isAligned else { return .secondary }
-                            if vm.isStereoMismatchSuspected {
-                                return .palestineRed
-                            }
-                            if vm.isPseudoscopicSuspected {
-                                return vm.isSwapped ? .brightAmber : .palestineRed
-                            }
-                            return vm.hasWindowViolationRisk ? .brightAmber : .brightTeal
-                        }()
-                    )
-                }
+                telemetryRow(
+                    label: "Vertical RMSE",
+                    value: vm.isAligned ? String(format: "%.3f px", vm.verticalRMSE) : "—",
+                    highlight: vm.isAligned ? (vm.verticalRMSE < 0.1 ? .brightTeal : .brightAmber) : .secondary
+                )
+                telemetryRow(
+                    label: "Disparity Range",
+                    value: vm.isAligned ? String(format: "%.2f %%", vm.maxDisparityPercent) : "—",
+                    highlight: vm.isAligned ? (vm.maxDisparityPercent > 8.0 ? .palestineRed : (vm.maxDisparityPercent > 4.0 ? .brightAmber : .brightTeal)) : .secondary
+                )
+                telemetryRow(
+                    label: "Window",
+                    value: {
+                        guard vm.isAligned else { return "—" }
+                        if vm.isStereoMismatchSuspected {
+                            return String(localized: "⚠️ Mismatched (Invalid Stereo)")
+                        }
+                        if vm.isPseudoscopicSuspected {
+                            return String(localized: vm.isSwapped ? "⚠️ Reversed (Auto-Swapped)" : "⚠️ Reversed (Pseudoscopic)")
+                        }
+                        return String(localized: vm.hasWindowViolationRisk ? "Detected (Edge)" : "Clear")
+                    }(),
+                    highlight: {
+                        guard vm.isAligned else { return .secondary }
+                        if vm.isStereoMismatchSuspected {
+                            return .palestineRed
+                        }
+                        if vm.isPseudoscopicSuspected {
+                            return vm.isSwapped ? .brightAmber : .palestineRed
+                        }
+                        return vm.hasWindowViolationRisk ? .brightAmber : .brightTeal
+                    }()
+                )
 
-                if vm.effectiveItemPipelineMode.isStereoRestore && ((vm.salvageAdvisory?.shouldShowSalvagePrompt == true) || vm.stereoReconstructionMode.isDepthSynthesized) {
+                if (vm.salvageAdvisory?.shouldShowSalvagePrompt == true) || vm.stereoReconstructionMode.isDepthSynthesized {
                     let isDepthMode = vm.stereoReconstructionMode.isDepthSynthesized
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top, spacing: 6) {
@@ -2200,7 +2105,7 @@ struct ContentView: View {
                             Spacer()
                             if vm.stereoReconstructionMode == .fullFrame2DDepth, let url = vm.leftURL {
                                 Button(String(localized: "Re-run")) {
-                                    vm.loadSingleSBSImage(url: url, interpretationOverride: .force2D)
+                                    vm.loadSingleSBSImage(url: url, resetRestoration: false)
                                 }
                                 .buttonStyle(.borderless)
                                 .font(.system(size: 9.5, weight: .medium))
@@ -2231,7 +2136,7 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder((isDepthMode ? Color.brightTeal : Color.brightAmber).opacity(0.45), lineWidth: 1)
                     )
-                } else if vm.effectiveItemPipelineMode.isStereoRestore && vm.hasLoadedImages {
+                } else if vm.hasLoadedImages {
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
@@ -2298,208 +2203,6 @@ struct ContentView: View {
             }
             .padding(10)
             .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-
-    // MARK: - Section 2: Dedicated 2D → 3D Conversion Controls
-
-    private var depth2D3DConversionSection: some View {
-        InspectorAccordionSection(
-            title: "2D → 3D CONVERSION",
-            accentColor: .brightPurple,
-            shortcutHint: "⌥⌘1",
-            summary: !vm.is2D3DSectionExpanded ? String(format: "%.1f%%", vm.virtualDepthBasePercent) : nil,
-            borderColor: Color.brightPurple.opacity(0.35),
-            isExpanded: $vm.is2D3DSectionExpanded
-        ) {
-            VStack(alignment: .leading, spacing: 12) {
-                // Core ML 深度モデル未導入時のみ 1 行の控えめなインライン案内を表示
-                if vm.shouldShowMissingDepthModelBanner {
-                    HStack(spacing: 7) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.brightAmber)
-                        Text(LocalizedStringKey("Missing CoreML Depth Model Banner"))
-                            .appSystemFont(size: 10.5, weight: .medium)
-                            .foregroundColor(.white.opacity(0.9))
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button {
-                            settings.selectedSettingsTab = .aiModels
-                            openSettings()
-                        } label: {
-                            Text(LocalizedStringKey("AI Models Settings Button"))
-                                .appSystemFont(size: 10, weight: .semibold)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .tint(.brightAmber)
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(Color.brightAmber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(Color.brightAmber.opacity(0.45), lineWidth: 0.8)
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("AI Depth Engine")
-                            .appSystemFont(size: 11, weight: .semibold)
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Button {
-                            settings.selectedSettingsTab = .aiModels
-                            openSettings()
-                        } label: {
-                            Label(String(localized: "Model Settings…"), systemImage: "gearshape")
-                                .appSystemFont(size: 10, weight: .medium)
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundColor(.brightBlue)
-                    }
-
-                    Picker("Preferred Engine", selection: $settings.depthModelEngineRaw) {
-                        ForEach(StudioDepthEngine.allCases) { engine in
-                            Text(engine.shortLabel).tag(engine.rawValue)
-                        }
-                    }
-                    .labelsHidden()
-                    .disabled(vm.isProcessing || vm.isBatchRunning)
-                }
-
-                Divider().opacity(0.3)
-
-                // 3点セット: Stereo Base (%)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Stereo Base (%)")
-                            .appSystemFont(size: 11.5, weight: .semibold)
-                        Spacer()
-                        ResetButton(isModified: abs(vm.virtualDepthBasePercent - 3.0) > 0.05) {
-                            vm.virtualDepthBasePercent = 3.0
-                        }
-                        .disabled(vm.isProcessing)
-                        NumericInput(
-                            value: $vm.virtualDepthBasePercent,
-                            range: 0.5...6.0,
-                            format: "%.1f"
-                        )
-                        .disabled(vm.isProcessing)
-                    }
-                    Slider(value: $vm.virtualDepthBasePercent, in: 0.5...6.0, onEditingChanged: { editing in
-                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Virtual Depth")) } else { vm.endRecipeSliderUndo() }
-                    })
-                        .tint(.brightPurple)
-                        .disabled(vm.isProcessing)
-                }
-
-                // 3点セット: Depth Offset / Pop-out (px)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Depth Offset / Pop-out (px)")
-                            .appSystemFont(size: 11.5, weight: .semibold)
-                        Spacer()
-                        ResetButton(isModified: abs(vm.windowShiftX) > 0.05) {
-                            vm.windowShiftX = 0.0
-                            vm.commitManualWindowShiftAndSave()
-                        }
-                        .disabled(!vm.isAligned || vm.isProcessing)
-                        Button {
-                            vm.windowShiftX = max(-300.0, vm.windowShiftX - 1.0)
-                            vm.commitManualWindowShiftAndSave()
-                        } label: {
-                            Image(systemName: "minus")
-                                .frame(width: 14, height: 14)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .disabled(!vm.isAligned || vm.isProcessing)
-                        NumericInput(
-                            value: $vm.windowShiftX,
-                            range: -300.0...300.0,
-                            format: "%.1f"
-                        ) {
-                            vm.commitManualWindowShiftAndSave()
-                        }
-                        .id("2d3d-\(vm.currentSourceName)-\(vm.isAligned)")
-                        .disabled(!vm.isAligned || vm.isProcessing)
-                        Button {
-                            vm.windowShiftX = min(300.0, vm.windowShiftX + 1.0)
-                            vm.commitManualWindowShiftAndSave()
-                        } label: {
-                            Image(systemName: "plus")
-                                .frame(width: 14, height: 14)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .disabled(!vm.isAligned || vm.isProcessing)
-                    }
-                    Slider(value: $vm.windowShiftX, in: -300.0...300.0, onEditingChanged: { editing in
-                        if editing {
-                            vm.beginRecipeSliderUndo(actionName: String(localized: "Window Shift"))
-                        } else {
-                            vm.endRecipeSliderUndo()
-                            vm.commitManualWindowShiftAndSave()
-                        }
-                    })
-                    .tint(.brightAmber)
-                    .disabled(!vm.isAligned || vm.isProcessing)
-                    .onChange(of: vm.windowShiftX) { _, _ in
-                        vm.updateRealtimeDragPreview()
-                    }
-                }
-
-                // 3点セット: Depth Gamma
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Depth Gamma")
-                            .appSystemFont(size: 11.5, weight: .semibold)
-                        Spacer()
-                        ResetButton(isModified: abs(vm.depthGamma - 1.0) > 0.05) {
-                            vm.depthGamma = 1.0
-                        }
-                        .disabled(vm.isProcessing)
-                        NumericInput(
-                            value: $vm.depthGamma,
-                            range: 0.4...2.2,
-                            format: "%.2f"
-                        )
-                        .disabled(vm.isProcessing)
-                    }
-                    Slider(value: $vm.depthGamma, in: 0.4...2.2, onEditingChanged: { editing in
-                        if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Depth Gamma")) } else { vm.endRecipeSliderUndo() }
-                    })
-                        .tint(.brightTeal)
-                        .disabled(vm.isProcessing)
-                }
-
-                StereoDepthBudgetMeterView(
-                    nearPercent: vm.nearParallaxPercent,
-                    farPercent: vm.farParallaxPercent,
-                    hasWindowViolation: false,
-                    isAvailable: vm.isAligned,
-                    compact: false
-                )
-                .padding(.top, 2)
-
-                Button {
-                    if let url = vm.leftURL {
-                        vm.loadSingleSBSImage(url: url, resetRestoration: false, interpretationOverride: .force2D)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "cube.transparent.fill")
-                        Text(LocalizedStringKey("Re-run 2D → 3D Conversion"))
-                    }
-                    }
-                    .buttonStyle(InspectorActionButtonStyle(accentColor: .brightPurple, isPending: vm.hasPendingDepthEngineChange))
-                    .disabled(!vm.hasLoadedImages || vm.isProcessing)
-            }
         }
     }
 
@@ -2772,13 +2475,6 @@ struct ContentView: View {
                     }
                     .labelsHidden()
 
-                    if vm.effectiveItemPipelineMode.isMonocular2DTo3D && vm.cardTextMode == .ocrAuto {
-                        Text(LocalizedStringKey("Card OCR Unavailable in 2D3D Note"))
-                            .appSystemFont(size: 9.5)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
                     if vm.cardTextMode == .ocrAuto || vm.cardTextMode == .manualTypeset {
                         VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -2919,19 +2615,13 @@ struct ContentView: View {
                         .customTooltip(String(localized: "Reset Vintage Restoration"))
                     }
 
-                    let is2D3DPipeline = vm.effectiveItemPipelineMode.isMonocular2DTo3D
                     Toggle("Remove Unilateral Noise & Dust", isOn: $vm.removeUnilateralNoise)
                         .appSystemFont(size: 11.5)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(.brightPink)
-                        .disabled(vm.isProcessing || is2D3DPipeline)
-                        .opacity(is2D3DPipeline ? 0.45 : 1.0)
-                        .customTooltip(
-                            is2D3DPipeline
-                                ? String(localized: "Unilateral Noise Stereo Only Tooltip")
-                                : String(localized: "Remove Unilateral Noise & Dust")
-                        )
+                        .disabled(vm.isProcessing)
+                        .customTooltip(String(localized: "Remove Unilateral Noise & Dust"))
 
                     Toggle("Auto-Remove Red Stamps (Stereo Restore · Beta)", isOn: $vm.removeRedStamp)
                         .appSystemFont(size: 11.5)
@@ -3711,19 +3401,17 @@ struct ContentView: View {
                         }
                     )
 
-                    if vm.effectiveItemPipelineMode.isStereoRestore {
-                        Button {
-                            vm.exportAdjustmentReport()
-                        } label: {
-                            Label("Report", systemImage: "doc.text")
-                                .appSystemFont(size: 11, weight: .semibold)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!vm.canExportAdjustmentReport || vm.isBatchRunning)
-                        .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
+                    Button {
+                        vm.exportAdjustmentReport()
+                    } label: {
+                        Label("Report", systemImage: "doc.text")
+                            .appSystemFont(size: 11, weight: .semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                     }
+                    .buttonStyle(.bordered)
+                    .disabled(!vm.canExportAdjustmentReport || vm.isBatchRunning)
+                    .customTooltip(String(localized: "Save Adjustment Report (.txt)"))
                 }
             }
         }
@@ -3738,32 +3426,30 @@ struct ContentView: View {
 
             Divider().opacity(0.3)
 
-            if vm.workspaceDefaultPipelineMode.isStereoRestore {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Input Pairing")
-                        .appSystemFont(size: 11, weight: .semibold)
-                        .foregroundColor(.secondary)
-                    Picker("Pairing", selection: $vm.batchPairingMode) {
-                        ForEach(StereoBatchPairingMode.allCases) { mode in
-                            Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                        }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Input Pairing")
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .foregroundColor(.secondary)
+                Picker("Pairing", selection: $vm.batchPairingMode) {
+                    ForEach(StereoBatchPairingMode.allCases) { mode in
+                        Text(LocalizedStringKey(mode.rawValue)).tag(mode)
                     }
-                    .labelsHidden()
-                    .disabled(vm.isBatchRunning)
                 }
+                .labelsHidden()
+                .disabled(vm.isBatchRunning)
+            }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("On Stereo Warning")
-                        .appSystemFont(size: 11, weight: .semibold)
-                        .foregroundColor(.secondary)
-                    Picker("On Stereo Warning", selection: $vm.batchWarningPolicy) {
-                        ForEach(BatchWarningPolicy.allCases) { policy in
-                            Text(LocalizedStringKey(policy.rawValue)).tag(policy)
-                        }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("On Stereo Warning")
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .foregroundColor(.secondary)
+                Picker("On Stereo Warning", selection: $vm.batchWarningPolicy) {
+                    ForEach(BatchWarningPolicy.allCases) { policy in
+                        Text(LocalizedStringKey(policy.rawValue)).tag(policy)
                     }
-                    .labelsHidden()
-                    .disabled(vm.isBatchRunning)
                 }
+                .labelsHidden()
+                .disabled(vm.isBatchRunning)
             }
 
             Toggle("Include Subfolders (Recursive)", isOn: $vm.batchIncludeSubfolders)
@@ -4068,25 +3754,20 @@ private struct FooterBatchActionButton: View {
 
     var body: some View {
         let batchCount = store.selectedBatchCount
-        let is2D3D = vm.workspaceDefaultPipelineMode.isMonocular2DTo3D
         Button {
             vm.startBatchProcessingFromBrowser()
         } label: {
             Label(
-                String(format: String(localized: is2D3D ? "Batch 2D→3D Short (%lld)" : "Batch (%lld)"), Int64(batchCount)),
-                systemImage: is2D3D ? "cube.transparent.fill" : "square.stack.3d.up.fill"
+                String(format: String(localized: "Batch (%lld)"), Int64(batchCount)),
+                systemImage: "square.stack.3d.up.fill"
             )
             .appSystemFont(size: 11.5, weight: .bold)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
         }
-        .buttonStyle(StereoTintedButtonStyle(accent: is2D3D ? .brightBlue : .brightTeal, fullWidth: true))
+        .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, fullWidth: true))
         .disabled(batchCount == 0 || vm.isProcessing)
-        .customTooltip(
-            (is2D3D
-                ? String(localized: "Batch 2D→3D Tooltip")
-                : String(localized: "Batch Process Selection / Folder")) + " (⇧⌘B)"
-        )
+        .customTooltip(String(localized: "Batch Process Selection / Folder") + " (⇧⌘B)")
     }
 }
 

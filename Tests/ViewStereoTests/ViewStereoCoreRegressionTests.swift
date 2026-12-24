@@ -313,38 +313,35 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
 
     // MARK: - 2. モード遷移不変条件テスト
 
-    func testModeTransitionsAndEffectiveBrowserPairingMode() {
+    func testRestoreTaskTypePresetsAndPairingMode() {
         let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
         vm.batchPairingMode = .auto
 
-        // Library モード中は workspaceMode に関わらず batchPairingMode を維持
+        // Library / Edit のどちらでも batchPairingMode がそのまま反映されること
         vm.enterLibraryMode()
         XCTAssertEqual(vm.interactionMode, .library)
-        vm.workspaceMode = .convert2DTo3D
         XCTAssertEqual(vm.effectiveBrowserPairingMode, .auto)
 
-        // Edit + convert2DTo3D のときのみ .sbsOnly になる契約
-        vm.enterEditMode(targetWorkspaceMode: .convert2DTo3D)
+        vm.enterEditMode()
         XCTAssertEqual(vm.interactionMode, .edit)
-        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
-        XCTAssertEqual(vm.effectiveBrowserPairingMode, .sbsOnly)
-
-        // Stereo Restore へ戻すと .auto に復帰
-        vm.enterEditMode(targetWorkspaceMode: .stereoRestore)
         XCTAssertEqual(vm.workspaceMode, .stereoRestore)
         XCTAssertEqual(vm.effectiveBrowserPairingMode, .auto)
 
+        vm.batchPairingMode = .sbsOnly
+        XCTAssertEqual(vm.effectiveBrowserPairingMode, .sbsOnly)
+        vm.batchPairingMode = .auto
+
         // RestoreTaskType プリセット切替の連動契約
-        vm.applyRestoreTaskType(.chaCha)
+        XCTAssertTrue(vm.applyRestoreTaskType(.chaCha))
         XCTAssertEqual(vm.restoreTaskType, .chaCha)
         XCTAssertEqual(vm.stereoCardMode, .off)
         XCTAssertTrue(vm.usePersonMotionMask)
 
-        vm.applyRestoreTaskType(.stereoPhoto)
+        XCTAssertTrue(vm.applyRestoreTaskType(.stereoPhoto))
         XCTAssertEqual(vm.restoreTaskType, .stereoPhoto)
         XCTAssertEqual(vm.stereoCardMode, .off)
 
-        vm.applyRestoreTaskType(.stereoCard)
+        XCTAssertTrue(vm.applyRestoreTaskType(.stereoCard))
         XCTAssertEqual(vm.restoreTaskType, .stereoCard)
         XCTAssertNotEqual(vm.stereoCardMode, .off)
     }
@@ -1559,31 +1556,11 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
     }
 
     func testMediaIngestorAdapterPriorityAndRawMountContextPreservation() throws {
-        // 1. Force2D は明示的 .force2D 時のみ発火し、StereoContainer / Realist / Card より優先されること
+        // 1. StereoContainerAdapter が単一フレームデコードを走らせず最優先で抽出すること
         let w = 80, h = 60
         let dummyRGB = [UInt8](repeating: 200, count: w * h * 3)
-        let dummyURL = tempWorkspaceDir.appendingPathComponent("priority_force2d.heic")
+        let dummyURL = tempWorkspaceDir.appendingPathComponent("priority_container.heic")
 
-        let force2DCtx = StereoIngestionContext(
-            leftURL: dummyURL,
-            rightURL: nil,
-            isViewMasterScene: false,
-            interpretation: .force2D,
-            singleRGBDecoder: { _ in (dummyRGB, w, h) },
-            containerPairDecoder: { _ in (dummyRGB, dummyRGB, w, h) }
-        )
-        let force2DMedia = try XCTUnwrap(StereoMediaIngestor.shared.ingest(
-            context: force2DCtx,
-            cardMode: .keepArchBlack,
-            useCoreML: false
-        ))
-        XCTAssertEqual(force2DMedia.detectedKind, .monocular2DPhoto)
-        XCTAssertTrue(force2DMedia.is2DPhoto)
-        XCTAssertFalse(force2DMedia.isContainerStereo)
-        XCTAssertEqual(force2DCtx.containerDecodeCount, 0)
-        XCTAssertEqual(force2DCtx.singleFrameDecodeCount, 1)
-
-        // 同じ入力でも .auto 指定時は Force2D が発火せず StereoContainerAdapter が優先されること
         let autoContainerCtx = StereoIngestionContext(
             leftURL: dummyURL,
             rightURL: nil,
@@ -1681,7 +1658,6 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
                 overrides: StereoIngestionOverrides?
             ) -> StereoIngestedMedia? {
                 guard context.rightURL == nil,
-                      context.interpretation != .force2D,
                       context.leftURL.lastPathComponent.lowercased().contains("verascope") else {
                     return nil
                 }
@@ -1752,48 +1728,106 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(normalMedia.polarityHint, StereoPolarityHint())
     }
 
-    // MARK: - 14. Phase B-2: 直交 2 軸モード正規化（StudioSurfaceMode × StudioPipelineMode）検証
+    // MARK: - 14. Track A Step 2: 片眼救済保護 ＆ 旧設定・JSON 後方互換回帰テスト
 
-    /// monocular2DTo3D パイプライン中の workbench 遷移遮断・自動降格・StereoRestoreTaskType 遮断を検証
-    func testMonocular2DTo3DBlocksWorkbenchAndRestoreTaskType() {
-        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
-        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+    /// 片眼救済（StereoSalvageAdvisory 3大異常診断・convertSingleEyeToDepth3D・Original L+R ↔ Left/Right Depth 3D 往復）が
+    /// 2D→3D 専用モード撤去後も一切劣化せず完全動作することを検証
+    func testSingleEyeSalvageAdvisoryAndRoundTrip() async throws {
+        // 1. StereoSalvageAdvisory（3 大異常診断）の検証
+        let mismatchAdv = StereoSalvageAdvisory(
+            isMismatchSuspected: true,
+            mismatchReasonText: "Low inlier match ratio",
+            isUnilateralDamageSuspected: false,
+            damagedSide: nil,
+            leftDefectPercent: 1.0,
+            rightDefectPercent: 2.5,
+            leftSharpnessScore: 80.0,
+            rightSharpnessScore: 70.0,
+            isExcessiveDisparity: false,
+            disparityPercent: 2.0
+        )
+        XCTAssertTrue(mismatchAdv.shouldShowSalvagePrompt)
+        XCTAssertEqual(mismatchAdv.suggestedSide, .left)
+
+        let damageAdv = StereoSalvageAdvisory(
+            isMismatchSuspected: false,
+            mismatchReasonText: nil,
+            isUnilateralDamageSuspected: true,
+            damagedSide: .left,
+            leftDefectPercent: 24.0,
+            rightDefectPercent: 0.5,
+            leftSharpnessScore: 40.0,
+            rightSharpnessScore: 85.0,
+            isExcessiveDisparity: false,
+            disparityPercent: 3.0
+        )
+        XCTAssertTrue(damageAdv.shouldShowSalvagePrompt)
+        XCTAssertEqual(damageAdv.suggestedSide, .right)
+
+        let healthyAdv = StereoSalvageAdvisory(
+            isMismatchSuspected: false,
+            mismatchReasonText: nil,
+            isUnilateralDamageSuspected: false,
+            damagedSide: nil,
+            leftDefectPercent: 0.2,
+            rightDefectPercent: 0.3,
+            leftSharpnessScore: 80.0,
+            rightSharpnessScore: 79.0,
+            isExcessiveDisparity: false,
+            disparityPercent: 2.5
+        )
+        XCTAssertFalse(healthyAdv.shouldShowSalvagePrompt)
+
+        // 2. Original L+R → Left Depth 3D → Right Depth 3D → Revert to Original L+R 往復検証
+        let url = tempWorkspaceDir.appendingPathComponent("salvage_roundtrip.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 120, eyeHeight: 90, disparityPx: 4, seed: 88)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: url)
+
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: true)
+        vm.inputInterpretation = .forceStereo
         vm.setSurfaceMode(.editor)
-
-        // stereoRestore 中は workbench へ遷移可能
+        vm.loadSingleSBSImage(url: url)
+        let aligned = await waitUntil(timeoutSeconds: 10.0) {
+            !vm.isProcessing && vm.hasLoadedImages && vm.isAligned
+        }
+        XCTAssertTrue(aligned)
+        XCTAssertEqual(vm.stereoReconstructionMode, .trueStereo)
         XCTAssertTrue(vm.canEnterWorkbench)
-        XCTAssertTrue(vm.setSurfaceMode(.workbench))
-        XCTAssertEqual(vm.surfaceMode, .workbench)
 
-        // monocular2DTo3D へ切り替えると開いていた workbench が自動的に .editor へ降格する
-        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
-        XCTAssertEqual(vm.surfaceMode, .editor)
-        XCTAssertEqual(vm.effectiveItemPipelineMode, .monocular2DTo3D)
-        XCTAssertEqual(vm.effectiveInputInterpretation, .force2D)
-        XCTAssertFalse(vm.canEnterWorkbench)
-        XCTAssertFalse(vm.hasOriginalCardMount)
+        let originalLeftSnapshot = try XCTUnwrap(vm.activeLeftRGB)
+        let originalRightSnapshot = try XCTUnwrap(vm.activeRightRGB)
+        let originalShift = vm.windowShiftX
 
-        // monocular2DTo3D 中は明示的遷移・互換プロパティ経由のどちらも workbench を遮断
-        XCTAssertFalse(vm.setSurfaceMode(.workbench))
-        XCTAssertEqual(vm.surfaceMode, .editor)
-        vm.isWorkbenchMode = true
-        XCTAssertFalse(vm.isWorkbenchMode)
-        XCTAssertEqual(vm.surfaceMode, .editor)
+        // Left → Depth 3D へ片眼救済変換
+        vm.convertSingleEyeToDepth3D(side: .left)
+        let leftDone = await waitUntil(timeoutSeconds: 15.0) {
+            !vm.isProcessing && vm.stereoReconstructionMode == .singleEyeDepth(.left)
+        }
+        XCTAssertTrue(leftDone)
+        XCTAssertEqual(vm.stereoReconstructionMode, .singleEyeDepth(.left))
+        XCTAssertTrue(vm.stereoReconstructionMode.isSingleEyeDepth)
+        XCTAssertNotNil(vm.activeLeftRGB)
+        XCTAssertNotNil(vm.activeRightRGB)
 
-        // monocular2DTo3D 中は StereoRestoreTaskType 適用が発火せず設定を書き換えない
-        let prevCardMode = vm.stereoCardMode
-        let prevMotionMask = vm.usePersonMotionMask
-        let prevRestoreTask = vm.restoreTaskType
-        XCTAssertFalse(vm.applyRestoreTaskType(.chaCha))
-        XCTAssertEqual(vm.stereoCardMode, prevCardMode)
-        XCTAssertEqual(vm.usePersonMotionMask, prevMotionMask)
-        XCTAssertEqual(vm.restoreTaskType, prevRestoreTask)
-        XCTAssertFalse(vm.applyRestoreTaskType(.stereoPhoto))
-        XCTAssertEqual(vm.restoreTaskType, prevRestoreTask)
+        // Right → Depth 3D へ切替
+        vm.convertSingleEyeToDepth3D(side: .right)
+        let rightDone = await waitUntil(timeoutSeconds: 15.0) {
+            !vm.isProcessing && vm.stereoReconstructionMode == .singleEyeDepth(.right)
+        }
+        XCTAssertTrue(rightDone)
+        XCTAssertEqual(vm.stereoReconstructionMode, .singleEyeDepth(.right))
+
+        // Original L+R へ非破壊復帰
+        vm.revertToOriginalStereoPair()
+        XCTAssertEqual(vm.stereoReconstructionMode, .trueStereo)
+        XCTAssertEqual(vm.activeLeftRGB, originalLeftSnapshot)
+        XCTAssertEqual(vm.activeRightRGB, originalRightSnapshot)
+        XCTAssertEqual(vm.windowShiftX, originalShift, accuracy: 1e-4)
     }
 
-    /// 既存 UserDefaults キー（"VS.workspaceMode" / "VS.restoreTaskType"）からの復元と保存後方互換を検証
-    func testOrthogonalModePersistenceBackwardCompatibility() {
+    /// 旧 UserDefaults（"VS.workspaceMode" = "2D → 3D"）および旧 .vstereo / フォルダ設定 JSON の
+    /// 後方互換フォールバックを検証
+    func testLegacyWorkspaceModeFallbackAndSidecarJSONCompatibility() throws {
         let ud = UserDefaults.standard
 
         // 1. Stereo Restore + Cha-Cha 保存済みからの復元
@@ -1805,25 +1839,88 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(vm1.workspaceMode, .stereoRestore)
         XCTAssertEqual(vm1.restoreTaskType, .chaCha)
 
-        // 2. 2D → 3D + 直前プリセット Stereo Photo 保存済みからの復元と往復保持
-        ud.set(ViewStereoWorkspaceMode.convert2DTo3D.rawValue, forKey: "VS.workspaceMode")
+        // 2. 旧 "2D → 3D" 永続値が残っていても安全に .stereoRestore へフォールバックし正規化されること
+        ud.set("2D → 3D", forKey: "VS.workspaceMode")
         ud.set(StereoRestoreTaskType.stereoPhoto.rawValue, forKey: "VS.restoreTaskType")
         let vm2 = ViewStereoViewModel()
-        XCTAssertEqual(vm2.workspaceDefaultPipelineMode, .monocular2DTo3D)
-        XCTAssertEqual(vm2.workspaceMode, .convert2DTo3D)
-        XCTAssertEqual(vm2.restoreTaskType, .stereoPhoto)
-
-        // 互換セッターで stereoRestore へ戻すと直前の .stereoPhoto が復元されること
-        vm2.workspaceMode = .stereoRestore
         XCTAssertEqual(vm2.workspaceDefaultPipelineMode, .stereoRestore(taskPreset: .stereoPhoto))
+        XCTAssertEqual(vm2.workspaceMode, .stereoRestore)
+        XCTAssertEqual(vm2.restoreTaskType, .stereoPhoto)
+        XCTAssertTrue(vm2.canEnterWorkbench)
         XCTAssertEqual(ud.string(forKey: "VS.workspaceMode"), ViewStereoWorkspaceMode.stereoRestore.rawValue)
-        XCTAssertEqual(ud.string(forKey: "VS.restoreTaskType"), StereoRestoreTaskType.stereoPhoto.rawValue)
 
-        // 明示的 switchPipelineMode で保存キーが両方同期されること
-        vm2.switchPipelineMode(to: .stereoRestore(taskPreset: .chaCha), reloadCurrentItemIfNeeded: false)
-        XCTAssertEqual(ud.string(forKey: "VS.restoreTaskType"), StereoRestoreTaskType.chaCha.rawValue)
-        vm2.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
-        XCTAssertEqual(ud.string(forKey: "VS.workspaceMode"), ViewStereoWorkspaceMode.convert2DTo3D.rawValue)
+        // 3. 未知文字列が残っていてもクラッシュせず .stereoRestore へフォールバックすること
+        ud.set("LegacyUnknownMode", forKey: "VS.workspaceMode")
+        let loaded = StudioModePersistence.load(from: ud)
+        XCTAssertEqual(loaded.pipelineMode, .stereoRestore(taskPreset: .stereoPhoto))
+        XCTAssertEqual(ud.string(forKey: "VS.workspaceMode"), ViewStereoWorkspaceMode.stereoRestore.rawValue)
+
+        // 4. 旧 2D→3D キー（inputInterpretationRaw = "Force 2D Photo → 3D" 等）を含むフォルダ設定 JSON を安全ロード
+        let legacyDir = tempWorkspaceDir.appendingPathComponent("Legacy2D3DSettingsDir", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        let imgURL = legacyDir.appendingPathComponent("legacy_item.png")
+        let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 80, eyeHeight: 60, disparityPx: 3, seed: 44)
+        try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: imgURL)
+
+        let legacyItemJSON = """
+        {
+          "version": 2,
+          "updatedAt": "2026-01-01T00:00:00Z",
+          "items": {
+            "legacy_item.png": {
+              "stereoCardModeRaw": "Crop Inner",
+              "useCoreMLCardSegmentation": false,
+              "frameStyleRaw": "Off",
+              "autoAlignOnLoad": false,
+              "autoColorModeRaw": "Off",
+              "keepOriginalAspectRatio": true,
+              "usePersonMotionMask": false,
+              "useAttentionSaliency": true,
+              "removeUnilateralNoise": true,
+              "isSwapped": false,
+              "windowShiftX": 4.5,
+              "cardMountPresetRaw": "Auto Sample Source Color",
+              "cardSizeSpecRaw": "Standard (7 × 3.5 in)",
+              "cardPrintCutStyleRaw": "Auto (From Preset)",
+              "cardCenterGapStyleRaw": "Auto",
+              "cardTextModeRaw": "None",
+              "cardBottomCaption": "",
+              "cardTopCenterText": "",
+              "cardLeftMarginText": "",
+              "cardRightMarginText": "",
+              "cardUseFilenameAsCaption": false,
+              "isRestorationEnabled": true,
+              "restorationPrintToneRaw": "Original",
+              "restorationAutoLevel": 0,
+              "restorationLocalContrast": 0,
+              "restorationDeblurStrength": 0,
+              "restorationTextureProtection": 60,
+              "restorationColorizationModeRaw": "Off",
+              "restorationColorStrength": 20,
+              "restorationPaperWarmth": 30,
+              "virtualDepthBasePercent": 3.0,
+              "depthGamma": 1.0,
+              "exportLayoutRaw": "SBS",
+              "exportImageFormatRaw": "JPEG",
+              "inputInterpretationRaw": "Force 2D Photo → 3D",
+              "legacyWorkspaceModeRaw": "2D → 3D",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            }
+          }
+        }
+        """
+        let settingsFile = legacyDir.appendingPathComponent(WorkspaceFolderSettingsStore.filename)
+        try legacyItemJSON.data(using: .utf8)?.write(to: settingsFile)
+
+        let prevCentral = ViewStereoLibraryManager.shared.useCentralLibrary
+        ViewStereoLibraryManager.shared.useCentralLibrary = false
+        defer { ViewStereoLibraryManager.shared.useCentralLibrary = prevCentral }
+
+        let vmLegacy = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        vmLegacy.setWorkspaceRootFolder(legacyDir)
+        let restored = vmLegacy.applyFolderItemSettingsBeforeLoad(for: imgURL)
+        XCTAssertNotNil(restored)
+        XCTAssertEqual(vmLegacy.inputInterpretation, .auto, "旧 Force 2D rawValue は安全に .auto へフォールバックすること")
     }
 
     /// Library ↔ Editor ↔ Workbench の 3 サーフェスにおける Undo/Redo ルーティングを検証
@@ -1943,161 +2040,62 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertTrue(freshVM.unsupportedVideoAlertMessage?.contains("2DtoStereo") == true)
     }
 
-    // MARK: - 16. フォルダ別最終処理モード記憶・自動復元（「最近開いたフォルダ」往復）検証
+    // MARK: - 16. 最近開いたフォルダ記憶・保持上限・ファイルメニュー有効条件検証
 
-    /// Stereo復元フォルダと 2D → 3D フォルダを「最近開いたフォルダ」経路で交互に往復した際、
-    /// 記憶された処理モードが自動復元され、未記録フォルダでは現行モードが維持されることを検証
-    func testRecentFolderSwitchRestoresRememberedWorkspaceModeAndPreservesUnrecordedFallback() throws {
-        let settings = ViewStereoSettings.shared
-        let prevLastPath = settings.lastWorkspaceFolderPath
-        let prevRecentPaths = settings.recentWorkspaceFolderPaths
-        let prevFolderModes = settings.workspaceFolderModes
-        defer {
-            settings.lastWorkspaceFolderPath = prevLastPath
-            settings.recentWorkspaceFolderPaths = prevRecentPaths
-            settings.workspaceFolderModes = prevFolderModes
-        }
-        settings.recentWorkspaceFolderPaths = []
-        settings.workspaceFolderModes = [:]
-
-        let folderStereo = tempWorkspaceDir.appendingPathComponent("学習用データ 07", isDirectory: true)
-        let folder2D3D = tempWorkspaceDir.appendingPathComponent("学習用データ 2D", isDirectory: true)
-        let folderUnrecorded = tempWorkspaceDir.appendingPathComponent("LegacyUnrecordedFolder", isDirectory: true)
-        try FileManager.default.createDirectory(at: folderStereo, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: folder2D3D, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: folderUnrecorded, withIntermediateDirectories: true)
-
-        let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
-
-        // 1. Stereo復元フォルダを明示選択で開く → モード記憶される
-        vm.setWorkspaceRootFolder(folderStereo, explicitWorkspaceMode: .stereoRestore)
-        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
-        XCTAssertEqual(vm.workspaceDefaultPipelineMode.workspaceMode, .stereoRestore)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
-
-        // 2. 2D → 3D フォルダを明示選択で開く → モード記憶され、旧フォルダの記憶は上書きされない
-        vm.setWorkspaceRootFolder(folder2D3D, explicitWorkspaceMode: .convert2DTo3D)
-        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
-        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .monocular2DTo3D)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folder2D3D), .convert2DTo3D)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
-
-        // 3. 「最近開いたフォルダ」経路（explicitWorkspaceMode なし）で Stereo復元フォルダへ戻る → 自動復元
-        vm.setWorkspaceRootFolder(folderStereo)
-        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
-        XCTAssertTrue(vm.workspaceDefaultPipelineMode.isStereoRestore)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folder2D3D), .convert2DTo3D)
-
-        // 4. 「最近開いたフォルダ」経路で再び 2D → 3D フォルダへ切り替え → 自動復元
-        vm.setWorkspaceRootFolder(folder2D3D)
-        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
-        XCTAssertEqual(vm.workspaceDefaultPipelineMode, .monocular2DTo3D)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folderStereo), .stereoRestore)
-
-        // 5. 未記録フォルダ（既存履歴でモード未保存）を最近フォルダ経路で開く → 現行モード（2D→3D）を維持
-        XCTAssertNil(settings.savedWorkspaceMode(for: folderUnrecorded))
-        vm.setWorkspaceRootFolder(folderUnrecorded)
-        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folderUnrecorded), .convert2DTo3D)
-
-        // 6. フォルダ作業中にモード切替（switchPipelineMode）→ そのフォルダの記憶モードが即時更新される
-        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
-        XCTAssertEqual(settings.savedWorkspaceMode(for: folderUnrecorded), .stereoRestore)
-
-        // 別フォルダ（2D→3D）へ移動後、戻ると更新後の Stereo復元 が復元される
-        vm.setWorkspaceRootFolder(folder2D3D)
-        XCTAssertEqual(vm.workspaceMode, .convert2DTo3D)
-        vm.setWorkspaceRootFolder(folderUnrecorded)
-        XCTAssertEqual(vm.workspaceMode, .stereoRestore)
-    }
-
-    // MARK: - 17. 初期導線・モード別最終フォルダ記憶・ファイルメニュー有効条件検証
-
-    /// Stereo復元 / 2D→3D で最終フォルダ URL が別々に記憶され、未記憶時のみ共通履歴へフォールバックすること、
-    /// および最近開いたフォルダの上限（10件）とシート文言連動を検証
-    func testModeSpecificLastFolderMemoryAndRecentFolderLimit() throws {
+    /// 最終フォルダ記憶・存在確認フォールバック・最近開いたフォルダの上限（10件）とパネル案内文言を検証
+    func testRecentFolderMemoryAndLimit() throws {
         let settings = ViewStereoSettings.shared
         let prevLast = settings.lastWorkspaceFolderPath
-        let prevLastStereo = settings.lastStereoRestoreFolderPath
-        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
         let prevRecent = settings.recentWorkspaceFolderPaths
-        let prevModes = settings.workspaceFolderModes
         defer {
             settings.lastWorkspaceFolderPath = prevLast
-            settings.lastStereoRestoreFolderPath = prevLastStereo
-            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
             settings.recentWorkspaceFolderPaths = prevRecent
-            settings.workspaceFolderModes = prevModes
         }
 
         settings.lastWorkspaceFolderPath = nil
-        settings.lastStereoRestoreFolderPath = nil
-        settings.lastConvert2DTo3DFolderPath = nil
         settings.recentWorkspaceFolderPaths = []
-        settings.workspaceFolderModes = [:]
 
-        let stereoDir = tempWorkspaceDir.appendingPathComponent("ModeMem_Stereo", isDirectory: true)
-        let dir2D3D = tempWorkspaceDir.appendingPathComponent("ModeMem_2D3D", isDirectory: true)
-        try FileManager.default.createDirectory(at: stereoDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: dir2D3D, withIntermediateDirectories: true)
+        let dirA = tempWorkspaceDir.appendingPathComponent("RecentMem_A", isDirectory: true)
+        let dirB = tempWorkspaceDir.appendingPathComponent("RecentMem_B", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
 
-        // 1. Stereo復元フォルダのみ記録 → 2D→3D は未記憶のため共通の前回フォルダへフォールバック
-        settings.recordWorkspaceFolder(stereoDir, mode: .stereoRestore)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: .stereoRestore)?.standardizedFileURL, stereoDir.standardizedFileURL)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, stereoDir.standardizedFileURL)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: nil)?.standardizedFileURL, stereoDir.standardizedFileURL)
+        settings.recordWorkspaceFolder(dirA)
+        XCTAssertEqual(settings.preferredInitialFolderURL()?.standardizedFileURL, dirA.standardizedFileURL)
 
-        // 2. 2D→3D フォルダも記録 → それぞれ別々の初期位置が返り、共通は直近の 2D→3D フォルダ
-        settings.recordWorkspaceFolder(dir2D3D, mode: .convert2DTo3D)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: .stereoRestore)?.standardizedFileURL, stereoDir.standardizedFileURL)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, dir2D3D.standardizedFileURL)
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: nil)?.standardizedFileURL, dir2D3D.standardizedFileURL)
+        settings.recordWorkspaceFolder(dirB)
+        XCTAssertEqual(settings.preferredInitialFolderURL()?.standardizedFileURL, dirB.standardizedFileURL)
 
-        // 3. 2D→3D 記憶フォルダが削除された場合は共通フォルダへフォールバック
-        try FileManager.default.removeItem(at: dir2D3D)
-        settings.lastWorkspaceFolderPath = stereoDir.standardizedFileURL.path
-        XCTAssertEqual(settings.preferredInitialFolderURL(for: .convert2DTo3D)?.standardizedFileURL, stereoDir.standardizedFileURL)
+        // 記憶フォルダが削除された場合は nil へ安全フォールバック
+        try FileManager.default.removeItem(at: dirB)
+        XCTAssertNil(settings.preferredInitialFolderURL())
 
-        // 4. 最近開いたフォルダの保持上限（10 件）と最新順保持を検証
+        // 最近開いたフォルダの保持上限（10 件）と最新順保持を検証
         var createdDirs: [URL] = []
         for idx in 1...12 {
             let d = tempWorkspaceDir.appendingPathComponent(String(format: "RecentFolder_%02d", idx), isDirectory: true)
             try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
             createdDirs.append(d)
-            settings.recordWorkspaceFolder(d, mode: idx.isMultiple(of: 2) ? .convert2DTo3D : .stereoRestore)
+            settings.recordWorkspaceFolder(d)
         }
         XCTAssertEqual(ViewStereoSettings.maxRecentWorkspaceFolderCount, 10)
         XCTAssertEqual(settings.recentWorkspaceFolderPaths.count, 10)
         XCTAssertEqual(settings.recentWorkspaceFolderPaths.first, createdDirs[11].standardizedFileURL.path)
         XCTAssertEqual(settings.recentWorkspaceFolderPaths.last, createdDirs[2].standardizedFileURL.path)
 
-        // 5. フォルダ選択シートのメッセージ文言がモード別に切り替わること
-        let msgStereo = ViewStereoViewModel.workspaceFolderPanelMessage(for: .stereoRestore)
-        let msg2D3D = ViewStereoViewModel.workspaceFolderPanelMessage(for: .convert2DTo3D)
-        let msgGeneric = ViewStereoViewModel.workspaceFolderPanelMessage(for: nil)
-        XCTAssertFalse(msgStereo.isEmpty)
-        XCTAssertFalse(msg2D3D.isEmpty)
-        XCTAssertFalse(msgGeneric.isEmpty)
-        XCTAssertNotEqual(msgStereo, msg2D3D)
-        XCTAssertNotEqual(msgStereo, msgGeneric)
-        XCTAssertNotEqual(msg2D3D, msgGeneric)
+        let msg = ViewStereoViewModel.workspaceFolderPanelMessage()
+        XCTAssertFalse(msg.isEmpty)
     }
 
-    /// 初期状態・フォルダ選択後・2D→3D 切替後・画像ロード後・動画ロード後・リセット後の
+    /// 初期状態・フォルダ選択後・画像ロード後・リセット後の
     /// 上部 2 段目モードバー表示条件およびファイルメニュー有効条件を検証
     func testFileMenuEnablementAndTopModeBarVisibilityAcrossStates() async throws {
         let settings = ViewStereoSettings.shared
         let prevLast = settings.lastWorkspaceFolderPath
-        let prevLastStereo = settings.lastStereoRestoreFolderPath
-        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
         let prevRecent = settings.recentWorkspaceFolderPaths
-        let prevModes = settings.workspaceFolderModes
         defer {
             settings.lastWorkspaceFolderPath = prevLast
-            settings.lastStereoRestoreFolderPath = prevLastStereo
-            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
             settings.recentWorkspaceFolderPaths = prevRecent
-            settings.workspaceFolderModes = prevModes
         }
 
         let vm = ViewStereoViewModel()
@@ -2105,7 +2103,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         vm.useCoreMLCardSegmentation = false
         vm.autoAlignOnLoad = false
 
-        // 1. 初期状態（フォルダ未選択・画像/動画未ロード）
+        // 1. 初期状態（フォルダ未選択・画像未ロード）
         XCTAssertFalse(vm.hasWorkspaceFolder)
         XCTAssertFalse(vm.shouldShowTopWorkspaceModeBar)
         XCTAssertFalse(vm.canStartNewSessionFromMenu)
@@ -2117,10 +2115,10 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(vm.canSaveAdjustmentsFromMenu)
         XCTAssertFalse(vm.canSendToStudioFromMenu)
 
-        // 2. 空の Stereo復元 フォルダを開く（画像未ロード）
+        // 2. 空のフォルダを開く（画像未ロード）
         let emptyFolder = tempWorkspaceDir.appendingPathComponent("MenuGate_EmptyStereo", isDirectory: true)
         try FileManager.default.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
-        vm.setWorkspaceRootFolder(emptyFolder, explicitWorkspaceMode: .stereoRestore)
+        vm.setWorkspaceRootFolder(emptyFolder)
 
         XCTAssertTrue(vm.hasWorkspaceFolder)
         XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
@@ -2133,16 +2131,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertTrue(vm.canSaveAdjustmentsFromMenu)
         XCTAssertFalse(vm.canSendToStudioFromMenu)
 
-        let stereoBatchTitle = vm.fileMenuBatchExportTitle
-
-        // 3. 2D → 3D モードへ切り替え → 事前解析のみ無効化・一括書出タイトル切替
-        vm.switchPipelineMode(to: .monocular2DTo3D, reloadCurrentItemIfNeeded: false)
-        XCTAssertTrue(vm.canRunBatchExportFromMenu)
-        XCTAssertFalse(vm.canRunPreAnalyzeFromMenu)
-        XCTAssertNotEqual(vm.fileMenuBatchExportTitle, stereoBatchTitle)
-
-        // 4. 静止画入りフォルダを開いて静止画をロード → Send to Studio が有効化
-        vm.switchPipelineMode(to: .stereoRestore(taskPreset: .stereoCard), reloadCurrentItemIfNeeded: false)
+        // 3. 静止画入りフォルダを開いて静止画をロード → Send to Studio が有効化
         vm.useCoreMLCardSegmentation = false
         vm.stereoCardMode = .off
         let mediaFolder = tempWorkspaceDir.appendingPathComponent("MenuGate_MediaStereo", isDirectory: true)
@@ -2150,7 +2139,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let sbs = makeSyntheticSBSStereoRGB(eyeWidth: 160, eyeHeight: 120, disparityPx: 4, seed: 73)
         let stillURL = mediaFolder.appendingPathComponent("menu_gate_still.png")
         try writePNG(rgb: sbs.rgb, width: sbs.width, height: sbs.height, to: stillURL)
-        vm.setWorkspaceRootFolder(mediaFolder, explicitWorkspaceMode: .stereoRestore)
+        vm.setWorkspaceRootFolder(mediaFolder)
         let scannedMedia = await waitUntil(timeoutSeconds: 5.0) { !vm.browserStore.isScanning && !vm.browserStore.rootNodes().isEmpty }
         XCTAssertTrue(scannedMedia)
         vm.browserStore.updateSelection([])
@@ -2163,7 +2152,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertTrue(vm.canSendToStudioFromMenu)
         XCTAssertTrue(vm.shouldShowTopWorkspaceModeBar)
 
-        // 5. 新規セッションでリセット → 上部モードバー・ファイルメニューが初期状態へ戻る
+        // 4. 新規セッションでリセット → 上部モードバー・ファイルメニューが初期状態へ戻る
         vm.resetToInitialState()
         XCTAssertFalse(vm.hasWorkspaceFolder)
         XCTAssertFalse(vm.shouldShowTopWorkspaceModeBar)
@@ -2384,7 +2373,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         settingA.isNegativeInverted = true
         var settingB = vm.snapshotCurrentItemSettings()
         settingB.isNegativeInverted = false
-        vm.setWorkspaceRootFolder(workDir, explicitWorkspaceMode: .stereoRestore)
+        vm.setWorkspaceRootFolder(workDir)
         vm.folderSettingsMap = [
             "plate_A.png": settingA,
             "plate_B.png": settingB
@@ -2417,17 +2406,11 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let settings = ViewStereoSettings.shared
         let prevAction = settings.startupFolderActionRaw
         let prevLast = settings.lastWorkspaceFolderPath
-        let prevLastStereo = settings.lastStereoRestoreFolderPath
-        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
         let prevRecent = settings.recentWorkspaceFolderPaths
-        let prevModes = settings.workspaceFolderModes
         defer {
             settings.startupFolderActionRaw = prevAction
             settings.lastWorkspaceFolderPath = prevLast
-            settings.lastStereoRestoreFolderPath = prevLastStereo
-            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
             settings.recentWorkspaceFolderPaths = prevRecent
-            settings.workspaceFolderModes = prevModes
         }
 
         let existingDir = tempWorkspaceDir.appendingPathComponent("Startup_Existing", isDirectory: true)
@@ -2490,16 +2473,10 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
     func testSingleImageDropEntersEditorWithoutAdoptingParentFolderAndPreservesLRPair() async throws {
         let settings = ViewStereoSettings.shared
         let prevLast = settings.lastWorkspaceFolderPath
-        let prevLastStereo = settings.lastStereoRestoreFolderPath
-        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
         let prevRecent = settings.recentWorkspaceFolderPaths
-        let prevModes = settings.workspaceFolderModes
         defer {
             settings.lastWorkspaceFolderPath = prevLast
-            settings.lastStereoRestoreFolderPath = prevLastStereo
-            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
             settings.recentWorkspaceFolderPaths = prevRecent
-            settings.workspaceFolderModes = prevModes
         }
 
         let desktopLikeDir = tempWorkspaceDir.appendingPathComponent("DesktopLike_SingleDrop", isDirectory: true)
@@ -2577,34 +2554,6 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertFalse(vm.shouldFallbackQuickExportToSavePanel)
     }
 
-    /// 2D → 3D 編集時の Core ML 深度モデル未導入インラインバナー表示条件を検証
-    func testMissingDepthModelBannerVisibilityCondition() {
-        XCTAssertTrue(
-            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
-                isMonocular2DTo3D: true,
-                isAnyCoreMLDepthModelInstalled: false
-            )
-        )
-        XCTAssertFalse(
-            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
-                isMonocular2DTo3D: true,
-                isAnyCoreMLDepthModelInstalled: true
-            )
-        )
-        XCTAssertFalse(
-            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
-                isMonocular2DTo3D: false,
-                isAnyCoreMLDepthModelInstalled: false
-            )
-        )
-        XCTAssertFalse(
-            ViewStereoViewModel.shouldShowMissingDepthModelBanner(
-                isMonocular2DTo3D: false,
-                isAnyCoreMLDepthModelInstalled: true
-            )
-        )
-    }
-
     // MARK: - 20. 一覧（Library）モード表示対象・メタデータ一致＆遅延上書き防止回帰テスト
 
     /// Core ML 非依存で以下 3 シナリオを決定論的に検証:
@@ -2614,16 +2563,10 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
     func testLibraryPreviewMatchesSelectedItemAcrossDelayedLoadEditRoundTripAndFolderReopen() async throws {
         let settings = ViewStereoSettings.shared
         let prevLast = settings.lastWorkspaceFolderPath
-        let prevLastStereo = settings.lastStereoRestoreFolderPath
-        let prevLast2D3D = settings.lastConvert2DTo3DFolderPath
         let prevRecent = settings.recentWorkspaceFolderPaths
-        let prevModes = settings.workspaceFolderModes
         defer {
             settings.lastWorkspaceFolderPath = prevLast
-            settings.lastStereoRestoreFolderPath = prevLastStereo
-            settings.lastConvert2DTo3DFolderPath = prevLast2D3D
             settings.recentWorkspaceFolderPaths = prevRecent
-            settings.workspaceFolderModes = prevModes
         }
 
         // UUID 末尾が類似する 2 ファイル（実機現象と同構造・異なる解像度＆色）
@@ -2789,7 +2732,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         // ---------------------------------------------------------------
         // シナリオ 3: フォルダを開き直した直後＆高速連続切替でも一致すること
         // ---------------------------------------------------------------
-        vm.setWorkspaceRootFolder(sampleDir, explicitWorkspaceMode: .stereoRestore)
+        vm.setWorkspaceRootFolder(sampleDir)
         let scanned = await waitUntil(timeoutSeconds: 5.0) {
             !vm.browserStore.isScanning && vm.browserStore.allVisibleItems().count == 2
         }
@@ -2908,10 +2851,8 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let outlineRep = WorkspaceOutlineView(
             store: store,
             isLargeText: false,
-            currentWorkspaceMode: { .stereoRestore },
             isBatchRunning: { false },
             onOpenItem: { _ in },
-            onOpenForce2D: { _ in },
             onOpenForceStereo: { _ in },
             onOpenLRPair: { _, _ in },
             onRequestRenameLRPair: { _, _ in },
@@ -3028,10 +2969,8 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let outlineRep = WorkspaceOutlineView(
             store: store,
             isLargeText: false,
-            currentWorkspaceMode: { .stereoRestore },
             isBatchRunning: { false },
             onOpenItem: { _ in },
-            onOpenForce2D: { _ in },
             onOpenForceStereo: { _ in },
             onOpenLRPair: { _, _ in },
             onRequestRenameLRPair: { _, _ in },

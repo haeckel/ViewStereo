@@ -753,6 +753,10 @@
 "AI Models Settings Button" = "AI モデル設定…";
 "Choose destination on export" = "書き出し時に保存先を選択";
 
+"Select a working folder containing stereo cards, L/R pairs, or 3D photos." = "ステレオカード・L/R ペア・3D 写真を含む作業フォルダを選択してください。";
+"AI 7-DoF Alignment" = "AI 7-DoF 整準";
+"Rectify, Window & Single-Eye Salvage" = "幾何整準・窓最適化・片眼救済";
+
 /* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
 "Unsupported Video Title" = "動画ファイルは 2DtoStereo をご利用ください";
 "Unsupported Video 2DtoStereo Message" = "ViewStereo は静止画ステレオ専用アプリです。2D 動画の 3D 変換は兄弟アプリ「2DtoStereo」をご利用ください。";

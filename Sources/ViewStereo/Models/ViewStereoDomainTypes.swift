@@ -160,11 +160,10 @@ enum BatchWarningPolicy: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// 単一画像の入力解釈モード（2D自動判定 / 強制ステレオ / 強制2D→3D）
+/// 単一画像の入力解釈モード（自動判定 / 強制ステレオ）
 enum StereoInputInterpretation: String, CaseIterable, Identifiable {
     case auto = "Auto (Stereo / 2D)"
     case forceStereo = "Force Stereo (SBS / Card)"
-    case force2D = "Force 2D Photo → 3D"
 
     var id: String { rawValue }
 }
@@ -177,12 +176,16 @@ enum AppInteractionMode: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-/// アプリ全体の作業モード（ステレオ修復 / 2D→3D 専用：UI ピッカー・UserDefaults 後方互換用）
+/// アプリ全体の作業モード（実写ステレオ復元専任・旧 UserDefaults 後方互換用）
 enum ViewStereoWorkspaceMode: String, CaseIterable, Identifiable, Sendable {
     case stereoRestore = "Stereo Restore"
-    case convert2DTo3D = "2D → 3D"
 
     var id: String { rawValue }
+
+    /// 旧設定値（`"2D → 3D"` 等）が含まれていても安全に `.stereoRestore` へフォールバックする
+    static func fromPersistedRawValue(_ raw: String?) -> ViewStereoWorkspaceMode {
+        .stereoRestore
+    }
 }
 
 /// Stereo 修復モード内の作業タイプ（目的別プリセット）
@@ -200,7 +203,7 @@ public enum StudioSurfaceMode: String, Equatable, Hashable, Sendable {
     case library
     /// メイン 5 タブ編集キャンバス
     case editor
-    /// ステレオカード幾何・マスク精密補正ワークベンチ（Stereo 復元パイプライン時のみ遷移可）
+    /// ステレオカード幾何・マスク精密補正ワークベンチ
     case workbench
 
     var interactionMode: AppInteractionMode {
@@ -217,50 +220,32 @@ public enum StudioSurfaceMode: String, Equatable, Hashable, Sendable {
     }
 }
 
-/// 【軸 2：処理パイプライン軸】ワークスペース／アイテムの処理系（相互排他）
+/// 【軸 2：処理パイプライン軸】実写ステレオ復元パイプライン
 public enum StudioPipelineMode: Equatable, Hashable, Sendable {
-    /// 2眼ステレオ素材の修復・7-DoF 整準・デジタルリマウント（旧 .stereoRestore）
+    /// 2眼ステレオ素材の修復・7-DoF 整準・デジタルリマウント
     case stereoRestore(taskPreset: StereoRestoreTaskType)
-    /// 単眼 2D 写真・動画からの AI 深度 3D 生成（旧 .convert2DTo3D）
-    case monocular2DTo3D
 
-    public var isMonocular2DTo3D: Bool {
-        if case .monocular2DTo3D = self { return true }
-        return false
-    }
+    public var isStereoRestore: Bool { true }
 
-    public var isStereoRestore: Bool {
-        !isMonocular2DTo3D
-    }
-
-    public var restoreTaskPreset: StereoRestoreTaskType? {
-        if case .stereoRestore(let preset) = self { return preset }
-        return nil
-    }
-
-    var workspaceMode: ViewStereoWorkspaceMode {
+    public var restoreTaskPreset: StereoRestoreTaskType {
         switch self {
-        case .stereoRestore:
-            return .stereoRestore
-        case .monocular2DTo3D:
-            return .convert2DTo3D
+        case .stereoRestore(let preset):
+            return preset
         }
     }
+
+    var workspaceMode: ViewStereoWorkspaceMode { .stereoRestore }
 
     static func from(
-        workspaceMode: ViewStereoWorkspaceMode,
+        workspaceMode _: ViewStereoWorkspaceMode,
         restoreTaskType: StereoRestoreTaskType
     ) -> StudioPipelineMode {
-        switch workspaceMode {
-        case .stereoRestore:
-            return .stereoRestore(taskPreset: restoreTaskType)
-        case .convert2DTo3D:
-            return .monocular2DTo3D
-        }
+        .stereoRestore(taskPreset: restoreTaskType)
     }
 }
 
-/// 既存 UserDefaults キー（"VS.workspaceMode" / "VS.restoreTaskType"）との 100% 後方互換ロード／保存ヘルパ
+/// 既存 UserDefaults キー（"VS.workspaceMode" / "VS.restoreTaskType"）との 100% 後方互換ロード／保存ヘルパ。
+/// 旧バージョンの `"VS.workspaceMode" = "2D → 3D"` が残っている環境でも安全に `.stereoRestore` へ自動フォールバックする。
 enum StudioModePersistence {
     static let workspaceModeKey = "VS.workspaceMode"
     static let restoreTaskTypeKey = "VS.restoreTaskType"
@@ -273,24 +258,20 @@ enum StudioModePersistence {
             }
             return .stereoCard
         }()
-        let workspaceMode: ViewStereoWorkspaceMode = {
-            if let raw = defaults.string(forKey: workspaceModeKey),
-               let parsed = ViewStereoWorkspaceMode(rawValue: raw) {
-                return parsed
-            }
-            return .stereoRestore
-        }()
+        // 旧 2D→3D 専用モード値が残っていた場合は安全に標準 Stereo Restore へ正規化
+        if let legacyRaw = defaults.string(forKey: workspaceModeKey),
+           legacyRaw != ViewStereoWorkspaceMode.stereoRestore.rawValue {
+            defaults.set(ViewStereoWorkspaceMode.stereoRestore.rawValue, forKey: workspaceModeKey)
+        }
         return (
-            pipelineMode: StudioPipelineMode.from(workspaceMode: workspaceMode, restoreTaskType: taskPreset),
+            pipelineMode: .stereoRestore(taskPreset: taskPreset),
             lastRestoreTaskPreset: taskPreset
         )
     }
 
     static func saveWorkspaceMode(_ mode: StudioPipelineMode, to defaults: UserDefaults = .standard) {
-        defaults.set(mode.workspaceMode.rawValue, forKey: workspaceModeKey)
-        if case .stereoRestore(let preset) = mode {
-            defaults.set(preset.rawValue, forKey: restoreTaskTypeKey)
-        }
+        defaults.set(ViewStereoWorkspaceMode.stereoRestore.rawValue, forKey: workspaceModeKey)
+        defaults.set(mode.restoreTaskPreset.rawValue, forKey: restoreTaskTypeKey)
     }
 
     static func saveRestoreTaskPreset(_ preset: StereoRestoreTaskType, to defaults: UserDefaults = .standard) {

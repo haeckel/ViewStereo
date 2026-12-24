@@ -96,11 +96,9 @@ final class WorkspaceOutlineRowView: NSTableRowView {
 struct WorkspaceOutlineView: NSViewRepresentable {
     let store: WorkspaceBrowserStore
     let isLargeText: Bool
-    let currentWorkspaceMode: () -> ViewStereoWorkspaceMode
     let isBatchRunning: () -> Bool
 
     let onOpenItem: (StereoBatchItem) -> Void
-    let onOpenForce2D: (URL) -> Void
     let onOpenForceStereo: (URL) -> Void
     let onOpenLRPair: (URL, URL) -> Void
     let onRequestRenameLRPair: (URL, URL) -> Void
@@ -566,15 +564,11 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 outline.selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
             }
 
-            let mode = parent.currentWorkspaceMode()
             let batchBusy = parent.isBatchRunning()
 
             if node.isDirectory {
                 if !node.isOutputFolder {
-                    let batchTitle = mode == .convert2DTo3D
-                        ? String(localized: "Batch 2D→3D This Folder")
-                        : String(localized: "Batch Process This Folder")
-                    let batchItem = NSMenuItem(title: batchTitle, action: #selector(ctxBatchSelection), keyEquivalent: "")
+                    let batchItem = NSMenuItem(title: String(localized: "Batch Process This Folder"), action: #selector(ctxBatchSelection), keyEquivalent: "")
                     batchItem.target = self
                     batchItem.isEnabled = !batchBusy
                     menu.addItem(batchItem)
@@ -691,13 +685,7 @@ struct WorkspaceOutlineView: NSViewRepresentable {
             openItem.isEnabled = !batchBusy
             menu.addItem(openItem)
 
-            if mode == .stereoRestore && item.rightURL == nil {
-                let open2D = NSMenuItem(title: String(localized: "Open as 2D → 3D"), action: #selector(ctxOpenForce2D(_:)), keyEquivalent: "")
-                open2D.target = self
-                open2D.representedObject = item.leftURL
-                open2D.isEnabled = !batchBusy
-                menu.addItem(open2D)
-
+            if item.rightURL == nil {
                 let openStereo = NSMenuItem(title: String(localized: "Open as Stereo (SBS / Card)"), action: #selector(ctxOpenForceStereo(_:)), keyEquivalent: "")
                 openStereo.target = self
                 openStereo.representedObject = item.leftURL
@@ -726,12 +714,10 @@ struct WorkspaceOutlineView: NSViewRepresentable {
 
             menu.addItem(.separator())
 
-            if mode == .stereoRestore {
-                let verifyItem = NSMenuItem(title: String(localized: "Verify Stereo Selection"), action: #selector(ctxVerifySelection), keyEquivalent: "")
-                verifyItem.target = self
-                verifyItem.isEnabled = !batchBusy
-                menu.addItem(verifyItem)
-            }
+            let verifyItem = NSMenuItem(title: String(localized: "Verify Stereo Selection"), action: #selector(ctxVerifySelection), keyEquivalent: "")
+            verifyItem.target = self
+            verifyItem.isEnabled = !batchBusy
+            menu.addItem(verifyItem)
 
             let batchItem = NSMenuItem(title: String(localized: "Batch Process Selection"), action: #selector(ctxBatchSelection), keyEquivalent: "")
             batchItem.target = self
@@ -798,11 +784,6 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         @objc private func ctxOpenItem(_ sender: NSMenuItem) {
             guard let item = sender.representedObject as? StereoBatchItem else { return }
             parent.onOpenItem(item)
-        }
-
-        @objc private func ctxOpenForce2D(_ sender: NSMenuItem) {
-            guard let url = sender.representedObject as? URL else { return }
-            parent.onOpenForce2D(url)
         }
 
         @objc private func ctxOpenForceStereo(_ sender: NSMenuItem) {

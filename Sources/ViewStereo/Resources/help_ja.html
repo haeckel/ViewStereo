@@ -460,7 +460,7 @@
           <div class="card-title">ファイル・処理・書き出し</div>
           <table>
             <tbody>
-              <tr data-searchable><td><kbd>⌘</kbd> <kbd>O</kbd></td><td>画像を開く（ステレオカード / L・Rペア / 2D写真・動画）</td></tr>
+              <tr data-searchable><td><kbd>⌘</kbd> <kbd>O</kbd></td><td>画像を開く（ステレオカード / L・Rペア / SBS / MPO / 空間写真）</td></tr>
               <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd></td><td>作業フォルダを開く（左ファイルブラウザへ読込）</td></tr>
               <tr data-searchable><td><kbd>⌘</kbd> <kbd>N</kbd></td><td>新規セッションを開始</td></tr>
               <tr data-searchable><td><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>A</kbd></td><td>自動カード検出・7-DoF 整準＆ウィンドウ決定を実行</td></tr>
@@ -483,7 +483,7 @@
               <tr data-searchable><td><kbd>⌘</kbd> <kbd>1</kbd> 〜 <kbd>⌘</kbd> <kbd>8</kbd></td><td>表示切替（1:StereoView / 2:SBS / 3:LR・RL / 4:Dubois / 5:Color / 6:Gray / 7:Polarized / 8:2D）</td></tr>
               <tr data-searchable><td><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>1</kbd> 〜 <kbd>5</kbd></td><td>右インスペクターのタブ 0（基本）〜 4（出力）へ移動</td></tr>
               <tr data-searchable><td><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>L</kbd> / <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>0</kbd></td><td>左ブラウザ表示切替 / 右インスペクター表示切替</td></tr>
-              <tr data-searchable><td><kbd>←</kbd> / <kbd>→</kbd> / <kbd>Space</kbd></td><td>前後の画像へ移動 / 動画の再生・一時停止</td></tr>
+              <tr data-searchable><td><kbd>←</kbd> / <kbd>→</kbd></td><td>前後の画像へ移動</td></tr>
               <tr data-searchable><td><kbd>⌘</kbd> <kbd>A</kbd> / <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>A</kbd></td><td>ブラウザ内の全選択 / 選択解除</td></tr>
               <tr data-searchable><td><kbd>⌘</kbd> <kbd>,</kbd> / <kbd>⌘</kbd> <kbd>?</kbd></td><td>設定（AIモデル・ライブラリ） / このヘルプ</td></tr>
             </tbody>
@@ -608,7 +608,7 @@
           <circle cx="50" cy="33" r="5" fill="#F5A623"/>
           <circle cx="66" cy="33" r="5" fill="#10B981"/>
           <rect x="106" y="20" width="168" height="26" rx="6" fill="rgba(245,166,35,0.16)" stroke="#F5A623"/>
-          <text x="190" y="37" fill="#FFB84D" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">モード: Stereo復元 / 2D→3D</text>
+          <text x="190" y="37" fill="#FFB84D" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">Stereo 復元 (一覧 / 編集)</text>
           <rect x="298" y="20" width="328" height="26" rx="6" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.1)"/>
           <text x="462" y="37" fill="#C2C8D1" font-size="11" text-anchor="middle" font-family="sans-serif">表示切替 (⌘1〜⌘8): StereoView | SBS | Dubois | 2D</text>
           <rect x="646" y="20" width="120" height="26" rx="6" fill="rgba(56,189,248,0.14)" stroke="rgba(56,189,248,0.4)"/>
@@ -628,7 +628,7 @@
           <rect x="24" y="230" width="166" height="32" rx="6" fill="rgba(255,255,255,0.03)"/>
           <text x="34" y="250" fill="#C2C8D1" font-size="11" font-family="sans-serif">✓ pair_03_L / _R</text>
           <rect x="24" y="270" width="166" height="32" rx="6" fill="rgba(255,255,255,0.03)"/>
-          <text x="34" y="290" fill="#C2C8D1" font-size="11" font-family="sans-serif">🎬 trip_2d_video.mov</text>
+          <text x="34" y="290" fill="#C2C8D1" font-size="11" font-family="sans-serif">🎞️ viewmaster_reel.jpg</text>
           <text x="26" y="336" fill="#8C96A5" font-size="10" font-family="sans-serif">L/G: ライブラリ表示</text>
           <text x="26" y="354" fill="#8C96A5" font-size="10" font-family="sans-serif">E/D: 編集モード</text>
 
@@ -684,11 +684,11 @@
       <h2><span class="sec-tag">Inspector</span> 5タブ・インスペクター早見リファレンス</h2>
       <div class="grid-2">
         <div class="card" data-searchable>
-          <div class="card-title">Tab 0：基本・検出・7-DoF / 2D→3D <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>1</kbd></span></div>
+          <div class="card-title">Tab 0：基本・検出・7-DoF・片眼救済 <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>1</kbd></span></div>
           <ul>
             <li><strong>Card Mode：</strong> <code>Crop Inner</code>（MAAIR 矩形切抜・推奨）/ <code>Keep Arch (Black)</code>（アーチ枠保持）/ <code>Off</code>（SBS・現代ペア用）。</li>
             <li><strong>3段階カスケード解析：</strong> Core ML（<code>StereoCardSeg</code> + <code>SAM 2.1 Tiny</code> / オンデマンド <code>SAM 3</code>）＋ LAPACK <code>dposv_</code> &amp; IRLS による 7-DoF 整準。</li>
-            <li><strong>入力オーバーライド：</strong> <code>Auto</code> / <code>Force Stereo</code> / <code>Force 2D → 3D</code>、既存 SBS 動画からの片眼抽出サルベージ対応。</li>
+            <li><strong>片眼救済 (Single-Eye AI 3D)：</strong> 片側破損・異常視差・不一致ペア検出時に、健全な左眼または右眼から AI 深度推定＋LaMa 補完で立体ペアを再構築。</li>
             <li><strong>Cha-Cha 人物動体マスク：</strong> 時間差撮影で動いた人物を自動マスクして背景基準で整準。</li>
           </ul>
         </div>
@@ -727,7 +727,7 @@
         <div class="card-title">Tab 4：書き出し・集中ライブラリ・他スタジオ連携 <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>5</kbd></span></div>
         <ul>
           <li><strong>静止画（11形式）：</strong> <code>Spatial Photo (HEIC)</code>、<code>StereoView Card</code>、<code>SBS</code>、<code>LR/RL</code>、<code>Separate L/R</code>、<code>Dubois / Color / Gray Anaglyph</code>、<code>Polarized</code>、<code>MPO</code>、<code>2D</code>。</li>
-          <li><strong>動画 2D→3D（10形式）：</strong> Apple Depth Pro 2 Stateful + Metal DIBR で <code>Spatial Video (MV-HEVC .mov)</code>、<code>Full/Half SBS</code>、各種アナグリフ等へ出力。</li>
+          <li><strong>2D 写真・動画の 3D 変換：</strong> 2D 静止画・2D 動画の 3D 変換は専用兄弟アプリ <strong>2DtoStereo</strong> をご利用ください。</li>
           <li><strong>完全非破壊管理：</strong> 調整とキャッシュは集中ライブラリ（<code>~/Pictures/ViewStereo Library.vslib</code>）や <code>.vstereo</code> に保存され、元画像は一切上書きされません。</li>
           <li><strong>連携機能：</strong> ツールバーから macOS「写真」アプリへ空間配信、<code>File ＞ Send to Studio</code> で <strong>SplatStereo / DepthStereo / PanorStereo</strong> へ直接連携。</li>
         </ul>
@@ -764,7 +764,7 @@
 
     <!-- 5b. RECENT FEATURES (v0.3.5 - v0.3.9) -->
     <section id="recent" data-section>
-      <h2><span class="sec-tag">v0.3.5–0.3.9</span> スライドショー・各種マウント対応・2D→3D 高品質化</h2>
+      <h2><span class="sec-tag">v0.3.5–0.3.9</span> スライドショー・各種マウント対応・片眼救済の高品質化</h2>
       <div class="card" data-searchable>
         <table>
           <thead>
@@ -784,12 +784,12 @@
               <td>黒枠・白紙枠の 35mm Stereo Realist スライドマウント（パンチ穴・反射含む）を自動検出し、左右チップ領域を正確に抽出します。</td>
             </tr>
             <tr data-searchable>
-              <td><strong>2D→3D 高品質化</strong></td>
-              <td>前方 Z バッファ DIBR・LaMa AI クリーンプレート背景補完（静止画で既定有効）・自動境界クロップ（画面端の引き伸ばし除去）により、ゴーストや背景破綻を低減します。</td>
+              <td><strong>片眼救済 AI 3D 高品質化</strong></td>
+              <td>前方 Z バッファ DIBR・LaMa AI クリーンプレート背景補完・自動境界クロップにより、片眼救済時のゴーストや背景破綻を低減します。</td>
             </tr>
             <tr data-searchable>
-              <td><strong>新フォーマット &amp; フォルダ別モード記憶</strong></td>
-              <td>HEIF / AVIF / JPEG XL の読み込みに対応。「最近使ったフォルダ」切替時にフォルダごとの処理モード（Stereo復元 / 2D→3D）を自動で復元します。</td>
+              <td><strong>新フォーマット対応</strong></td>
+              <td>HEIF / AVIF / JPEG XL の読み込みに対応し、実写ステレオ復元ワークフローを一本化しました（2D 写真・動画の 3D 変換は兄弟アプリ <strong>2DtoStereo</strong> で対応）。</td>
             </tr>
           </tbody>
         </table>
