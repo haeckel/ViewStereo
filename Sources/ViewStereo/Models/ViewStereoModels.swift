@@ -19,12 +19,8 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var restorationProgress: Double = 0.0
     @Published var restorationProgressMessage: String = ""
 
-    // プレビュー・UI状態
-    @Published var isShowingFileBrowser: Bool = UserDefaults.standard.object(forKey: "VS.isShowingFileBrowser") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(isShowingFileBrowser, forKey: "VS.isShowingFileBrowser")
-        }
-    }
+    // プレビュー・UI状態（初回起動・未復元時は両パネル閉じた全面ウェルカム画面で開始）
+    @Published var isShowingFileBrowser: Bool = false
     @Published var fileBrowserWidth: CGFloat = 260
 
     /// 左ファイルブラウザ専用ストア（ViewStereoViewModel.objectWillChange を発火させず選択等を独立更新）
@@ -1354,6 +1350,7 @@ final class ViewStereoViewModel: ObservableObject {
         if surfaceMode != .library {
             surfaceMode = .library
         }
+        isShowingFileBrowser = false
         isShowingInspector = false
         previewRenderGeneration += 1
 
@@ -5542,6 +5539,7 @@ final class ViewStereoViewModel: ObservableObject {
             includeSubfolders: batchIncludeSubfolders
         )
         hasWorkspaceFolder = true
+        isShowingFileBrowser = true
         if let notice = autoReconnectNotice {
             statusMessage = notice
         } else if !folderSettingsMap.isEmpty {

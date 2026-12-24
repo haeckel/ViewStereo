@@ -234,11 +234,11 @@ struct ContentView: View {
                                 Text(vm.isSlideshowActive
                                     ? String(localized: "Stop")
                                     : String(localized: "Slideshow"))
-                                    .appSystemFont(size: 11.5, weight: .bold)
+                                    .appSystemFont(size: 11.5, weight: vm.isSlideshowActive ? .bold : .medium)
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
-                            .foregroundColor(vm.isSlideshowActive ? .palestineRed : .brightBlue)
+                            .foregroundColor(vm.isSlideshowActive ? .palestineRed : .primary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .fixedSize(horizontal: true, vertical: false)
@@ -249,7 +249,7 @@ struct ContentView: View {
 
                         Divider()
                             .frame(height: 14)
-                            .overlay(Color.brightBlue.opacity(0.35))
+                            .overlay(vm.isSlideshowActive ? Color.palestineRed.opacity(0.35) : Color.primary.opacity(0.18))
 
                         Button {
                             vm.slideshowController.refreshAvailableTargets()
@@ -257,7 +257,7 @@ struct ContentView: View {
                         } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 9.5, weight: .bold))
-                                .foregroundColor(.brightBlue)
+                                .foregroundColor(vm.isSlideshowActive ? .palestineRed : .secondary)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 5)
                         }
@@ -275,11 +275,11 @@ struct ContentView: View {
                     .opacity(((!vm.isSlideshowActive && !vm.canStartSlideshow) || vm.isWorkbenchMode) ? 0.45 : 1.0)
                     .background(
                         RoundedRectangle(cornerRadius: 7)
-                            .fill((vm.isSlideshowActive ? Color.palestineRed : Color.brightBlue).opacity(0.16))
+                            .fill(vm.isSlideshowActive ? Color.palestineRed.opacity(0.16) : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
-                            .stroke((vm.isSlideshowActive ? Color.palestineRed : Color.brightBlue).opacity(0.45), lineWidth: 1)
+                            .stroke(vm.isSlideshowActive ? Color.palestineRed.opacity(0.45) : Color.clear, lineWidth: 1)
                     )
                 }
             }
@@ -287,7 +287,7 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        if vm.interactionMode == .library {
+                        if (vm.hasLoadedImages || vm.leftURL != nil) && vm.interactionMode == .library {
                             vm.enterEditMode()
                         } else {
                             vm.isShowingInspector.toggle()
@@ -296,7 +296,7 @@ struct ContentView: View {
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
-                .disabled(vm.isWorkbenchMode || (!vm.hasLoadedImages && vm.leftURL == nil && vm.browserStore.rootFolder == nil))
+                .disabled(vm.isWorkbenchMode)
                 .customTooltip(String(localized: "Toggle Sidebar") + " (⌥⌘0)")
             }
         }
@@ -435,27 +435,10 @@ struct ContentView: View {
 
         return ZStack(alignment: .bottom) {
             HStack(spacing: 14) {
-                // 左: 実写ステレオ復元バッジ
-                HStack(spacing: 5) {
-                    Image(systemName: "rectangle.split.2x1.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                    Text(LocalizedStringKey("Stereo Restore"))
-                        .appSystemFont(size: 11.5, weight: .bold)
-                        .lineLimit(1)
-                }
-                .foregroundColor(.brightAmber)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(Color.brightAmber.opacity(0.16))
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(Color.brightAmber.opacity(0.5), lineWidth: 1)
-                )
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // 左バランス用スペーサー（中央の [ 一覧 | 編集 ] をウィンドウ中央に維持）
+                Color.clear
+                    .frame(height: 1)
+                    .frame(maxWidth: .infinity)
 
                 // 中央: 純粋な画面切替 2 択カプセル [ 一覧 | 編集 ]（Library | Edit）
                 HStack(spacing: 4) {
@@ -1664,11 +1647,12 @@ struct ContentView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(height: 32)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                        .frame(height: 20)
                 }
             }
-            .frame(width: 144)
+            .frame(width: 162)
         }
     }
 

@@ -713,7 +713,7 @@
 "Select a folder for Stereo Restore (mode can be changed below)." = "Select a working folder for Stereo Restore (you can change the mode below).";
 "Select a folder for 2D → 3D Conversion (mode can be changed below)." = "Select a working folder for 2D → 3D Conversion (you can change the mode below).";
 "Open Folder or Media" = "Open Folder or Media";
-"Stereo Cards, L/R Pairs & Photos" = "Stereo Cards, L/R Pairs & Photos";
+"Stereo Cards, L/R Pairs & Photos" = "Cards, L/R Pairs & MPO";
 "AI Alignment & 3D" = "AI Alignment & 3D";
 "7-DoF Rectify & AI Depth" = "7-DoF Rectify & AI Depth";
 "Restore & Card Mount" = "Restore & Card Mount";

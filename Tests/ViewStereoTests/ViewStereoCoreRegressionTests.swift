@@ -2439,33 +2439,39 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
             .showWelcome
         )
 
-        // 2. ViewModel 実呼び出し：初回履歴なし(.reopenLastFolder) → シート抑止・ウェルカム維持
+        // 2. ViewModel 実呼び出し：初回履歴なし(.reopenLastFolder) → シート抑止・全面ウェルカム（両パネル閉）維持
         settings.startupFolderAction = .reopenLastFolder
         settings.lastWorkspaceFolderPath = nil
         var promptCallCount = 0
-        let vmFirst = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        let vmFirst = ViewStereoViewModel()
         vmFirst.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
         vmFirst.presentStartupFolderPromptIfNeeded(in: nil)
         XCTAssertEqual(promptCallCount, 0)
         XCTAssertNil(vmFirst.workspaceRootFolder)
+        XCTAssertFalse(vmFirst.isShowingFileBrowser, "初回未復元時は左ファイルブラウザを閉じた全面ウェルカム画面で開始すること")
+        XCTAssertFalse(vmFirst.isShowingInspector, "初回未復元時は右ツールパレットを閉じた全面ウェルカム画面で開始すること")
         XCTAssertFalse(vmFirst.shouldShowTopWorkspaceModeBar)
         XCTAssertFalse(vmFirst.shouldShowCanvasTopStrip)
 
-        // 3. ViewModel 実呼び出し：履歴あり(.reopenLastFolder) → 前回フォルダへ即復帰
+        // 3. ViewModel 実呼び出し：履歴あり(.reopenLastFolder) → 前回フォルダへ即復帰し左ブラウザが自動で開く
         settings.lastWorkspaceFolderPath = existingDir.path
-        let vmReopen = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        let vmReopen = ViewStereoViewModel()
         vmReopen.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
         vmReopen.presentStartupFolderPromptIfNeeded(in: nil)
         XCTAssertEqual(promptCallCount, 0)
         XCTAssertEqual(vmReopen.workspaceRootFolder?.standardizedFileURL, existingDir.standardizedFileURL)
+        XCTAssertTrue(vmReopen.isShowingFileBrowser, "前回フォルダ自動復元時は左ファイルブラウザが自動で開くこと")
+        XCTAssertFalse(vmReopen.isShowingInspector)
         XCTAssertTrue(vmReopen.shouldShowCanvasTopStrip)
 
-        // 4. ViewModel 実呼び出し：明示 .showSheet → シート起動フックが 1 回呼ばれる
+        // 4. ViewModel 実呼び出し：明示 .showSheet（キャンセル相当）→ シート起動フックが 1 回呼ばれ、両パネルは閉のまま
         settings.startupFolderAction = .showSheet
-        let vmSheet = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        let vmSheet = ViewStereoViewModel()
         vmSheet.startupFolderPanelPresenter = { _ in promptCallCount += 1 }
         vmSheet.presentStartupFolderPromptIfNeeded(in: nil)
         XCTAssertEqual(promptCallCount, 1)
+        XCTAssertFalse(vmSheet.isShowingFileBrowser)
+        XCTAssertFalse(vmSheet.isShowingInspector)
     }
 
     /// 単一静止画ドロップ時は親フォルダを勝手に展開せず即編集へ直行し、
@@ -2518,9 +2524,11 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(vm.leftURL, singleURL)
         XCTAssertNil(vm.workspaceRootFolder)
 
-        // 3. 新規セッションでリセットすると library / inspector 非表示 / ウェルカム状態へ復帰
+        // 3. 新規セッションでリセットすると library / 両パネル非表示 / ウェルカム状態へ復帰
+        vm.isShowingFileBrowser = true
         vm.resetToInitialState()
         XCTAssertEqual(vm.surfaceMode, .library)
+        XCTAssertFalse(vm.isShowingFileBrowser)
         XCTAssertFalse(vm.isShowingInspector)
         XCTAssertFalse(vm.shouldShowCanvasTopStrip)
         XCTAssertNil(vm.workspaceRootFolder)
@@ -2545,11 +2553,13 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(vm.leftURL, leftURL)
         XCTAssertEqual(vm.rightURL, rightURL)
 
-        // 5. 回帰防止：フォルダドロップは従来どおり library モードでフォルダを開く
+        // 5. 回帰防止：フォルダドロップは従来どおり library モードでフォルダを開き左ブラウザを自動オープン
+        vm.isShowingFileBrowser = false
         vm.setSurfaceMode(.editor)
         vm.handleDroppedURLs([desktopLikeDir])
         XCTAssertEqual(vm.workspaceRootFolder?.standardizedFileURL, desktopLikeDir.standardizedFileURL)
         XCTAssertEqual(vm.surfaceMode, .library)
+        XCTAssertTrue(vm.isShowingFileBrowser)
         XCTAssertFalse(vm.isShowingInspector)
         XCTAssertFalse(vm.shouldFallbackQuickExportToSavePanel)
     }

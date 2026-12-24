@@ -733,7 +733,7 @@
 "Select a folder for Stereo Restore (mode can be changed below)." = "Stereo復元する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
 "Select a folder for 2D → 3D Conversion (mode can be changed below)." = "2D → 3D 変換する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
 "Open Folder or Media" = "フォルダ・素材を開く";
-"Stereo Cards, L/R Pairs & Photos" = "ステレオカード・L/Rペア・写真";
+"Stereo Cards, L/R Pairs & Photos" = "カード・L/Rペア・MPO";
 "AI Alignment & 3D" = "AI 整準・3D 変換";
 "7-DoF Rectify & AI Depth" = "7自由度整準・AI 深度推定";
 "Restore & Card Mount" = "退色復元・台紙設定";
@@ -755,7 +755,7 @@
 
 "Select a working folder containing stereo cards, L/R pairs, or 3D photos." = "ステレオカード・L/R ペア・3D 写真を含む作業フォルダを選択してください。";
 "AI 7-DoF Alignment" = "AI 7-DoF 整準";
-"Rectify, Window & Single-Eye Salvage" = "幾何整準・窓最適化・片眼救済";
+"Rectify, Window & Single-Eye Salvage" = "7-DoF整準・片眼救済";
 
 /* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
 "Unsupported Video Title" = "動画ファイルは 2DtoStereo をご利用ください";
