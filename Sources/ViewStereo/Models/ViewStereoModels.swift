@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import Combine
 import CoreGraphics
 import ImageIO
@@ -42,9 +41,8 @@ final class ViewStereoViewModel: ObservableObject {
     struct OriginalSourceIdentity: Equatable, Sendable {
         let leftURL: URL
         let rightURL: URL?
-        let isVideo: Bool
 
-        init(leftURL: URL, rightURL: URL?, isVideo: Bool) {
+        init(leftURL: URL, rightURL: URL?) {
             let stdLeft = leftURL.standardizedFileURL
             self.leftURL = stdLeft
             if let r = rightURL {
@@ -53,13 +51,15 @@ final class ViewStereoViewModel: ObservableObject {
             } else {
                 self.rightURL = nil
             }
-            self.isVideo = isVideo
         }
     }
 
-    typealias OriginalSourceLoader = @Sendable (_ left: URL, _ right: URL?, _ isVideo: Bool) async -> (NSImage?, String)?
-    /// テスト差し替え用フック（nil の場合は通常の StereoImageIO / AVAssetImageGenerator デコードを使用）
+    typealias OriginalSourceLoader = @Sendable (_ left: URL, _ right: URL?) async -> (NSImage?, String)?
+    /// テスト差し替え用フック（nil の場合は通常の StereoImageIO デコードを使用）
     var originalSourceLoaderOverride: OriginalSourceLoader? = nil
+
+    /// 動画ファイルがドロップされた際に兄弟アプリ 2DtoStereo へ案内するためのアラートメッセージ
+    @Published var unsupportedVideoAlertMessage: String? = nil
 
     var browserViewMode: WorkspaceBrowserViewMode {
         get { browserStore.viewMode }
@@ -130,9 +130,9 @@ final class ViewStereoViewModel: ObservableObject {
 
     // MARK: - 上部バー表示・ファイルメニュー有効条件（単一真実ソース）
 
-    /// 上部 2 段目モードバーを表示すべきか（フォルダ未選択かつ画像・動画未ロードの初期状態では非表示）
+    /// 上部 2 段目モードバーを表示すべきか（フォルダ未選択かつ画像未ロードの初期状態では非表示）
     var shouldShowTopWorkspaceModeBar: Bool {
-        hasWorkspaceFolder || hasLoadedImages || isVideoLoaded || leftURL != nil || isProcessing || isBatchRunning
+        hasWorkspaceFolder || hasLoadedImages || leftURL != nil || isProcessing || isBatchRunning
     }
 
     /// キャンバス上部ストリップ（表示方式・前後ナビ等）を表示すべきか
@@ -161,7 +161,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var canStartNewSessionFromMenu: Bool {
-        (hasLoadedImages || isVideoLoaded || batchCompletionSummary != nil || hasWorkspaceFolder) && !isProcessing && !isBatchRunning
+        (hasLoadedImages || batchCompletionSummary != nil || hasWorkspaceFolder) && !isProcessing && !isBatchRunning
     }
 
     var canRunBatchExportFromMenu: Bool {
@@ -189,7 +189,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var canSendToStudioFromMenu: Bool {
-        hasLoadedImages && !isVideoLoaded && !isProcessing && !isBatchRunning
+        hasLoadedImages && !isProcessing && !isBatchRunning
     }
 
     var fileMenuBatchExportTitle: String {
@@ -209,15 +209,9 @@ final class ViewStereoViewModel: ObservableObject {
     /// Stereo 復元パイプラインで直近に選択されていた作業プリセット（2D→3D 往復時も維持）
     private var lastSelectedRestoreTaskPreset: StereoRestoreTaskType = StudioModePersistence.load().lastRestoreTaskPreset
 
-    /// 現在表示・選択中アイテムが動画かどうか（実効パイプライン解決の入力）
-    @Published private(set) var isCurrentItemVideo: Bool = false
-
-    /// 現在アイテムに対する実効パイプライン（ワークスペース既定モードとは明確に分離し、動画閲覧後の残留を防止）
+    /// 現在アイテムに対する実効パイプライン
     var effectiveItemPipelineMode: StudioPipelineMode {
-        if isVideoLoaded || isCurrentItemVideo {
-            return .monocular2DTo3D
-        }
-        return workspaceDefaultPipelineMode
+        workspaceDefaultPipelineMode
     }
 
     /// 現在アイテムを StereoMediaIngestor 等へ渡す際の入力解釈（実効パイプラインから一意に導出）
@@ -242,7 +236,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 現在アイテムの実効パイプラインで Workbench サーフェスへ遷移可能か
     var canEnterWorkbench: Bool {
-        effectiveItemPipelineMode.isStereoRestore && !isVideoLoaded && !isCurrentItemVideo
+        effectiveItemPipelineMode.isStereoRestore
     }
 
     /// 後方互換ブリッジ：ワークスペース既定モード（明示的遷移メソッド `switchPipelineMode` へ委譲）
@@ -295,16 +289,11 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var lastDepthEngineLabel: String = ""
     @Published var lastDepthInferenceMs: Double = 0.0
     private var lastRequestedDepthEngine: StudioDepthEngine? = nil
-    private var lastRequestedVideoDepthEngine: StudioDepthEngine? = nil
 
     /// 選択中の優先 AI Depth Engine が現在推論済みエンジンと異なるか（2D→3D 再推論ボタンの Pending 強調用）
     var hasPendingDepthEngineChange: Bool {
         guard effectiveItemPipelineMode.isMonocular2DTo3D else { return false }
         let preferred = ViewStereoSettings.shared.preferredDepthEngine
-        if isVideoLoaded {
-            guard let applied = lastRequestedVideoDepthEngine else { return false }
-            return applied != preferred
-        }
         guard hasLoadedImages, isAligned, let applied = lastRequestedDepthEngine else { return false }
         return applied != preferred
     }
@@ -355,40 +344,6 @@ final class ViewStereoViewModel: ObservableObject {
             }
         }
     }
-
-    // MARK: - 動画 2D→3D 変換状態
-    @Published var isVideoLoaded: Bool = false
-    @Published var currentVideoURL: URL? = nil
-    @Published var videoMetadata: VideoClipMetadata? = nil
-    @Published var videoCurrentTimeSeconds: Double = 0.0
-    @Published var isVideoPlaying: Bool = false
-    @Published var videoExportFormat: StereoVideoExportFormat = .spatialVideo {
-        didSet {
-            UserDefaults.standard.set(videoExportFormat.rawValue, forKey: "VS.videoExportFormat")
-            if !isSyncingLayoutAndMode, let mode = videoExportFormat.correspondingDisplayMode {
-                isSyncingLayoutAndMode = true
-                if displayMode != mode {
-                    displayMode = mode
-                }
-                if !isVideoLoaded, let layout = mode.correspondingExportLayout, exportLayout != layout {
-                    exportLayout = layout
-                }
-                isSyncingLayoutAndMode = false
-            }
-        }
-    }
-    @Published var videoTemporalSmoothing: Double = UserDefaults.standard.object(forKey: "VS.videoTemporalSmoothing") as? Double ?? 0.85 {
-        didSet { UserDefaults.standard.set(videoTemporalSmoothing, forKey: "VS.videoTemporalSmoothing") }
-    }
-    @Published var videoLockDepthRange: Bool = false
-    @Published var videoAutoCutDetection: Bool = true
-    @Published var videoInputStereoSource: VideoInputStereoSource = .full2D
-    @Published var videoPreserveHDR: Bool = true
-    @Published var isExportingVideo: Bool = false
-    @Published var videoExportProgress: Double = 0.0
-    @Published var videoExportStatusText: String = ""
-    @Published var videoActiveEngineLabel: String = ""
-    let videoPlaybackCoordinator: StereoVideoPlaybackCoordinator
 
     // バックアップ用（元ペアに戻せるように保存）
     private var originalTrueStereoAlignedL: [UInt8]? = nil
@@ -444,26 +399,12 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     private var isSyncingLayoutAndMode = false
-    /// 動画ロード時に `.stereoviewCard` から `.sbs` へ自動フォールバックした際の元表示方式（静止画復帰時に復元し永続設定を汚さない）
-    private var displayModeBeforeVideoFallback: StereoDisplayMode? = nil
     @Published var displayMode: StereoDisplayMode = .stereoviewCard {
         didSet {
             if !isSyncingLayoutAndMode {
                 isSyncingLayoutAndMode = true
-                if isVideoLoaded {
-                    // 動画編集中に手動で表示方式を切り替えた場合は静止画の exportLayout を上書きしない
-                    let vfmt = displayMode.correspondingVideoExportFormat
-                    if videoExportFormat != vfmt {
-                        videoExportFormat = vfmt
-                    }
-                } else {
-                    if let layout = displayMode.correspondingExportLayout, exportLayout != layout {
-                        exportLayout = layout
-                    }
-                    let vfmt = displayMode.correspondingVideoExportFormat
-                    if videoExportFormat != vfmt {
-                        videoExportFormat = vfmt
-                    }
+                if let layout = displayMode.correspondingExportLayout, exportLayout != layout {
+                    exportLayout = layout
                 }
                 isSyncingLayoutAndMode = false
             }
@@ -1088,7 +1029,7 @@ final class ViewStereoViewModel: ObservableObject {
             return
         }
         let items = browserStore.allFlattenedItems()
-        let imageItems = items.filter { !$0.isVideo }
+        let imageItems = items
         guard !imageItems.isEmpty else { return }
 
         isRunningInitialVerification = true
@@ -1257,7 +1198,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
     func effectiveRemoveRedStamp(ignorePreviewToggle: Bool = false) -> Bool {
-        if isVideoLoaded || !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
+        if !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
             return false
         }
         return removeRedStamp
@@ -1454,9 +1395,8 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// アプリ起動時の初期状態（ランディング画面）へリセットする
     func resetToInitialState() {
-        guard !isProcessing && !isBatchRunning && !isExportingVideo else { return }
+        guard !isProcessing && !isBatchRunning else { return }
         clearRecipeUndoHistory()
-        clearVideoState()
         if surfaceMode != .library {
             surfaceMode = .library
         }
@@ -1562,7 +1502,6 @@ final class ViewStereoViewModel: ObservableObject {
         displayImage = nil
         clearOriginalSourcePreview()
         hasPreparedEditPipelineForCurrentItem = false
-        isCurrentItemVideo = false
     }
 
     // ステレオウィンドウ設定（px単位）
@@ -1596,10 +1535,6 @@ final class ViewStereoViewModel: ObservableObject {
                 isSyncingLayoutAndMode = true
                 if displayMode != mode {
                     displayMode = mode
-                }
-                let vfmt = mode.correspondingVideoExportFormat
-                if videoExportFormat != vfmt {
-                    videoExportFormat = vfmt
                 }
                 isSyncingLayoutAndMode = false
             }
@@ -1742,11 +1677,11 @@ final class ViewStereoViewModel: ObservableObject {
     private var slideshowCancellables = Set<AnyCancellable>()
 
     var canStartSlideshow: Bool {
-        guard !isBatchRunning && !isProcessing && !isExportingVideo else { return false }
-        if !browserStore.allVisibleItems().filter({ !$0.isVideo }).isEmpty {
+        guard !isBatchRunning && !isProcessing else { return false }
+        if !browserStore.allVisibleItems().isEmpty {
             return true
         }
-        return leftURL != nil && !isVideoLoaded
+        return leftURL != nil
     }
 
     func startSlideshow(
@@ -1763,12 +1698,12 @@ final class ViewStereoViewModel: ObservableObject {
         )
     }
 
-    /// 複数選択時に静止画が 1 枚以上含まれていれば `.selectedOnly`、動画のみ選択時は `.allInWorkspace` へフォールバックする
+    /// 複数選択時に静止画が 1 枚以上含まれていれば `.selectedOnly`、それ以外は `.allInWorkspace` へフォールバックする
     func preferredSlideshowScopeForCurrentSelection() -> SlideshowScope {
         guard browserStore.selectedNodeIDs.count > 1 else {
             return .allInWorkspace
         }
-        let hasSelectedStill = browserStore.resolveBatchItems().contains { !$0.isVideo }
+        let hasSelectedStill = !browserStore.resolveBatchItems().isEmpty
         return hasSelectedStill ? .selectedOnly : .allInWorkspace
     }
 
@@ -1808,8 +1743,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    init(videoPlaybackCoordinator: StereoVideoPlaybackCoordinator? = nil) {
-        self.videoPlaybackCoordinator = videoPlaybackCoordinator ?? StereoVideoPlaybackCoordinator()
+    init() {
         self.metalRenderer = try? MetalWarpRenderer()
         let ud = UserDefaults.standard
         if ud.object(forKey: "VS.autoAlignOnLoad") != nil {
@@ -1871,11 +1805,6 @@ final class ViewStereoViewModel: ObservableObject {
             if let mode = self.exportLayout.correspondingDisplayMode {
                 self.displayMode = mode
             }
-        }
-        if let vfmt = ud.string(forKey: "VS.videoExportFormat"), let fmt = StereoVideoExportFormat(rawValue: vfmt), fmt.correspondingDisplayMode == nil {
-            self.videoExportFormat = fmt
-        } else {
-            self.videoExportFormat = self.displayMode.correspondingVideoExportFormat
         }
         self.isSyncingLayoutAndMode = false
         if let eif = ud.string(forKey: "VS.exportImageFormat"), let imgFmt = StereoExportImageFormat(rawValue: eif) {
@@ -1956,13 +1885,12 @@ final class ViewStereoViewModel: ObservableObject {
             .sink { [weak self] _ in
                 guard let self,
                       !self.isBatchRunning,
-                      !self.isExportingVideo,
                       let item = self.browserStore.selectedSingleFileItem() else {
                     return
                 }
-                let itemIdentity = OriginalSourceIdentity(leftURL: item.leftURL, rightURL: item.rightURL, isVideo: item.isVideo)
+                let itemIdentity = OriginalSourceIdentity(leftURL: item.leftURL, rightURL: item.rightURL)
                 let currentIdentity: OriginalSourceIdentity? = self.leftURL.map {
-                    OriginalSourceIdentity(leftURL: $0, rightURL: self.rightURL, isVideo: self.isVideoLoaded || self.isCurrentItemVideo)
+                    OriginalSourceIdentity(leftURL: $0, rightURL: self.rightURL)
                 }
                 if self.interactionMode == .library {
                     if currentIdentity == itemIdentity,
@@ -1971,7 +1899,7 @@ final class ViewStereoViewModel: ObservableObject {
                         return
                     }
                 } else if (currentIdentity == itemIdentity &&
-                    (self.hasLoadedImages || self.isVideoLoaded || self.isProcessing)) ||
+                    (self.hasLoadedImages || self.isProcessing)) ||
                    (self.workspaceActiveItemID == item.id && self.isProcessing) {
                     return
                 }
@@ -1979,7 +1907,7 @@ final class ViewStereoViewModel: ObservableObject {
                 self.browserSelectionPreviewTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     guard !Task.isCancelled, let self else { return }
-                    guard !self.isBatchRunning, !self.isExportingVideo else { return }
+                    guard !self.isBatchRunning else { return }
                     self.openBrowserItem(item)
                 }
             }
@@ -1990,9 +1918,7 @@ final class ViewStereoViewModel: ObservableObject {
             .sink { [weak self] _ in
                 guard let self,
                       !self.isBatchRunning,
-                      !self.isExportingVideo,
-                      !self.hasLoadedImages,
-                      !self.isVideoLoaded else {
+                      !self.hasLoadedImages else {
                     return
                 }
                 if let item = self.browserStore.selectedSingleFileItem() {
@@ -2028,7 +1954,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     var hasLoadedImages: Bool {
-        (rawLeftRGB != nil && rawRightRGB != nil) || (isVideoLoaded && alignedLeftRGB != nil && alignedRightRGB != nil)
+        rawLeftRGB != nil && rawRightRGB != nil
     }
 
     var activeLeftRGB: [UInt8]? { alignedLeftRGB ?? rawLeftRGB }
@@ -2049,7 +1975,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     func openImagesPanel() {
         let panel = NSOpenPanel()
-        var types: [UTType] = [.jpeg, .png, .tiff, .bmp, .heic, .webP, .rawImage, .mpeg4Movie, .quickTimeMovie, .movie]
+        var types: [UTType] = [.jpeg, .png, .tiff, .bmp, .heic, .webP, .rawImage]
         for ext in ["mpo", "avif", "heif", "jxl"] {
             if let t = UTType(filenameExtension: ext) {
                 types.append(t)
@@ -2206,17 +2132,17 @@ final class ViewStereoViewModel: ObservableObject {
             return
         }
 
-        // 4. 単一動画（親フォルダを勝手に展開せず即座に 2D→3D 編集へ直行）
-        if let videoURL = urls.first(where: { WorkspaceScanner.supportedVideoExtensions.contains($0.pathExtension.lowercased()) }),
-           urls.count == 1 {
-            prepareStandaloneSingleMediaSessionIfNeeded(for: videoURL)
-            enterEditorSurfaceForDirectSingleMedia()
-            loadVideo(url: videoURL)
-            return
+        // 4. 動画ファイル（ViewStereo は静止画ステレオ専用：兄弟アプリ 2DtoStereo を案内）
+        let videoURLs = urls.filter { WorkspaceScanner.isUnsupportedVideoFile($0) }
+        if !videoURLs.isEmpty {
+            let notice = String(localized: "Unsupported Video 2DtoStereo Message")
+            unsupportedVideoAlertMessage = notice
+            statusMessage = notice
         }
 
         // 5. 画像ファイル（複数 / ペア / 単一 / View-Master リール）
         let filtered = urls.filter { Self.supportedImageExtensions.contains($0.pathExtension.lowercased()) }
+        guard !filtered.isEmpty else { return }
         let vmCacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
         let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
 
@@ -2233,7 +2159,7 @@ final class ViewStereoViewModel: ObservableObject {
             } else {
                 syncWorkspaceRootIfNeeded(for: filtered[0])
                 if interactionMode == .library {
-                    loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1], isVideo: false)
+                    loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1])
                 } else {
                     loadSeparateImages(left: filtered[0], right: filtered[1])
                 }
@@ -2285,7 +2211,6 @@ final class ViewStereoViewModel: ObservableObject {
         if hasUnsavedFolderSettings {
             saveWorkspaceFolderSettings(silent: true)
         }
-        clearVideoState()
         imageLoadGeneration += 1
         let gen = imageLoadGeneration
 
@@ -2308,7 +2233,7 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceItemStatuses[url.path] = .processing
         leftURL = url
         rightURL = url
-        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil, isVideo: false))
+        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil))
         isAligned = false
         lastRequestedDepthEngine = nil
         windowShiftX = 0
@@ -2324,7 +2249,6 @@ final class ViewStereoViewModel: ObservableObject {
         let pendingMaskOverride = pendingRestoredMaskGuideOverride
         let activeDewarpForLoad = cardDewarpParams.normalizedForPersistence
         isSingleSBSInput = true
-        isCurrentItemVideo = false
         hasPreparedEditPipelineForCurrentItem = true
         isProcessing = true
         let cardMode = stereoCardMode
@@ -2624,7 +2548,6 @@ final class ViewStereoViewModel: ObservableObject {
         if hasUnsavedFolderSettings {
             saveWorkspaceFolderSettings(silent: true)
         }
-        clearVideoState()
         imageLoadGeneration += 1
         let gen = imageLoadGeneration
 
@@ -2647,7 +2570,7 @@ final class ViewStereoViewModel: ObservableObject {
         workspaceItemStatuses[activeID] = .processing
         leftURL = left
         rightURL = right
-        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: false))
+        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: left, rightURL: right))
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
@@ -2661,7 +2584,6 @@ final class ViewStereoViewModel: ObservableObject {
         currentMaskGuideOverride = nil
         pendingRestoredMaskGuideOverride = nil
         isSingleSBSInput = false
-        isCurrentItemVideo = false
         hasPreparedEditPipelineForCurrentItem = true
         isProcessing = true
         statusMessage = "Loading L/R images..."
@@ -2778,7 +2700,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func toggleNegativeInvert() {
-        guard !isProcessing && !isVideoLoaded else { return }
+        guard !isProcessing else { return }
         pushRecipeUndoSnapshot(actionName: String(localized: "Invert Negative"))
         isNegativeInverted.toggle()
         renderDisplayPreview()
@@ -3737,390 +3659,6 @@ final class ViewStereoViewModel: ObservableObject {
         renderDisplayPreview()
     }
 
-    // MARK: - Video 2D-to-3D Pipeline (Phase 1 MVP)
-
-    /// 動画関連の状態・再生タスク・Stateful セッションをクリーンリセットする
-    func clearVideoState() {
-        videoPlaybackCoordinator.teardownSession(
-            releaseModel: ViewStereoSettings.shared.releaseAIModelsAfterGeneration
-        )
-        isVideoPlaying = false
-        isExportingVideo = false
-        videoExportProgress = 0.0
-        videoExportStatusText = ""
-        videoActiveEngineLabel = ""
-        lastRequestedVideoDepthEngine = nil
-        isVideoLoaded = false
-        isCurrentItemVideo = false
-        currentVideoURL = nil
-        videoMetadata = nil
-        videoCurrentTimeSeconds = 0.0
-        videoInputStereoSource = .full2D
-        if let savedDisplayMode = displayModeBeforeVideoFallback {
-            displayModeBeforeVideoFallback = nil
-            if displayMode != savedDisplayMode {
-                isSyncingLayoutAndMode = true
-                displayMode = savedDisplayMode
-                isSyncingLayoutAndMode = false
-            }
-        }
-    }
-
-    /// 動画ファイルを読み込み、タイムラインプレビュー用 Stateful セッションを開始する
-    func loadVideo(url: URL) {
-        currentImageLoadTask?.cancel()
-        if surfaceMode == .workbench {
-            if let session = activeWorkbenchSession, session.isDirty {
-                session.saveCurrentChangesToQueue(applyToMainVM: false)
-            }
-            surfaceMode = .editor
-        }
-        clearVideoState()
-        imageLoadGeneration += 1
-
-        isBatchQueueActive = false
-        batchCompletionSummary = nil
-        hasPreservedArch = false
-        salvageAdvisory = nil
-        isStereoMismatchSuspected = false
-        isPseudoscopicSuspected = false
-        stereoQualityWarning = nil
-        isSwapped = false
-        isNegativeInverted = false
-        stereoReconstructionMode = .trueStereo
-        clearStaticImageBuffers()
-        lastMatches = []
-        lastRectResult = nil
-        lastCommonPolygon = []
-        lastRawSaliencyMap = nil
-
-        workspaceActiveItemID = url.path
-        workspaceItemStatuses[url.path] = .processing
-        leftURL = url
-        rightURL = url
-        invalidateOriginalSourcePreviewIfNeeded(for: OriginalSourceIdentity(leftURL: url, rightURL: nil, isVideo: true))
-        isAligned = false
-        windowShiftX = 0
-        autoOptimalShiftX = 0
-        clearRecipeUndoHistory()
-        applySidecarIfPresent(for: url)
-        // 動画はネガ反転非対応（書き出し未配線のためプレビューとの乖離を防止）
-        isNegativeInverted = false
-        isSingleSBSInput = true
-        isVideoLoaded = true
-        isCurrentItemVideo = true
-        hasPreparedEditPipelineForCurrentItem = true
-        currentVideoURL = url
-        // 動画ロード時に StereoView 台紙表示が選ばれていた場合のみ一時的に SBS へ自動フォールバック（静止画の永続設定は不変）
-        if displayMode == .stereoviewCard {
-            displayModeBeforeVideoFallback = .stereoviewCard
-            isSyncingLayoutAndMode = true
-            displayMode = .sbs
-            isSyncingLayoutAndMode = false
-        }
-        isProcessing = true
-        statusMessage = String(localized: "Loading video metadata...")
-
-        let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
-        lastRequestedVideoDepthEngine = preferredEngine
-        let releaseOnCancel = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
-        videoPlaybackCoordinator.startLoadVideo(
-            url: url,
-            preferredEngine: preferredEngine,
-            releaseModelOnCancel: releaseOnCancel
-        ) { [weak self] event in
-            guard let self, self.currentVideoURL == url else { return }
-            switch event {
-            case .failed:
-                self.isProcessing = false
-                self.clearVideoState()
-                self.workspaceItemStatuses[url.path] = .failed(String(localized: "Failed to load video."))
-                self.statusMessage = String(localized: "Failed to load video.")
-            case .ready(_, let meta, let activeEngineName):
-                self.videoMetadata = meta
-                self.imageWidth = meta.naturalWidth
-                self.imageHeight = meta.naturalHeight
-                self.croppedWidth = meta.naturalWidth
-                self.croppedHeight = meta.naturalHeight
-                self.videoActiveEngineLabel = activeEngineName
-                self.stereoReconstructionMode = .fullFrame2DDepth
-                self.isWindowSectionExpanded = true
-                self.isProcessing = false
-                self.workspaceItemStatuses[url.path] = .completed
-                self.seekVideoAndRender(to: 0.0, resetSession: true)
-            }
-        }
-    }
-
-    /// 指定秒数のフレームをデコードして 2D→3D プレビューを更新する
-    /// - 再生中 (`isPlaybackFrame == true`) は 720p 上限でフレームスキップ許容、停止／シーク確定時は 1280p ＋プログレッシブウォームアップ更新
-    func seekVideoAndRender(
-        to seconds: Double,
-        resetSession: Bool = false,
-        isPlaybackFrame: Bool = false,
-        progressiveWarmup: Bool = false
-    ) {
-        guard isVideoLoaded, let url = currentVideoURL, let meta = videoMetadata else { return }
-        let clampedTime = max(0.0, min(meta.durationSeconds, seconds))
-        videoCurrentTimeSeconds = clampedTime
-
-        let request = StereoVideoPlaybackCoordinator.SeekRequest(
-            url: url,
-            metadata: meta,
-            seconds: clampedTime,
-            resetSession: resetSession,
-            isPlaybackFrame: isPlaybackFrame,
-            progressiveWarmup: progressiveWarmup,
-            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine,
-            targetDisparityPercent: virtualDepthBasePercent,
-            depthGamma: depthGamma,
-            temporalSmoothing: videoTemporalSmoothing,
-            lockDepthRange: videoLockDepthRange,
-            autoCutDetection: videoAutoCutDetection,
-            inputSource: videoInputStereoSource
-        )
-        videoPlaybackCoordinator.seekAndRender(request: request) { [weak self] frame in
-            self?.applyVideoPreviewResult(frame)
-        }
-    }
-
-    private func applyVideoPreviewResult(_ frame: StereoVideoPlaybackCoordinator.RenderedFrameResult) {
-        guard frame.generation == videoPlaybackCoordinator.generation,
-              currentVideoURL == frame.sourceURL,
-              isVideoLoaded else { return }
-
-        cachedBaseSideRGB = frame.baseRGB
-        cachedBaseW = frame.width
-        cachedBaseH = frame.height
-        cachedDisparityMap = frame.disparityMap
-        cachedDepthW = frame.depthW
-        cachedDepthH = frame.depthH
-
-        alignedLeftRGB = frame.leftRGB
-        alignedRightRGB = frame.rightRGB
-        croppedWidth = frame.width
-        croppedHeight = frame.height
-        previewAlignedLeftRGB = frame.leftRGB
-        previewAlignedRightRGB = frame.rightRGB
-        previewCroppedWidth = frame.width
-        previewCroppedHeight = frame.height
-        rectifiedPreviewLeftRGB = frame.leftRGB
-        rectifiedPreviewRightRGB = frame.rightRGB
-        rectifiedPreviewWidth = frame.width
-        rectifiedPreviewHeight = frame.height
-
-        isAligned = true
-        windowShiftX = 0.0
-        autoOptimalShiftX = 0.0
-        lastDisparitySamples = frame.disparitySamples
-        maxDisparityPercent = frame.maxDisparityPercent
-        nearParallaxPercent = frame.nearParallaxPercent
-        farParallaxPercent = frame.farParallaxPercent
-        videoActiveEngineLabel = frame.engineName
-        statusMessage = String(
-            format: String(localized: "Video Frame %.2fs | %dx%d | %@"),
-            frame.actualSeconds,
-            frame.naturalWidth,
-            frame.naturalHeight,
-            frame.engineName
-        )
-        renderDisplayPreview()
-    }
-
-    /// 1 フレーム前後にステップ移動する
-    func stepVideoFrame(deltaFrames: Int) {
-        guard isVideoLoaded, let meta = videoMetadata else { return }
-        if isVideoPlaying { toggleVideoPlayback() }
-        let stepSec = 1.0 / max(1.0, meta.nominalFPS)
-        seekVideoAndRender(to: videoCurrentTimeSeconds + Double(deltaFrames) * stepSec, resetSession: deltaFrames < 0, isPlaybackFrame: false, progressiveWarmup: deltaFrames < 0)
-    }
-
-    /// 動画プレビューの再生／一時停止をトグルする（再生中は 720p・フレームスキップ許容で MLState を継続、停止時に 1280p 再描画）
-    func toggleVideoPlayback() {
-        guard isVideoLoaded, let meta = videoMetadata else { return }
-        if isVideoPlaying {
-            videoPlaybackCoordinator.stopPlayback()
-            isVideoPlaying = false
-            seekVideoAndRender(to: videoCurrentTimeSeconds, resetSession: false, isPlaybackFrame: false, progressiveWarmup: false)
-            return
-        }
-
-        let restartFromZero = videoCurrentTimeSeconds >= max(0.0, meta.durationSeconds - 0.05)
-        if restartFromZero {
-            videoCurrentTimeSeconds = 0.0
-        }
-        isVideoPlaying = true
-        videoPlaybackCoordinator.startPlayback(
-            durationSeconds: meta.durationSeconds,
-            nominalFPS: meta.nominalFPS,
-            resetTemporalStateIfNeeded: restartFromZero,
-            currentTimeProvider: { [weak self] in
-                self?.videoCurrentTimeSeconds ?? 0.0
-            },
-            onAdvanceToTime: { [weak self] nextT in
-                self?.seekVideoAndRender(to: nextT, resetSession: false, isPlaybackFrame: true, progressiveWarmup: false)
-            },
-            onPlaybackEnded: { [weak self] in
-                self?.isVideoPlaying = false
-            }
-        )
-    }
-
-    /// 優先エンジン切り替え後に動画セッションを再初期化して現在フレームを再推論する
-    func refreshVideoEngineAndReprocess() {
-        guard isVideoLoaded else { return }
-        let preferredEngine = ViewStereoSettings.shared.preferredDepthEngine
-        lastRequestedVideoDepthEngine = preferredEngine
-        videoActiveEngineLabel = videoPlaybackCoordinator.refreshEngine(
-            preferredEngine: preferredEngine
-        )
-        seekVideoAndRender(to: videoCurrentTimeSeconds, resetSession: true)
-    }
-
-    /// 動画 2D→3D フル書き出し（Spatial Video MV-HEVC / Full SBS / Half SBS / Anaglyph）
-    func exportVideo(
-        toQuickOutput: Bool,
-        outputURLOverride: URL? = nil,
-        onDeliveryComplete: ((Result<URL, Error>) -> Void)? = nil
-    ) {
-        guard isVideoLoaded, let sourceURL = currentVideoURL, let meta = videoMetadata, !isExportingVideo else {
-            onDeliveryComplete?(.failure(CancellationError()))
-            return
-        }
-        if isVideoPlaying { toggleVideoPlayback() }
-
-        let format = videoExportFormat
-        let baseName = sourceURL.deletingPathExtension().lastPathComponent
-        let defaultFilename = "\(baseName)\(format.suffix).\(format.fileExtension)"
-
-        let targetURL: URL
-        if let overrideURL = outputURLOverride {
-            targetURL = overrideURL
-        } else if toQuickOutput && !shouldFallbackQuickExportToSavePanel {
-            let outDir = batchOutputFolder
-                ?? workspaceRootFolder?.appendingPathComponent("ViewStereo_Output", isDirectory: true)
-                ?? sourceURL.deletingLastPathComponent().appendingPathComponent("ViewStereo_Output", isDirectory: true)
-            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            targetURL = outDir.appendingPathComponent(defaultFilename)
-        } else {
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = defaultFilename
-            panel.allowedContentTypes = format == .spatialVideo ? [.quickTimeMovie] : [.mpeg4Movie]
-            panel.canCreateDirectories = true
-            guard panel.runModal() == .OK, let url = panel.url else {
-                onDeliveryComplete?(.failure(CancellationError()))
-                return
-            }
-            targetURL = url
-        }
-
-        // 書き出し前のディスク空き容量事前チェック
-        let estBytes = ViewStereoVideoProcessor.estimateOutputFileSizeBytes(metadata: meta, format: format)
-        let requiredBytes = Int64(Double(estBytes) * 1.2) + 200_000_000
-        if let avail = ViewStereoVideoProcessor.availableDiskSpaceBytes(at: targetURL), avail < requiredBytes {
-            let fmt = ByteCountFormatter()
-            fmt.countStyle = .file
-            let estStr = fmt.string(fromByteCount: estBytes)
-            let availStr = fmt.string(fromByteCount: avail)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = String(localized: "Low Disk Space Warning")
-            alert.informativeText = String(format: String(localized: "Estimated video size is ~%@, but only %@ is available on the destination drive. Continue anyway?"), estStr, availStr)
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            alert.addButton(withTitle: String(localized: "Continue Anyway"))
-            if alert.runModal() == .alertFirstButtonReturn {
-                return
-            }
-        }
-
-        isExportingVideo = true
-        videoExportProgress = 0.0
-        videoExportStatusText = String(localized: "Preparing video export...")
-
-        let request = StereoVideoPlaybackCoordinator.ExportRequest(
-            sourceURL: sourceURL,
-            outputURL: targetURL,
-            metadata: meta,
-            format: format,
-            preferredEngine: ViewStereoSettings.shared.preferredDepthEngine,
-            virtualDepthBasePercent: virtualDepthBasePercent,
-            depthGamma: depthGamma,
-            temporalSmoothing: videoTemporalSmoothing,
-            lockDepthRange: videoLockDepthRange,
-            autoCutDetection: videoAutoCutDetection,
-            isSwapped: isSwapped,
-            inputSource: videoInputStereoSource,
-            preserveHDR: videoPreserveHDR,
-            cardConfig: appliedCardMountConfig,
-            toneOptions: makeVintageRestorationOptions(),
-            detailOptions: makeDetailRestorationOptions(),
-            colorOptions: makeColorizationOptions(),
-            releaseAfterExport: ViewStereoSettings.shared.releaseAIModelsAfterGeneration
-        )
-
-        videoPlaybackCoordinator.startExport(request: request) { [weak self] event in
-            guard let self else { return }
-            switch event {
-            case .progress(let prog, let frameIdx, let totalFrames, let fps):
-                self.videoExportProgress = prog
-                self.videoExportStatusText = String(format: "%d / %d frames (%.1f fps)", frameIdx, totalFrames, fps)
-            case .completed(let srcURL, let savedURL, let fmt):
-                self.isExportingVideo = false
-                self.videoExportProgress = 1.0
-                self.videoExportStatusText = ""
-                self.workspaceItemStatuses[srcURL.path] = .aiConverted(fmt.rawValue)
-                self.statusMessage = String(format: String(localized: "Video exported: %@"), savedURL.lastPathComponent)
-                onDeliveryComplete?(.success(savedURL))
-            case .cancelled:
-                self.isExportingVideo = false
-                self.videoExportProgress = 0.0
-                self.videoExportStatusText = ""
-                self.statusMessage = String(localized: "Video export cancelled.")
-                onDeliveryComplete?(.failure(CancellationError()))
-            case .failed(let message):
-                self.isExportingVideo = false
-                self.videoExportProgress = 0.0
-                self.videoExportStatusText = ""
-                self.statusMessage = String(format: String(localized: "Video export failed: %@"), message)
-                let err = NSError(
-                    domain: "ViewStereoVideoExport",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: message]
-                )
-                onDeliveryComplete?(.failure(err))
-            }
-        }
-    }
-
-    /// 動画（Spatial Video MV-HEVC / SBS / Anaglyph）を写真.app 登録・AirDrop 送信用の一時ファイルとして生成する
-    func prepareVideoForDelivery() async throws -> [SpatialDeliveryItem] {
-        guard isVideoLoaded, let sourceURL = currentVideoURL, !isExportingVideo else { return [] }
-        let format = videoExportFormat
-        let baseName = sourceURL.deletingPathExtension().lastPathComponent
-        let tempURL = try SpatialDeliveryService.makeTemporaryDeliveryURL(
-            filename: "\(baseName)\(format.suffix)",
-            ext: format.fileExtension
-        )
-
-        let exportedURL: URL = try await withCheckedThrowingContinuation { continuation in
-            exportVideo(toQuickOutput: false, outputURLOverride: tempURL) { result in
-                switch result {
-                case .success(let url):
-                    continuation.resume(returning: url)
-                case .failure(let err):
-                    try? FileManager.default.removeItem(at: tempURL)
-                    continuation.resume(throwing: err)
-                }
-            }
-        }
-        let kind: SpatialDeliverableKind = (format == .spatialVideo) ? .spatialVideo : .video
-        return [SpatialDeliveryItem(url: exportedURL, kind: kind, isTemporaryFile: true)]
-    }
-
-    func cancelVideoExport() {
-        videoPlaybackCoordinator.cancelExport()
-    }
-
     /// スライダードラッグ中のゼロレイテンシ追従プレビュー（Metal 呼び出しなし・1パス RGBA 合成）
     func updateRealtimeDragPreview() {
         guard isAligned,
@@ -4561,7 +4099,7 @@ final class ViewStereoViewModel: ObservableObject {
     /// 手動ステレオウィンドウ確定時にプレビュー更新＋ViewStereo_Settings.json へ自動保存する
     func commitManualWindowShiftAndSave() {
         applyManualWindowShift()
-        guard hasLoadedImages, !isVideoLoaded, !isProcessing, isAligned else { return }
+        guard hasLoadedImages, !isProcessing, isAligned else { return }
         captureActiveItemSettingsToFolderMap(force: true)
         saveWorkspaceFolderSettings(silent: true)
         if let url = leftURL,
@@ -5033,7 +4571,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 現在開いている画像の調整内容をフォルダ統合設定（ViewStereo_Settings.json）に保存する
     func saveSidecarForCurrentImage(silent: Bool = false) {
-        guard hasLoadedImages, !isVideoLoaded else { return }
+        guard hasLoadedImages else { return }
         captureActiveItemSettingsToFolderMap(force: true)
         saveWorkspaceFolderSettings()
     }
@@ -5242,13 +4780,13 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func pushRecipeUndoSnapshot(_ snap: FolderItemSettings? = nil, actionName: String? = nil) {
-        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
+        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages else { return }
         let target = snap ?? snapshotCurrentItemSettings()
         syncRecipeUndoFlags(from: recipeUndoController.push(target, actionName: actionName))
     }
 
     func beginRecipeSliderUndo(actionName: String? = nil) {
-        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages, !isVideoLoaded else { return }
+        guard !recipeUndoController.isApplyingUndoRedo, hasLoadedImages else { return }
         recipeUndoController.beginSliderTransaction(
             snapshotProvider: { self.snapshotCurrentItemSettings() },
             actionName: actionName
@@ -5256,7 +4794,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func endRecipeSliderUndo() {
-        guard hasLoadedImages, !isVideoLoaded else { return }
+        guard hasLoadedImages else { return }
         if let state = recipeUndoController.endSliderTransaction(currentSnapshot: snapshotCurrentItemSettings()) {
             syncRecipeUndoFlags(from: state)
         }
@@ -5330,7 +4868,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     func captureActiveItemSettingsToFolderMap(force: Bool = false) {
         if !force && isProcessing { return }
-        guard hasLoadedImages, !isVideoLoaded,
+        guard hasLoadedImages,
               let key = currentFolderItemKey() else {
             return
         }
@@ -5485,7 +5023,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     func saveWorkspaceFolderSettings(silent: Bool = false) {
         guard let folder = currentFolderRootURL() else { return }
-        if hasLoadedImages && !isVideoLoaded {
+        if hasLoadedImages {
             captureActiveItemSettingsToFolderMap(force: !silent)
             if !silent {
                 invalidatePreviewCacheForCurrentItem()
@@ -5494,7 +5032,7 @@ final class ViewStereoViewModel: ObservableObject {
         // 中央ライブラリ有効時のサイレント保存で単一アイテムがアクティブな場合は、その1ファイルだけを O(1) 保存する
         if silent,
            ViewStereoLibraryManager.shared.useCentralLibrary,
-           hasLoadedImages, !isVideoLoaded,
+           hasLoadedImages,
            let url = leftURL,
            let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: folder) {
             saveWorkspaceFolderItem(relKey: relKey, in: folder, silent: true)
@@ -5511,7 +5049,7 @@ final class ViewStereoViewModel: ObservableObject {
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
                 syncBrowserReconstructionModes()
                 syncBrowserOCRSearchIndex()
-                if hasLoadedImages && !isVideoLoaded {
+                if hasLoadedImages {
                     currentItemBaselineSettings = snapshotCurrentItemSettings()
                 }
                 statusMessage = String(
@@ -5532,7 +5070,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 現在の修復・整準済み画像を共有ステージング経由で他の StereoStudio アプリへハンドオフする
     func sendToStudioApp(_ target: StudioAppTarget) {
-        guard hasLoadedImages, !isVideoLoaded else { return }
+        guard hasLoadedImages else { return }
         saveSidecarForCurrentImage(silent: true)
 
         // 未インストール時は公式サイトへ案内するクロスセルダイアログを表示
@@ -5608,10 +5146,6 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func exportImage() {
-        if isVideoLoaded {
-            exportVideo(toQuickOutput: false)
-            return
-        }
         guard hasLoadedImages else { return }
         saveSidecarForCurrentImage(silent: true)
         let layout = exportLayout
@@ -5751,10 +5285,6 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 作業フォルダ内の出力先（ViewStereo_Output）へダイアログなしで即座に書き出す
     func quickExportToWorkspaceOutput(outputDirectoryOverride: URL? = nil) {
-        if isVideoLoaded {
-            exportVideo(toQuickOutput: true)
-            return
-        }
         guard hasLoadedImages, !isProcessing, !isBatchRunning else { return }
         let baseDir: URL
         if let overrideDir = outputDirectoryOverride {
@@ -5866,7 +5396,7 @@ final class ViewStereoViewModel: ObservableObject {
     func prepareSelectedLayoutForDelivery() async throws -> [SpatialDeliveryItem] {
         guard !isProcessing, !isBatchRunning else { return [] }
 
-        let selectedItems = resolveSelectedBatchItems().filter { !$0.isVideo }
+        let selectedItems = resolveSelectedBatchItems()
         if selectedItems.count > 1 || (!hasLoadedImages && !selectedItems.isEmpty) {
             let sessionDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("StereoStudioDelivery", isDirectory: true)
@@ -6034,13 +5564,9 @@ final class ViewStereoViewModel: ObservableObject {
         if isBatchRunning || batchTask != nil {
             cancelBatchProcessing()
         }
-        if isVideoLoaded || videoPlaybackCoordinator.hasActiveSession {
-            clearVideoState()
-        }
         leftURL = nil
         rightURL = nil
         workspaceActiveItemID = nil
-        isCurrentItemVideo = false
         hasPreparedEditPipelineForCurrentItem = false
         clearStaticImageBuffers()
         displayImage = nil
@@ -6150,7 +5676,7 @@ final class ViewStereoViewModel: ObservableObject {
                     pairingMode: pairingMode,
                     includeSubfolders: includeSub,
                     customOutputFolder: outFolder
-                ).filter { !$0.isVideo }
+                )
             }.value
             guard self.workspaceRootFolder?.standardizedFileURL == stdFolder else { return }
             for item in allItems {
@@ -6266,9 +5792,9 @@ final class ViewStereoViewModel: ObservableObject {
                     return self.activeInitialVerificationRunID == runID
                         && self.workspaceRootFolder?.standardizedFileURL == stdFolder
                 },
-                shouldPauseForBatchOrVideo: { @MainActor [weak self] in
+                shouldPauseForBatch: { @MainActor [weak self] in
                     guard let self else { return false }
-                    return self.isBatchRunning || self.isExportingVideo
+                    return self.isBatchRunning
                 },
                 shouldPauseForProcessing: { @MainActor [weak self] in
                     guard let self else { return false }
@@ -6413,8 +5939,6 @@ final class ViewStereoViewModel: ObservableObject {
         if reloadCurrentItemIfNeeded,
            oldWorkspaceMode != targetMode.workspaceMode,
            surfaceMode == .editor,
-           !isVideoLoaded,
-           !isCurrentItemVideo,
            hasLoadedImages,
            let url = leftURL,
            !isProcessing,
@@ -6443,10 +5967,9 @@ final class ViewStereoViewModel: ObservableObject {
                 outputFolder: batchOutputFolder
             )
             if let l = leftURL {
-                let isVid = isVideoLoaded || isCurrentItemVideo
-                let expected = OriginalSourceIdentity(leftURL: l, rightURL: rightURL, isVideo: isVid)
+                let expected = OriginalSourceIdentity(leftURL: l, rightURL: rightURL)
                 if originalSourceImage == nil || originalSourceIdentity != expected {
-                    refreshOriginalSourceImageOnly(left: l, right: rightURL, isVideo: isVid)
+                    refreshOriginalSourceImageOnly(left: l, right: rightURL)
                 }
             } else {
                 clearOriginalSourcePreview()
@@ -6469,9 +5992,7 @@ final class ViewStereoViewModel: ObservableObject {
             )
             if !wasWorkbench, let l = leftURL, !isProcessing && !isBatchRunning {
                 if !hasPreparedEditPipelineForCurrentItem || targetWorkspaceModeChanged {
-                    if isCurrentItemVideo || isVideoLoaded {
-                        loadVideo(url: l)
-                    } else if let r = rightURL, r != l {
+                    if let r = rightURL, r != l {
                         pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(l)
                         loadSeparateImages(left: l, right: r)
                     } else {
@@ -6537,7 +6058,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
     }
 
-    func loadOriginalSourceForLibrary(left: URL, right: URL?, isVideo: Bool) {
+    func loadOriginalSourceForLibrary(left: URL, right: URL?) {
         browserSelectionPreviewTask?.cancel()
         browserSelectionPreviewTask = nil
         currentImageLoadTask?.cancel()
@@ -6550,18 +6071,16 @@ final class ViewStereoViewModel: ObservableObject {
                 saveWorkspaceFolderSettings(silent: true)
             }
         }
-        clearVideoState()
         imageLoadGeneration += 1
         let gen = imageLoadGeneration
 
-        let targetIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: isVideo)
+        let targetIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right)
         invalidateOriginalSourcePreviewIfNeeded(for: targetIdentity)
 
         let activeID = (right != nil) ? (left.path + right!.path) : left.path
         workspaceActiveItemID = activeID
         leftURL = left
         rightURL = right
-        isCurrentItemVideo = isVideo
         hasPreparedEditPipelineForCurrentItem = false
         rawLeftRGB = nil
         rawRightRGB = nil
@@ -6577,15 +6096,15 @@ final class ViewStereoViewModel: ObservableObject {
         isAligned = false
         statusMessage = left.lastPathComponent
 
-        refreshOriginalSourceImageOnly(left: left, right: right, isVideo: isVideo, generationOverride: gen)
+        refreshOriginalSourceImageOnly(left: left, right: right, generationOverride: gen)
     }
 
-    func refreshOriginalSourceImageOnly(left: URL, right: URL?, isVideo: Bool, generationOverride: Int? = nil) {
+    func refreshOriginalSourceImageOnly(left: URL, right: URL?, generationOverride: Int? = nil) {
         currentOriginalSourceTask?.cancel()
         originalSourceLoadGeneration += 1
         let origGen = originalSourceLoadGeneration
         let imgGen = generationOverride ?? imageLoadGeneration
-        let expectedIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right, isVideo: isVideo)
+        let expectedIdentity = OriginalSourceIdentity(leftURL: left, rightURL: right)
         if originalSourceIdentity != expectedIdentity {
             originalSourceImage = nil
             originalSourceInfoText = ""
@@ -6596,21 +6115,10 @@ final class ViewStereoViewModel: ObservableObject {
         let task = Task { [weak self] in
             let result: (NSImage?, String)?
             if let customLoader {
-                result = await customLoader(left, right, isVideo)
+                result = await customLoader(left, right)
             } else {
                 result = await Task.detached(priority: .userInitiated) { () -> (NSImage?, String)? in
                     if Task.isCancelled { return nil }
-                    if isVideo {
-                        let asset = AVURLAsset(url: left)
-                        let generator = AVAssetImageGenerator(asset: asset)
-                        generator.appliesPreferredTrackTransform = true
-                        generator.maximumSize = CGSize(width: Self.previewMaxDimension, height: Self.previewMaxDimension)
-                        if let cgImg = try? generator.copyCGImage(at: .zero, actualTime: nil) {
-                            let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
-                            return (nsImg, "Video · \(cgImg.width)×\(cgImg.height)")
-                        }
-                        return nil
-                    }
 
                     if let r = right, r != left {
                         guard let (lRGB, lw, lh) = StereoImageIO.loadNormalizedRGB(url: left),
@@ -6645,8 +6153,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
             let currentIdentity = OriginalSourceIdentity(
                 leftURL: currentLeft,
-                rightURL: self.rightURL,
-                isVideo: self.isVideoLoaded || self.isCurrentItemVideo
+                rightURL: self.rightURL
             )
             guard currentIdentity == expectedIdentity else { return }
 
@@ -6667,21 +6174,16 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func openBrowserItem(_ item: StereoBatchItem) {
-        guard !isBatchRunning && !isExportingVideo else { return }
+        guard !isBatchRunning else { return }
         if slideshowController.isActive && slideshowController.isExternalDisplayMode {
             slideshowController.jumpToSlide(matchingItemID: item.id)
         }
         if interactionMode == .library {
-            loadOriginalSourceForLibrary(left: item.leftURL, right: item.rightURL, isVideo: item.isVideo)
+            loadOriginalSourceForLibrary(left: item.leftURL, right: item.rightURL)
             return
         }
         // 未調整（フォルダ設定に未登録）の場合は必ず自動調整状態で表示する
         pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(item.leftURL)
-        if item.isVideo {
-            pendingForceAutoAlignOnLoad = false
-            loadVideo(url: item.leftURL)
-            return
-        }
         if let rURL = item.rightURL {
             loadSeparateImages(left: item.leftURL, right: rURL)
         } else {
@@ -6736,7 +6238,7 @@ final class ViewStereoViewModel: ObservableObject {
         ViewMasterReelProcessor.invalidateMemoryCache(for: reelURL)
         refreshWorkspaceBrowser()
         if interactionMode == .library {
-            loadOriginalSourceForLibrary(left: reelURL, right: nil, isVideo: false)
+            loadOriginalSourceForLibrary(left: reelURL, right: nil)
         } else {
             loadSingleSBSImage(url: reelURL)
         }
@@ -6860,7 +6362,7 @@ final class ViewStereoViewModel: ObservableObject {
 
         refreshWorkspaceBrowser()
         if interactionMode == .library {
-            loadOriginalSourceForLibrary(left: destL, right: destR, isVideo: false)
+            loadOriginalSourceForLibrary(left: destL, right: destR)
         } else {
             loadSeparateImages(left: destL, right: destR)
         }
@@ -6984,7 +6486,7 @@ final class ViewStereoViewModel: ObservableObject {
                 customOutputFolder: outDir
             )
         }
-        let items = rawItems.filter { !$0.isVideo }
+        let items = rawItems
         guard !items.isEmpty else {
             statusMessage = "No stereo images found in \(targetDir.lastPathComponent)."
             return

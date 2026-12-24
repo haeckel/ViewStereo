@@ -463,11 +463,11 @@ private struct BrowserTreeContainerView: View {
                         }
                         return
                     }
-                    let alreadyLoaded = (vm.leftURL == item.leftURL && vm.rightURL == item.rightURL && (vm.hasLoadedImages || vm.isVideoLoaded))
+                    let alreadyLoaded = (vm.leftURL == item.leftURL && vm.rightURL == item.rightURL && vm.hasLoadedImages)
                     if !alreadyLoaded {
                         vm.openBrowserItem(item)
                     }
-                    if !item.isVideo && vm.canEnterWorkbench {
+                    if vm.canEnterWorkbench {
                         vm.onOpenWorkbenchRequested?()
                     }
                 },

@@ -665,7 +665,7 @@ enum StereoBatchProcessor {
     static func runDifferentialInitialVerification(
         config: InitialVerificationConfiguration,
         isFolderStillActive: @escaping @Sendable () async -> Bool,
-        shouldPauseForBatchOrVideo: @escaping @Sendable () async -> Bool,
+        shouldPauseForBatch: @escaping @Sendable () async -> Bool,
         shouldPauseForProcessing: @escaping @Sendable () async -> Bool,
         onEvent: @escaping @Sendable (InitialVerificationEvent) async -> Void
     ) async {
@@ -677,7 +677,7 @@ enum StereoBatchProcessor {
                 pairingMode: config.pairingMode,
                 includeSubfolders: config.includeSubfolders,
                 customOutputFolder: config.customOutputFolder
-            ).filter { !$0.isVideo }
+            )
         }.value
 
         guard !Task.isCancelled, await isFolderStillActive() else { return }
@@ -727,7 +727,7 @@ enum StereoBatchProcessor {
             let fileName = entry.item.leftURL.lastPathComponent
 
             while !Task.isCancelled {
-                let shouldPause = await shouldPauseForBatchOrVideo()
+                let shouldPause = await shouldPauseForBatch()
                 if !shouldPause { break }
                 let pausedText = String(
                     format: String(localized: "Initial Verification Paused (%d/%d)"),

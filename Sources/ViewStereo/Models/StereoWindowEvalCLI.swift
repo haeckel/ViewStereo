@@ -19,7 +19,7 @@ enum StereoWindowEvalCLI {
             pairingMode: .auto,
             includeSubfolders: false,
             customOutputFolder: outputDir
-        ).filter { !$0.isVideo }
+        )
         if let sIdx = arguments.firstIndex(of: "--stems"), sIdx + 1 < arguments.count {
             let filters = arguments[sIdx + 1].split(separator: ",").map { String($0) }
             items = items.filter { item in filters.contains(where: { item.baseName.contains($0) }) }

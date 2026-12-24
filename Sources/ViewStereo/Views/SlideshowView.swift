@@ -577,8 +577,8 @@ struct SlideshowLauncherPopover: View {
     }
 
     var body: some View {
-        let allCount = vm.browserStore.allVisibleItems().filter { !$0.isVideo }.count
-        let selCount = vm.browserStore.resolveBatchItems().filter { !$0.isVideo }.count
+        let allCount = vm.browserStore.allVisibleItems().count
+        let selCount = vm.browserStore.resolveBatchItems().count
         let hasSelection = !vm.browserStore.selectedNodeIDs.isEmpty && selCount > 0
 
         VStack(alignment: .leading, spacing: 12) {

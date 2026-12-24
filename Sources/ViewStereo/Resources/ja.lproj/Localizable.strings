@@ -727,22 +727,22 @@
 "No Recent Folders" = "最近開いたフォルダはありません";
 
 /* UI Polish Step 4 (Welcome Screen, File Menu & Folder Sheet Alignment) */
-"Open Image or Video..." = "画像・動画を開く...";
+"Open Image..." = "画像を開く...";
 "Open Stereo Workbench..." = "Stereo ワークベンチを開く...";
 "Batch Export 2D→3D Menu" = "2D→3D 一括書出";
 "Select a folder for Stereo Restore (mode can be changed below)." = "Stereo復元する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
 "Select a folder for 2D → 3D Conversion (mode can be changed below)." = "2D → 3D 変換する作業フォルダを選択してください（下の処理モードから変更も可能です）。";
 "Open Folder or Media" = "フォルダ・素材を開く";
-"Stereo Restore / 2D Photos & Video" = "Stereo復元 / 2D写真・動画";
+"Stereo Cards, L/R Pairs & Photos" = "ステレオカード・L/Rペア・写真";
 "AI Alignment & 3D" = "AI 整準・3D 変換";
 "7-DoF Rectify & AI Depth" = "7自由度整準・AI 深度推定";
 "Restore & Card Mount" = "退色復元・台紙設定";
 "Tone, Colorize & Archival Card" = "退色補正・AI 彩色・台紙生成";
 "Spatial Media Export" = "空間メディア書き出し";
-"Spatial Photo, Video & 3D Card" = "空間写真・空間ビデオ・3Dカード";
+"Spatial Photo, SBS & 3D Card" = "空間写真・SBS・3Dカード";
 
 /* UI Polish Step 5 (First-Launch Onboarding & Simplified Workflow) */
-"Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "アイコンをクリック、またはフォルダ・画像・動画・.vstereo・.vslib をドロップして開始";
+"Click icon or drop a folder, image, .vstereo, or .vslib anywhere to begin" = "アイコンをクリック、またはフォルダ・画像・.vstereo・.vslib をドロップして開始";
 "Library Tab Short" = "一覧";
 "Edit Tab Short" = "編集";
 "Switch Processing Mode Folder Hint" = "処理モードを切り替え（Stereo復元 ⇄ 2D → 3D · 現在のフォルダ設定に記憶されます）";
@@ -752,3 +752,7 @@
 "Missing CoreML Depth Model Banner" = "高精度 AI モデルを導入すると立体品質が向上します";
 "AI Models Settings Button" = "AI モデル設定…";
 "Choose destination on export" = "書き出し時に保存先を選択";
+
+/* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
+"Unsupported Video Title" = "動画ファイルは 2DtoStereo をご利用ください";
+"Unsupported Video 2DtoStereo Message" = "ViewStereo は静止画ステレオ専用アプリです。2D 動画の 3D 変換は兄弟アプリ「2DtoStereo」をご利用ください。";

@@ -13,14 +13,13 @@ final class SlideshowControllerTests: XCTestCase {
         )
     }
 
-    func testBuildSlidesFiltersVideosAndPreservesActiveIndex() {
+    func testBuildSlidesPreservesOrderAndActiveIndex() {
         let items = [
             makeItem(name: "card_01", ext: "jpg"),
-            makeItem(name: "clip_02", ext: "mp4"),
             makeItem(name: "card_03", ext: "png"),
             makeItem(name: "card_04", ext: "tif")
         ]
-        let activeID = items[2].id
+        let activeID = items[1].id
 
         let built = SlideshowQueueBuilder.buildSlides(
             from: items,
@@ -31,7 +30,6 @@ final class SlideshowControllerTests: XCTestCase {
         XCTAssertEqual(built.slides.count, 3)
         XCTAssertEqual(built.startIndex, 1)
         XCTAssertEqual(built.slides[built.startIndex].batchItemID, activeID)
-        XCTAssertFalse(built.slides.contains(where: { $0.displayName.hasSuffix(".mp4") }))
     }
 
     func testBuildSlidesShuffleKeepsActiveSlideFirst() {

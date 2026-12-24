@@ -117,7 +117,7 @@ final class SlideshowController: ObservableObject {
         )
 
         // フォルダ未選択でも単体画像が開かれていれば1枚で全画面表示する
-        if built.slides.isEmpty, let singleURL = vm.leftURL, !vm.isVideoLoaded {
+        if built.slides.isEmpty, let singleURL = vm.leftURL {
             let singleSlide = SlideshowSlide(
                 id: singleURL.standardizedFileURL.path,
                 leftURL: singleURL,
@@ -144,7 +144,7 @@ final class SlideshowController: ObservableObject {
         isSwappedOverride = false
         isNegativeOverride = false
 
-        unshuffledSlides = sourceItems.filter { !$0.isVideo }.map { SlideshowSlide(item: $0) }
+        unshuffledSlides = sourceItems.map { SlideshowSlide(item: $0) }
         if unshuffledSlides.isEmpty {
             unshuffledSlides = built.slides
         }

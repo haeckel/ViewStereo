@@ -169,7 +169,6 @@ enum SlideshowQueueBuilder {
         randomSeed: UInt64? = nil
     ) -> (slides: [SlideshowSlide], startIndex: Int) {
         let imageSlides = items
-            .filter { !$0.isVideo }
             .map { SlideshowSlide(item: $0) }
 
         guard !imageSlides.isEmpty else {

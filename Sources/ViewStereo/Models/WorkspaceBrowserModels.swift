@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import Combine
 import Foundation
 import ImageIO
@@ -184,26 +183,6 @@ final class WorkspaceThumbnailCache {
         let op = BlockOperation()
         op.addExecutionBlock { [weak self, weak op] in
             guard let op, !op.isCancelled else { return }
-            if WorkspaceScanner.supportedVideoExtensions.contains(url.pathExtension.lowercased()) {
-                let asset = AVURLAsset(url: url)
-                let gen = AVAssetImageGenerator(asset: asset)
-                gen.appliesPreferredTrackTransform = true
-                gen.maximumSize = CGSize(width: bucket, height: bucket)
-                let t = CMTime(seconds: 0.25, preferredTimescale: 600)
-                if let cgThumb = (try? gen.copyCGImage(at: t, actualTime: nil))
-                    ?? (try? gen.copyCGImage(at: .zero, actualTime: nil)) {
-                    let nsImage = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-                    self?.cache.setObject(nsImage, forKey: key)
-                    if !op.isCancelled {
-                        Task { @MainActor in completion(nsImage) }
-                    }
-                    return
-                }
-                if !op.isCancelled {
-                    Task { @MainActor in completion(nil) }
-                }
-                return
-            }
 
             let opts: [CFString: Any] = [
                 kCGImageSourceShouldCache: false
@@ -255,9 +234,14 @@ enum WorkspaceScanner {
         "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw", "raw"
     ]
 
-    static let supportedVideoExtensions: Set<String> = [
-        "mp4", "mov", "m4v"
+    /// 動画ファイル判定用（ViewStereo では読み込まず、ドロップ時に 2DtoStereo へ案内するために使用）
+    static let unsupportedVideoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "avi", "mkv", "webm"
     ]
+
+    static func isUnsupportedVideoFile(_ url: URL) -> Bool {
+        unsupportedVideoExtensions.contains(url.pathExtension.lowercased())
+    }
 
     static func isOutputFolder(_ url: URL, customOutputFolder: URL?) -> Bool {
         let name = url.lastPathComponent
@@ -302,7 +286,6 @@ enum WorkspaceScanner {
         var dirNodes: [WorkspaceBrowserNode] = []
         var reelNodes: [WorkspaceBrowserNode] = []
         var imageFiles: [URL] = []
-        var videoFiles: [URL] = []
         let cacheRoot = ViewStereoLibraryManager.shared.viewMasterCacheRootURL()
         let allowMultiReel = UserDefaults.standard.bool(forKey: "VS.viewMasterMultiReelScan")
         let overridesByName = ViewMasterReelOverrideStore.loadAll(in: dir)
@@ -341,8 +324,6 @@ enum WorkspaceScanner {
                     } else {
                         imageFiles.append(url)
                     }
-                } else if supportedVideoExtensions.contains(ext) {
-                    videoFiles.append(url)
                 }
             }
         }
@@ -361,19 +342,8 @@ enum WorkspaceScanner {
         imageFiles.sort {
             $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
         }
-        videoFiles.sort {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-        }
 
-        let videoItems = videoFiles.map { url in
-            StereoBatchItem(
-                baseName: url.deletingPathExtension().lastPathComponent,
-                displayLabel: url.lastPathComponent,
-                leftURL: url,
-                rightURL: nil
-            )
-        }
-        let batchItems = (pairImageFiles(imageFiles, mode: pairingMode) + videoItems)
+        let batchItems = pairImageFiles(imageFiles, mode: pairingMode)
             .sorted { $0.baseName.localizedStandardCompare($1.baseName) == .orderedAscending }
         let fileNodes = batchItems.map { item in
             WorkspaceBrowserNode(
@@ -1128,9 +1098,9 @@ final class WorkspaceBrowserStore: ObservableObject {
                 for n in eligibleSelected {
                     if n.isReelContainer {
                         for child in n.reelChildren {
-                            if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { c += 1 }
+                            if let item = child.item, seen.insert(item.id).inserted { c += 1 }
                         }
-                    } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
+                    } else if let item = n.item, seen.insert(item.id).inserted {
                         c += 1
                     }
                 }
@@ -1143,8 +1113,8 @@ final class WorkspaceBrowserStore: ObservableObject {
             let key = Self.virtualRootURL.standardizedFileURL.path
             let c = (childrenCache[key] ?? []).reduce(0) { acc, n in
                 if n.isOutputFolder || n.isInsideOutputFolder { return acc }
-                if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
-                return acc + (n.item.map { !$0.isVideo } == true ? 1 : 0)
+                if n.isReelContainer { return acc + n.reelChildren.filter { $0.item != nil }.count }
+                return acc + (n.item != nil ? 1 : 0)
             }
             if selectedBatchCount != c { selectedBatchCount = c }
             return
@@ -1160,8 +1130,8 @@ final class WorkspaceBrowserStore: ObservableObject {
                 if let cached = childrenCache[dir.standardizedFileURL.path] {
                     let c = cached.reduce(0) { acc, n in
                         if n.isOutputFolder || n.isInsideOutputFolder { return acc }
-                        if n.isReelContainer { return acc + n.reelChildren.filter { $0.item?.isVideo == false }.count }
-                        return acc + (!n.isDirectory && n.item.map { !$0.isVideo } == true ? 1 : 0)
+                        if n.isReelContainer { return acc + n.reelChildren.filter { $0.item != nil }.count }
+                        return acc + (!n.isDirectory && n.item != nil ? 1 : 0)
                     }
                     if selectedBatchCount != c { selectedBatchCount = c }
                     return
@@ -1176,9 +1146,9 @@ final class WorkspaceBrowserStore: ObservableObject {
             for n in eligibleSelected where !n.isDirectory {
                 if n.isReelContainer {
                     for child in n.reelChildren {
-                        if let item = child.item, !item.isVideo, seen.insert(item.id).inserted { immediateCount += 1 }
+                        if let item = child.item, seen.insert(item.id).inserted { immediateCount += 1 }
                     }
-                } else if let item = n.item, !item.isVideo, seen.insert(item.id).inserted {
+                } else if let item = n.item, seen.insert(item.id).inserted {
                     immediateCount += 1
                 }
             }
@@ -1200,7 +1170,7 @@ final class WorkspaceBrowserStore: ObservableObject {
                     pairingMode: pairing,
                     includeSubfolders: rec,
                     customOutputFolder: out
-                ).filter { !$0.isVideo }.count
+                ).count
             }.value
             if self.batchCountGeneration == gen && self.selectedNodeIDs == snapshot && self.selectedBatchCount != count {
                 self.selectedBatchCount = count

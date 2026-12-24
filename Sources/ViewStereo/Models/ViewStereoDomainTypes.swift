@@ -62,35 +62,6 @@ enum StereoDisplayMode: Int, CaseIterable, Identifiable {
         case .twoD: return .twoD
         }
     }
-
-    var correspondingVideoExportFormat: StereoVideoExportFormat {
-        switch self {
-        case .stereoviewCard: return .stereoviewCard
-        case .sbs: return .sbs
-        case .lrrl: return .lrrl
-        case .dubois: return .dubois
-        case .colorAnaglyph: return .colorAnaglyph
-        case .grayAnaglyph: return .grayAnaglyph
-        case .polarized: return .polarized
-        case .twoD: return .twoD
-        }
-    }
-}
-
-extension StereoVideoExportFormat {
-    var correspondingDisplayMode: StereoDisplayMode? {
-        switch self {
-        case .stereoviewCard: return .stereoviewCard
-        case .sbs: return .sbs
-        case .lrrl: return .lrrl
-        case .dubois: return .dubois
-        case .colorAnaglyph: return .colorAnaglyph
-        case .grayAnaglyph: return .grayAnaglyph
-        case .polarized: return .polarized
-        case .twoD: return .twoD
-        case .separateLR, .spatialVideo: return nil
-        }
-    }
 }
 
 /// 書き出し立体視方式
@@ -464,10 +435,6 @@ struct StereoBatchItem: Identifiable, Sendable {
         self.leftURL = leftURL
         self.rightURL = rightURL
         self.reelOrigin = reelOrigin
-    }
-
-    var isVideo: Bool {
-        rightURL == nil && WorkspaceScanner.supportedVideoExtensions.contains(leftURL.pathExtension.lowercased())
     }
 
     var isViewMasterScene: Bool {

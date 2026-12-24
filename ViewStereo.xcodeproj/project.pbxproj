@@ -29,7 +29,6 @@
 		SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200210000000000000001 /* WorkspaceBrowserModels.swift */; };
 		SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */; };
 		SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200230000000000000001 /* WorkspaceOutlineView.swift */; };
-		SW0100240000000000000001 /* ViewStereoVideoProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200240000000000000001 /* ViewStereoVideoProcessor.swift */; };
 		SW0100250000000000000001 /* ViewStereoMetalDIBR.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */; };
 		SW0100260000000000000001 /* StereoCardMountAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */; };
 		SW0100310000000000000001 /* StereoCardBatchDatasetBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200310000000000000001 /* StereoCardBatchDatasetBuilder.swift */; };
@@ -66,7 +65,6 @@
 		SW0100720000000000000001 /* StereoRecipeUndoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200720000000000000001 /* StereoRecipeUndoController.swift */; };
 		SW0100730000000000000001 /* StereoExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200730000000000000001 /* StereoExportCoordinator.swift */; };
 		SW0100740000000000000001 /* StereoBatchProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200740000000000000001 /* StereoBatchProcessor.swift */; };
-		SW0100750000000000000001 /* StereoVideoPlaybackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */; };
 		SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */; };
 		SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200770000000000000001 /* StereoAlignmentEngine.swift */; };
 		SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200780000000000000001 /* StereoWindowOptimizer.swift */; };
@@ -94,7 +92,6 @@
 		SW0200720000000000000001 /* StereoRecipeUndoController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRecipeUndoController.swift; sourceTree = "<group>"; };
 		SW0200730000000000000001 /* StereoExportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoExportCoordinator.swift; sourceTree = "<group>"; };
 		SW0200740000000000000001 /* StereoBatchProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoBatchProcessor.swift; sourceTree = "<group>"; };
-		SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoVideoPlaybackCoordinator.swift; sourceTree = "<group>"; };
 		SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoVintageRestorationEngine.swift; sourceTree = "<group>"; };
 		SW0200770000000000000001 /* StereoAlignmentEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoAlignmentEngine.swift; sourceTree = "<group>"; };
 		SW0200780000000000000001 /* StereoWindowOptimizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoWindowOptimizer.swift; sourceTree = "<group>"; };
@@ -111,7 +108,6 @@
 		SW0200210000000000000001 /* WorkspaceBrowserModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowserModels.swift; sourceTree = "<group>"; };
 		SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileBrowserView.swift; sourceTree = "<group>"; };
 		SW0200230000000000000001 /* WorkspaceOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOutlineView.swift; sourceTree = "<group>"; };
-		SW0200240000000000000001 /* ViewStereoVideoProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoVideoProcessor.swift; sourceTree = "<group>"; };
 		SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoMetalDIBR.swift; sourceTree = "<group>"; };
 		SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountAnalyzer.swift; sourceTree = "<group>"; };
 		SW0200310000000000000001 /* StereoCardBatchDatasetBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardBatchDatasetBuilder.swift; sourceTree = "<group>"; };
@@ -202,7 +198,6 @@
 				SW0200720000000000000001 /* StereoRecipeUndoController.swift */,
 				SW0200730000000000000001 /* StereoExportCoordinator.swift */,
 				SW0200740000000000000001 /* StereoBatchProcessor.swift */,
-				SW0200750000000000000001 /* StereoVideoPlaybackCoordinator.swift */,
 				SW0200760000000000000001 /* StereoVintageRestorationEngine.swift */,
 				SW0200770000000000000001 /* StereoAlignmentEngine.swift */,
 				SW0200780000000000000001 /* StereoWindowOptimizer.swift */,
@@ -217,7 +212,6 @@
 				SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */,
 				SW0200210000000000000001 /* WorkspaceBrowserModels.swift */,
 				SW0200990000000000000001 /* ViewStereoLibraryManager.swift */,
-				SW0200240000000000000001 /* ViewStereoVideoProcessor.swift */,
 				SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */,
 				SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */,
 				SW0200310000000000000001 /* StereoCardBatchDatasetBuilder.swift */,
@@ -369,7 +363,6 @@
 				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */,
 				SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */,
-				SW0100240000000000000001 /* ViewStereoVideoProcessor.swift in Sources */,
 				SW0100250000000000000001 /* ViewStereoMetalDIBR.swift in Sources */,
 				SW0100260000000000000001 /* StereoCardMountAnalyzer.swift in Sources */,
 				SW0100310000000000000001 /* StereoCardBatchDatasetBuilder.swift in Sources */,
@@ -399,7 +392,6 @@
 				SW0100720000000000000001 /* StereoRecipeUndoController.swift in Sources */,
 				SW0100730000000000000001 /* StereoExportCoordinator.swift in Sources */,
 				SW0100740000000000000001 /* StereoBatchProcessor.swift in Sources */,
-				SW0100750000000000000001 /* StereoVideoPlaybackCoordinator.swift in Sources */,
 				SW0100760000000000000001 /* StereoVintageRestorationEngine.swift in Sources */,
 				SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */,
 				SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */,

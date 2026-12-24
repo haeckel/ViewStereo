@@ -123,7 +123,7 @@ struct ViewStereoApp: App {
                 }
                 .disabled(vm.isBatchRunning)
 
-                Button("Open Image or Video...") {
+                Button("Open Image...") {
                     vm.openImagesPanel()
                 }
                 .keyboardShortcut("o", modifiers: .command)
@@ -165,13 +165,13 @@ struct ViewStereoApp: App {
                     vm.quickExportToWorkspaceOutput()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isExportingVideo)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
 
-                Button(vm.isVideoLoaded ? String(localized: "Export Video As...") : String(localized: "Export Image...")) {
+                Button(String(localized: "Export Image...")) {
                     vm.exportImage()
                 }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.isExportingVideo)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning)
 
                 Button("Save Adjustments") {
                     vm.saveWorkspaceFolderSettings()
@@ -263,7 +263,7 @@ struct ViewStereoApp: App {
                     vm.toggleNegativeInvert()
                 }
                 .keyboardShortcut("i", modifiers: [])
-                .disabled(!vm.hasLoadedImages || vm.isProcessing || vm.isVideoLoaded)
+                .disabled(!vm.hasLoadedImages || vm.isProcessing)
 
                 Divider()
 

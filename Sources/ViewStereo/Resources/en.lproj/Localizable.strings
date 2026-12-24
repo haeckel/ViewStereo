@@ -707,22 +707,22 @@
 "No Recent Folders" = "No Recent Folders";
 
 /* UI Polish Step 4 (Welcome Screen, File Menu & Folder Sheet Alignment) */
-"Open Image or Video..." = "Open Image or Video...";
+"Open Image..." = "Open Image...";
 "Open Stereo Workbench..." = "Open Stereo Workbench...";
 "Batch Export 2D→3D Menu" = "Batch Export 2D→3D";
 "Select a folder for Stereo Restore (mode can be changed below)." = "Select a working folder for Stereo Restore (you can change the mode below).";
 "Select a folder for 2D → 3D Conversion (mode can be changed below)." = "Select a working folder for 2D → 3D Conversion (you can change the mode below).";
 "Open Folder or Media" = "Open Folder or Media";
-"Stereo Restore / 2D Photos & Video" = "Stereo Restore / 2D Photos & Video";
+"Stereo Cards, L/R Pairs & Photos" = "Stereo Cards, L/R Pairs & Photos";
 "AI Alignment & 3D" = "AI Alignment & 3D";
 "7-DoF Rectify & AI Depth" = "7-DoF Rectify & AI Depth";
 "Restore & Card Mount" = "Restore & Card Mount";
 "Tone, Colorize & Archival Card" = "Tone, Colorize & Archival Card";
 "Spatial Media Export" = "Spatial Media Export";
-"Spatial Photo, Video & 3D Card" = "Spatial Photo, Video & 3D Card";
+"Spatial Photo, SBS & 3D Card" = "Spatial Photo, SBS & 3D Card";
 
 /* UI Polish Step 5 (First-Launch Onboarding & Simplified Workflow) */
-"Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin" = "Click icon or drop a folder, image, video, .vstereo, or .vslib anywhere to begin";
+"Click icon or drop a folder, image, .vstereo, or .vslib anywhere to begin" = "Click icon or drop a folder, image, .vstereo, or .vslib anywhere to begin";
 "Library Tab Short" = "Library";
 "Edit Tab Short" = "Edit";
 "Switch Processing Mode Folder Hint" = "Switch processing mode (Stereo Restore ⇄ 2D → 3D · saved for the current folder)";
@@ -732,3 +732,21 @@
 "Missing CoreML Depth Model Banner" = "Install a Core ML depth model for higher 3D quality.";
 "AI Models Settings Button" = "AI Models…";
 "Choose destination on export" = "Choose destination on export";
+
+/* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
+"Unsupported Video Title" = "Use 2DtoStereo for Video Files";
+"Unsupported Video 2DtoStereo Message" = "ViewStereo is dedicated to still stereo photography. For 2D-to-3D video conversion, please use our companion app, 2DtoStereo.";
+
+/* Symmetry Alignment Keys */
+"Build Missing Preview Cache" = "Build Missing Preview Cache";
+"Card mount is not used in the current display or export mode." = "Card mount is not used in the current display or export mode.";
+"Converted from 2D photo using AI 3D" = "Converted from 2D photo using AI 3D";
+"Edit Left/Right Card Crop Mask" = "Edit Left/Right Card Crop Mask";
+"Invert Negative" = "Invert Negative";
+"Mask Edit" = "Mask Edit";
+"Rebuild All Preview Cache" = "Rebuild All Preview Cache";
+"Rebuilding preview cache..." = "Rebuilding preview cache...";
+"Reconstructed from Left image using AI 3D" = "Reconstructed from Left image using AI 3D";
+"Reconstructed from Right image using AI 3D" = "Reconstructed from Right image using AI 3D";
+"Single-Eye AI 3D Reconstruction" = "Single-Eye AI 3D Reconstruction";
+"Switch to StereoView" = "Switch to StereoView";
