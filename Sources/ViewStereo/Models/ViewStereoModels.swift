@@ -6382,6 +6382,31 @@ final class ViewStereoViewModel: ObservableObject {
         let removeRedStampGlobal = removeRedStamp
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
 
+        // 未導入のまま AI 彩色を含むバッチ処理を実行する場合の明示ガード（verifyOnly / 自動テスト抑止時はスキップ）
+        if !verifyOnly && !suppressCompletionUI {
+            let globalNeedsAI = (colorOpts.mode == .naturalAI || colorOpts.mode == .handTinted1890s) && !colorOpts.isIdentity
+            let itemNeedsAI = items.contains { item in
+                guard let key = currentFolderItemKey(for: item.leftURL),
+                      let rec = folderSettingsMap[key],
+                      let mode = StereoColorizationMode(rawValue: rec.restorationColorizationModeRaw) else {
+                    return false
+                }
+                return (mode == .naturalAI || mode == .handTinted1890s) && rec.restorationColorStrength > 1e-4
+            }
+            if (globalNeedsAI || itemNeedsAI) && StereoVintageRestorationEngine.resolveColorizerModel() == nil {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "AI Colorization Model (DDColor) Not Installed")
+                alert.informativeText = String(localized: "batch_missing_colorizer_warning")
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: String(localized: "Continue with Fallback"))
+                alert.addButton(withTitle: String(localized: "Cancel"))
+                if alert.runModal() != .alertFirstButtonReturn {
+                    statusMessage = String(localized: "Batch cancelled (AI colorization model not installed).")
+                    return
+                }
+            }
+        }
+
         if cardTextMode != .manualTypeset {
             clearCardMountTexts()
         }

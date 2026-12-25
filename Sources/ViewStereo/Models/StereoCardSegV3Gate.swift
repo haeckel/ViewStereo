@@ -427,6 +427,10 @@ enum StereoCardSegV3Gate {
         // 2. 辺別エッジ＋中央値台紙色差支持率 (スタンプ・印刷文字耐性)
         let boxL = alphaBoundingBox(refinedAlphaL, width: cardW, height: cardH)
         let boxR = alphaBoundingBox(refinedAlphaR, width: cardW, height: cardH)
+        let isZeroGapCenter: Bool = {
+            guard let bl = boxL, let br = boxR else { return false }
+            return Double(br.minX - bl.maxX) < Double(max(1, cardW)) * 0.015
+        }()
 
         struct EdgeScore {
             let name: String
@@ -588,11 +592,6 @@ enum StereoCardSegV3Gate {
             }
             return edges
         }
-
-        let isZeroGapCenter: Bool = {
-            guard let bl = boxL, let br = boxR else { return false }
-            return Double(br.minX - bl.maxX) < Double(max(1, cardW)) * 0.015
-        }()
 
         let allEdges = evalBoxEdges(box: boxL, sideTag: "L") + evalBoxEdges(box: boxR, sideTag: "R")
         let overallSupport = allEdges.map(\.support).reduce(0.0, +) / Double(max(1, allEdges.count))

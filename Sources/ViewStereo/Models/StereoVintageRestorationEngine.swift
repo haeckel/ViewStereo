@@ -1,16 +1,23 @@
 import Foundation
 import StereoCore
+import StereoStudioCore
 
 /// 19 世紀ステレオ写真の退色・階調復元、赤スタンプ除去、AI 鮮鋭化（NAFNetDeblur）、
 /// AI 彩色（StereoColorizer）を統合実行するステートレスな計算エンジン（Phase A-6a）。
 enum StereoVintageRestorationEngine {
+
+    struct ResolvedColorizerModel: Equatable, Sendable {
+        let url: URL
+        let model: StudioAuxiliaryModel?
+        let ownerFolder: String?
+    }
 
     static var isCoreMLDeblurAvailable: Bool {
         resolveDeblurModelURL() != nil
     }
 
     static var isCoreMLColorizerAvailable: Bool {
-        resolveColorizerModelURL() != nil
+        resolveColorizerModel() != nil
     }
 
     /// キャッシュ済みの復元・彩色 Core ML モデル（NAFNetDeblur / StereoColorizer）をメモリから一括解放する
@@ -29,14 +36,46 @@ enum StereoVintageRestorationEngine {
         return nil
     }
 
-    static func resolveColorizerModelURL() -> URL? {
-        if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
-        if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
-        #if SWIFT_PACKAGE
-        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlmodelc") { return u }
-        if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlpackage") { return u }
-        #endif
+    /// AI 彩色モデルを探索する。
+    /// 優先順位: `StudioModelLocator` 共有フォルダ（優先設定モデル → 他方の DDColor モデルへ自動フォールバック）→ `Bundle`（後方互換）
+    static func resolveColorizerModel(
+        preferred: StudioAuxiliaryModel = ViewStereoSettings.shared.preferredColorizerModel,
+        overrideAppSupportBaseURL: URL? = nil,
+        includeBundleFallback: Bool = true
+    ) -> ResolvedColorizerModel? {
+        let primary: StudioAuxiliaryModel = preferred.isColorizerModel ? preferred : .ddColorLarge
+        let secondary: StudioAuxiliaryModel = (primary == .ddColorLarge) ? .ddColorTiny : .ddColorLarge
+
+        for candidate in [primary, secondary] {
+            if let hit = candidate.locateInstalledModel(
+                preferredAppFolder: "ViewStereo",
+                overrideAppSupportBaseURL: overrideAppSupportBaseURL
+            ) {
+                return ResolvedColorizerModel(url: hit.url, model: candidate, ownerFolder: hit.ownerFolder)
+            }
+        }
+
+        if includeBundleFallback {
+            if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlmodelc") {
+                return ResolvedColorizerModel(url: u, model: .ddColorLarge, ownerFolder: nil)
+            }
+            if let u = Bundle.main.url(forResource: "StereoColorizer", withExtension: "mlpackage") {
+                return ResolvedColorizerModel(url: u, model: .ddColorLarge, ownerFolder: nil)
+            }
+            #if SWIFT_PACKAGE
+            if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlmodelc") {
+                return ResolvedColorizerModel(url: u, model: .ddColorLarge, ownerFolder: nil)
+            }
+            if let u = Bundle.safeViewStereoModule?.url(forResource: "StereoColorizer", withExtension: "mlpackage") {
+                return ResolvedColorizerModel(url: u, model: .ddColorLarge, ownerFolder: nil)
+            }
+            #endif
+        }
         return nil
+    }
+
+    static func resolveColorizerModelURL() -> URL? {
+        resolveColorizerModel()?.url
     }
 
     /// 赤スタンプ除去 → 鮮鋭化（NAFNetDeblur / フォールバック）→ 退色・階調・プリントトーン復元 → 彩色（StereoColorizer / フォールバック）

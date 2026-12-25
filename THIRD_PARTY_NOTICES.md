@@ -5,29 +5,46 @@ ViewStereo incorporates and builds upon the following open-source libraries, AI 
 ---
 
 ## 1. StereoCore (`stalign_src`)
-- **Role**: Core stereoscopic alignment, 7-DoF symmetric homography solver, MAAIR (Maximum Area Axis-aligned Inscribed Rectangle) cropping, and color harmonization.
+- **Role**: Core stereoscopic alignment, 7-DoF symmetric homography solver, MAAIR (Maximum Area Axis-aligned Inscribed Rectangle) cropping, optical deblurring (`StereoDetailRestorer`), AI/hand-tint colorization (`StereoColorizer`), and color harmonization.
 - **Technology**: Utilizes Apple Accelerate / LAPACK (`dposv_`) with Iteratively Reweighted Least Squares (IRLS) for sub-pixel vertical disparity elimination and keystone rectification.
 
 ## 2. StereoStudioCore
-- **Role**: Shared foundational Swift package for the Stereo Creative Studio series (`SplatStereo`, `DepthStereo`, `PanorStereo`, `ViewStereo`), providing Dark-First studio UI components, Spatial Photo (MV-HEVC) export, ergonomic calculations, and About/Help views.
+- **Role**: Shared foundational Swift package for the StereoStudio Labs family (`ViewStereo`, `2DtoStereo`, `SplatStereo`, `DepthStereo`, `PanorStereo`), providing Dark-First studio UI components, cross-app AI model management (`StudioModelLocator` / `StudioDepthEngine` / `StudioAuxiliaryModel`), LaMa clean-plate Metal DIBR (`StudioCleanPlateGenerator`), Spatial Photo (MV-HEVC) export, ergonomic calculations, inter-app handoff (`StudioHandoff`), and About/Help views.
 
-## 3. MobileSAM (Faster Segment Anything)
-- **Authors**: Chaoning Zhang, Dongshen Han, Yu Qiao, Jung Uk Kim, Sung-Ho Bae, Seungkyu Lee, Choong Seon Hong
-- **Role**: Lightweight ViT-based mask refiner (`MobileSAMEncoder` / `MobileSAMDecoder` Core ML models) used for precise segmentation of stereoview card print boundaries and arch-top frames.
-- **License**: Apache License 2.0
-- **Repository**: [https://github.com/ChaoningZhang/MobileSAM](https://github.com/ChaoningZhang/MobileSAM)
-
-## 4. SAM 2.1 (Segment Anything Model 2.1 Tiny)
+## 3. SAM 2.1 (Segment Anything Model 2.1 Tiny — Bundled)
 - **Authors**: Meta AI (FAIR)
 - **Role**: High-precision mask refiner (`SAM2_1TinyImageEncoderFLOAT16`, `SAM2_1TinyPromptEncoderFLOAT16`, `SAM2_1TinyMaskDecoderFLOAT16` Core ML models) for complex or deteriorated historical stereoview borders.
 - **License**: Apache License 2.0
 - **Repository**: [https://github.com/facebookresearch/sam2](https://github.com/facebookresearch/sam2)
 
-## 5. StereoCardSeg (U-Net Card Segmentation Model)
+## 4. StereoCardSeg (U-Net Card Segmentation Model — Bundled)
 - **Role**: Custom-trained Core ML U-Net segmentation model (`StereoCardSeg.mlmodelc`) for rapid initial localization of left/right stereo print regions, card mount luminance, and arch-top geometry.
 
-## 6. Apple Frameworks
-- **Core ML & Apple Neural Engine**: Hardware-accelerated on-device inference for card segmentation and mask refinement.
+## 5. NAFNet (Nonlinear Activation Free Network — Bundled)
+- **Authors**: Liangyu Chen, Xiaojie Chu, Xiangyu Zhang, Jian Sun (MEGVII Technology, ECCV 2022)
+- **Role**: Structure-preserving, non-GAN optical deblurring and vintage focus restoration (`NAFNetDeblur.mlmodelc` / NAFNet-GoPro).
+- **License**: MIT License ([https://opensource.org/licenses/MIT](https://opensource.org/licenses/MIT))
+- **Repository**: [https://github.com/megvii-research/NAFNet](https://github.com/megvii-research/NAFNet)
+
+## 6. On-Demand Shared AI Models (`~/Library/Application Support/StereoStudio/Models/`)
+
+ViewStereo shares the following optional Core ML models across StereoStudio Labs apps on demand without bundling duplicate weights:
+
+- **DDColor (Dual Decoders Colorization — `DDColor-Large Artistic FP16` / `DDColor-Tiny`)**
+  - **Authors**: Xiaoyang Kang, Tao Yang, Wenqi Ouyang, Peiran Ren, Lingzhi Li, Xuansong Xie (DAMO Academy, Alibaba Group, ICCV 2023)
+  - **Source**: [https://github.com/piddnad/DDColor](https://github.com/piddnad/DDColor)
+  - **License**: Apache License, Version 2.0 ([http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0))
+- **LaMa (Large Mask Inpainting)**
+  - **Authors**: Roman Suvorov et al. (Samsung AI Center, WACV 2022); Core ML conversion by Daisuke Majima ([mlboydaisuke/LaMa-CoreML](https://huggingface.co/mlboydaisuke/LaMa-CoreML))
+  - **License**: Apache License, Version 2.0 ([http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0))
+- **Monocular Depth Estimation Models**:
+  - **Apple Depth Pro / Depth Pro 2**: Apple Machine Learning Research Model License Agreement (Apple AMLR)
+  - **MoGe-2 (ViT-B / ViT-L Normal)**: Microsoft Research — MIT License
+  - **Depth Anything 3 (`DA3Mono-Large`)**: ByteDance Seed — Apache License 2.0
+  - **Depth Anything V2 (Small / Large)**: Small (Apache License 2.0), Large (CC-BY-NC-4.0)
+
+## 7. Apple Frameworks
+- **Core ML & Apple Neural Engine**: Hardware-accelerated on-device inference for card segmentation, mask refinement, deblurring, colorization, and depth estimation.
 - **Vision Framework**: Optical Character Recognition (OCR) for historical mount typography extraction, attention-based saliency detection for stereo window placement, and person segmentation for Cha-Cha motion masking.
 - **Accelerate (LAPACK / vImage)**: High-precision linear algebra (`dposv_`) and image processing.
 - **ImageIO & AVFoundation**: Native MV-HEVC Spatial Photo encoding and MPO multi-picture stereo container generation.

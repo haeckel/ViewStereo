@@ -24,7 +24,6 @@
 		SW0100160000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = SW0200160000000000000001 /* Assets.xcassets */; };
 		SW0100170000000000000001 /* WelcomeIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = SW0200170000000000000001 /* WelcomeIcon.png */; };
 		SW0100180000000000000001 /* NAFNetDeblur.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200180000000000000001 /* NAFNetDeblur.mlmodelc */; };
-		SW0100190000000000000001 /* StereoColorizer.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = SW0200190000000000000001 /* StereoColorizer.mlmodelc */; };
 		SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */; };
 		SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200210000000000000001 /* WorkspaceBrowserModels.swift */; };
 		SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */; };
@@ -103,7 +102,6 @@
 		SW0200160000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		SW0200170000000000000001 /* WelcomeIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = WelcomeIcon.png; sourceTree = "<group>"; };
 		SW0200180000000000000001 /* NAFNetDeblur.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = NAFNetDeblur.mlmodelc; sourceTree = "<group>"; };
-		SW0200190000000000000001 /* StereoColorizer.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StereoColorizer.mlmodelc; sourceTree = "<group>"; };
 		SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDepthSynthesizer.swift; sourceTree = "<group>"; };
 		SW0200210000000000000001 /* WorkspaceBrowserModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowserModels.swift; sourceTree = "<group>"; };
 		SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileBrowserView.swift; sourceTree = "<group>"; };
@@ -259,7 +257,6 @@
 				SW0200160000000000000001 /* Assets.xcassets */,
 				SW0200170000000000000001 /* WelcomeIcon.png */,
 				SW0200180000000000000001 /* NAFNetDeblur.mlmodelc */,
-				SW0200190000000000000001 /* StereoColorizer.mlmodelc */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -336,7 +333,6 @@
 				SW0100160000000000000001 /* Assets.xcassets in Resources */,
 				SW0100170000000000000001 /* WelcomeIcon.png in Resources */,
 				SW0100180000000000000001 /* NAFNetDeblur.mlmodelc in Resources */,
-				SW0100190000000000000001 /* StereoColorizer.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

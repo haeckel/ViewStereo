@@ -2785,9 +2785,54 @@ struct ContentView: View {
                     .labelsHidden()
                     .disabled(vm.isProcessing)
                     if vm.restorationColorizationMode == .handTinted1890s || vm.restorationColorizationMode == .naturalAI {
-                        Text(vm.isCoreMLColorizerAvailable ? LocalizedStringKey("Core ML: StereoColorizer Active") : LocalizedStringKey("Hand-Tint Fallback (Add StereoColorizer.mlmodelc for AI Color)"))
-                            .appSystemFont(size: 9.5)
-                            .foregroundColor(.secondary)
+                        if let resolvedColorizer = StereoVintageRestorationEngine.resolveColorizerModel(preferred: settings.preferredColorizerModel) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.brightTeal)
+                                    .frame(width: 6, height: 6)
+                                Text(resolvedColorizer.model?.shortLabel ?? "StereoColorizer")
+                                    .appSystemFont(size: 10.5, weight: .semibold)
+                                    .foregroundColor(.white.opacity(0.9))
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(String(localized: "Settings...")) {
+                                    settings.selectedSettingsTab = .aiModels
+                                    openSettings()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.brightAmber)
+                                        .padding(.top, 1)
+                                    Text(String(localized: "colorizer_missing_inspector_notice"))
+                                        .appSystemFont(size: 10.5, weight: .medium)
+                                        .foregroundColor(.white.opacity(0.9))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Button {
+                                    settings.selectedSettingsTab = .aiModels
+                                    openSettings()
+                                } label: {
+                                    Label(String(localized: "Install AI Colorization Model..."), systemImage: "square.and.arrow.down")
+                                        .appSystemFont(size: 10.5, weight: .semibold)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accent)
+                                .controlSize(.small)
+                            }
+                            .padding(8)
+                            .background(Color.brightAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.brightAmber.opacity(0.35), lineWidth: 0.8))
+                        }
                     }
                 }
 

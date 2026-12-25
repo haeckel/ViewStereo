@@ -39,6 +39,25 @@ final class ViewStereoSettings: ObservableObject {
         set { depthModelEngineRaw = newValue.rawValue }
     }
 
+    @Published var preferredColorizerModelRaw: String = UserDefaults.standard.string(forKey: "VS.preferredColorizerModel") ?? StudioAuxiliaryModel.ddColorLarge.rawValue {
+        didSet {
+            UserDefaults.standard.set(preferredColorizerModelRaw, forKey: "VS.preferredColorizerModel")
+        }
+    }
+
+    var preferredColorizerModel: StudioAuxiliaryModel {
+        get {
+            if let model = StudioAuxiliaryModel(rawValue: preferredColorizerModelRaw), model.isColorizerModel {
+                return model
+            }
+            return .ddColorLarge
+        }
+        set {
+            guard newValue.isColorizerModel else { return }
+            preferredColorizerModelRaw = newValue.rawValue
+        }
+    }
+
     @Published var releaseAIModelsAfterGeneration: Bool = UserDefaults.standard.object(forKey: "VS.releaseAIModelsAfterGeneration") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(releaseAIModelsAfterGeneration, forKey: "VS.releaseAIModelsAfterGeneration")

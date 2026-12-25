@@ -754,3 +754,22 @@
 "Reconstructed from Right image using AI 3D" = "Reconstructed from Right image using AI 3D";
 "Single-Eye AI 3D Reconstruction" = "Single-Eye AI 3D Reconstruction";
 "Switch to StereoView" = "Switch to StereoView";
+
+/* Track B Phase 2b (Shared Auxiliary AI Models & Colorization UI) */
+"Open Models Folder" = "Open Models Folder";
+"Shared Auxiliary AI Models (Colorization & LaMa)" = "Shared Auxiliary AI Models (Colorization & LaMa)";
+"shared_aux_models_description" = "Stored in the shared StereoStudio folder (~/Library/Application Support/StereoStudio/Models/) and automatically reused across 2DtoStereo, DepthStereo, and other family apps.";
+"Preferred" = "Preferred";
+"Use" = "Use";
+"Ready" = "Ready";
+"Delete model from shared folder" = "Delete model from shared folder";
+"Settings..." = "Settings...";
+"colorizer_missing_inspector_notice" = "DDColor AI colorization model not installed (Hand-Tint fallback active).";
+"Install AI Colorization Model..." = "Install AI Colorization Model...";
+"AI Colorization Model (DDColor) Not Installed" = "AI Colorization Model (DDColor) Not Installed";
+"batch_missing_colorizer_warning" = "AI colorization is enabled in this batch, but no DDColor model is installed. Items will be processed using the heuristic hand-tint fallback. Continue with fallback, or cancel to install a model in Settings > AI Models?";
+"Continue with Fallback" = "Continue with Fallback";
+"Batch cancelled (AI colorization model not installed)." = "Batch cancelled (AI colorization model not installed).";
+"Adjusts albumen paper & watercolor dye warmth." = "Adjusts albumen paper & watercolor dye warmth.";
+"Available only in 1890s Hand-Tinted (Watercolor) mode." = "Available only in 1890s Hand-Tinted (Watercolor) mode.";
+"Send to 2DtoStereo (2D→3D)..." = "Send to 2DtoStereo (2D→3D)...";

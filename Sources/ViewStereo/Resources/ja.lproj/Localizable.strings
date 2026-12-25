@@ -760,3 +760,22 @@
 /* Track A Step 1 (Video Drop Guidance to 2DtoStereo) */
 "Unsupported Video Title" = "動画ファイルは 2DtoStereo をご利用ください";
 "Unsupported Video 2DtoStereo Message" = "ViewStereo は静止画ステレオ専用アプリです。2D 動画の 3D 変換は兄弟アプリ「2DtoStereo」をご利用ください。";
+
+/* Track B Phase 2b (Shared Auxiliary AI Models & Colorization UI) */
+"Open Models Folder" = "モデルフォルダを開く";
+"Shared Auxiliary AI Models (Colorization & LaMa)" = "補助 AI モデル（AI 彩色・LaMa 背景補完・全アプリ共有）";
+"shared_aux_models_description" = "StereoStudio 共通フォルダ（~/Library/Application Support/StereoStudio/Models/）に保存され、2DtoStereo や DepthStereo 等と追加ダウンロード不要で共有されます。";
+"Preferred" = "優先使用";
+"Use" = "優先";
+"Ready" = "利用可能";
+"Delete model from shared folder" = "共有フォルダからこのモデルを削除";
+"Settings..." = "設定…";
+"colorizer_missing_inspector_notice" = "DDColor AI 彩色モデル未導入（手彩色フォールバック動作中）";
+"Install AI Colorization Model..." = "AI 彩色モデルを導入…";
+"AI Colorization Model (DDColor) Not Installed" = "AI 彩色モデル（DDColor）が未導入です";
+"batch_missing_colorizer_warning" = "現在のバッチ設定に AI 彩色が含まれていますが、DDColor モデルが未導入のため手彩色フォールバックで処理されます。設定の「AI モデル」タブから導入してから実行するか、このままフォールバックで続行しますか？";
+"Continue with Fallback" = "フォールバックで続行";
+"Batch cancelled (AI colorization model not installed)." = "バッチ処理をキャンセルしました（AI 彩色モデル未導入）。";
+"Adjusts albumen paper & watercolor dye warmth." = "1890s 手彩色の鶏卵紙・水彩染料の温かみを調整します。";
+"Available only in 1890s Hand-Tinted (Watercolor) mode." = "1890s Hand-Tinted (Watercolor) モード専用の設定です。";
+"Send to 2DtoStereo (2D→3D)..." = "2DtoStereo (2D→3D) へ送信…";

@@ -3117,4 +3117,57 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(store.resolveBatchItems().count, 1)
         assertRowViewsMatchSelection()
     }
+
+    // MARK: - Track B Phase 2b: Colorizer Model Shared Resolution & Fallback
+
+    func testColorizerModelResolutionPriorityAndCrossAppFallback() throws {
+        let fm = FileManager.default
+        let tmpBase = fm.temporaryDirectory.appendingPathComponent("VSColorizerRes-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmpBase, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpBase) }
+
+        // 1. 共有フォルダに未導入（バンドルフォールバック無効）の場合は nil
+        XCTAssertNil(
+            StereoVintageRestorationEngine.resolveColorizerModel(
+                preferred: .ddColorLarge,
+                overrideAppSupportBaseURL: tmpBase,
+                includeBundleFallback: false
+            )
+        )
+
+        // 2. DepthStereo 側の DDColor_Tiny のみ導入済みの場合、Large 優先指定でも Tiny へ自動フォールバック
+        let tinyURL = tmpBase.appendingPathComponent("DepthStereo/Models/DDColor_Tiny.mlpackage", isDirectory: true)
+        try fm.createDirectory(at: tinyURL, withIntermediateDirectories: true)
+
+        let fbHit = StereoVintageRestorationEngine.resolveColorizerModel(
+            preferred: .ddColorLarge,
+            overrideAppSupportBaseURL: tmpBase,
+            includeBundleFallback: false
+        )
+        XCTAssertEqual(fbHit?.url.path, tinyURL.path)
+        XCTAssertEqual(fbHit?.model, .ddColorTiny)
+        XCTAssertEqual(fbHit?.ownerFolder, "DepthStereo")
+
+        // 3. 共通フォルダ StereoStudio/Models に DDColor-Large が導入されると Large 優先指定で Large が選ばれる
+        let largeURL = tmpBase.appendingPathComponent("StereoStudio/Models/StereoColorizer.mlpackage", isDirectory: true)
+        try fm.createDirectory(at: largeURL, withIntermediateDirectories: true)
+
+        let largeHit = StereoVintageRestorationEngine.resolveColorizerModel(
+            preferred: .ddColorLarge,
+            overrideAppSupportBaseURL: tmpBase,
+            includeBundleFallback: false
+        )
+        XCTAssertEqual(largeHit?.url.path, largeURL.path)
+        XCTAssertEqual(largeHit?.model, .ddColorLarge)
+        XCTAssertEqual(largeHit?.ownerFolder, "StereoStudio")
+
+        // 4. 優先設定を Tiny に切り替えると Tiny が選ばれる
+        let tinyPrefHit = StereoVintageRestorationEngine.resolveColorizerModel(
+            preferred: .ddColorTiny,
+            overrideAppSupportBaseURL: tmpBase,
+            includeBundleFallback: false
+        )
+        XCTAssertEqual(tinyPrefHit?.url.path, tinyURL.path)
+        XCTAssertEqual(tinyPrefHit?.model, .ddColorTiny)
+    }
 }

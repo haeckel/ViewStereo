@@ -480,12 +480,27 @@ struct AppSettingsView: View {
 }
 
 private struct AIModelsSettingsTab: View {
+    private enum PendingDeleteAlert: Identifiable {
+        case sam3
+        case auxiliary(model: StudioAuxiliaryModel, ownerFolder: String)
+
+        var id: String {
+            switch self {
+            case .sam3: return "sam3"
+            case .auxiliary(let model, let owner): return "aux_\(model.rawValue)_\(owner)"
+            }
+        }
+    }
+
     @StateObject private var sam3Downloader = SAM3ModelDownloader()
+    @StateObject private var auxDownloader = StudioAuxiliaryModelDownloader(appFolder: "ViewStereo")
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
-    @State private var showDeleteSAM3Alert: Bool = false
+    @State private var auxActionNotice: String? = nil
+    @State private var auxStatusTick: Int = 0
+    @State private var pendingDeleteAlert: PendingDeleteAlert? = nil
 
     private var isJapanese: Bool {
         Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
@@ -513,13 +528,20 @@ private struct AIModelsSettingsTab: View {
 
                     Spacer()
 
+                    Button(String(localized: "Open Models Folder")) {
+                        let dir = StudioModelLocator.sharedModelsDirectory(subpath: "Models", createIfMissing: true)
+                        NSWorkspace.shared.open(dir)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
                     Picker(String(localized: "Preferred Engine"), selection: $settings.depthModelEngineRaw) {
                         ForEach(StudioDepthEngine.allCases) { engine in
                             Text(engine.shortLabel).tag(engine.rawValue)
                         }
                     }
                     .pickerStyle(.menu)
-                    .frame(maxWidth: 230)
+                    .frame(maxWidth: 210)
                 }
 
                 Text(String(localized: "depth_ai_engine_description"))
@@ -613,6 +635,62 @@ private struct AIModelsSettingsTab: View {
 
                 Divider()
 
+                // MARK: - 補助 AI モデル（AI 彩色・LaMa 背景補完・全アプリ共有）
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "paintpalette.fill")
+                            .font(.title3)
+                            .foregroundColor(.pink)
+                            .frame(width: 28)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "Shared Auxiliary AI Models (Colorization & LaMa)"))
+                                .font(.headline)
+                            Text(String(localized: "shared_aux_models_description"))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    ForEach(StudioAuxiliaryModel.allCases) { model in
+                        auxiliaryModelRow(model)
+                    }
+
+                    if auxDownloader.isDownloading {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(auxDownloader.statusMessage)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(String(localized: "Cancel")) {
+                                    auxDownloader.cancelDownload()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            ProgressView(value: auxDownloader.progress)
+                        }
+                    }
+
+                    if let err = auxDownloader.errorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundColor(.palestineRed)
+                    }
+                    if let notice = auxActionNotice {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundColor(.palestineGreen)
+                    }
+                }
+                .id(auxStatusTick)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+
+                Divider()
+
                 // MARK: - 内蔵修復・解析 AI モデル
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
@@ -633,7 +711,6 @@ private struct AIModelsSettingsTab: View {
                     bundledModelRow(name: "StereoCardSeg", desc: String(localized: "Stereoview card mount & L/R panel segmentation"))
                     bundledModelRow(name: "SAM2_1TinyImageEncoderFLOAT16", title: "SAM 2.1 Tiny", desc: String(localized: "Subject foreground mask & occlusion boundary"))
                     bundledModelRow(name: "NAFNetDeblur", title: "NAFNet Deblur", desc: String(localized: "Optical deblurring & vintage focus restoration"))
-                    bundledModelRow(name: "StereoColorizer", title: "StereoColorizer (DDColor)", desc: String(localized: "Mono-to-color historical photo restoration"))
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
@@ -691,7 +768,7 @@ private struct AIModelsSettingsTab: View {
                             .frame(maxWidth: 260)
                             Spacer()
                             Button("Delete", role: .destructive) {
-                                showDeleteSAM3Alert = true
+                                pendingDeleteAlert = .sam3
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -723,18 +800,157 @@ private struct AIModelsSettingsTab: View {
             }
             .padding(18)
         }
-        .alert(isPresented: $showDeleteSAM3Alert) {
-            Alert(
-                title: Text(isJapanese ? "SAM 3 モデルを削除" : "Delete SAM 3 Models"),
-                message: Text(isJapanese
-                              ? "ダウンロード済みの SAM 3 モデル（~1.69 GB）を削除しますか？必要な場合は再度ダウンロードできます。"
-                              : "Are you sure you want to delete the downloaded SAM 3 models (~1.69 GB)? You can re-download them later if needed."),
-                primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
-                    sam3Downloader.deleteModels()
-                },
-                secondaryButton: .cancel()
-            )
+        .alert(item: $pendingDeleteAlert) { item in
+            switch item {
+            case .sam3:
+                return Alert(
+                    title: Text(isJapanese ? "SAM 3 モデルを削除" : "Delete SAM 3 Models"),
+                    message: Text(isJapanese
+                                  ? "ダウンロード済みの SAM 3 モデル（~1.69 GB）を削除しますか？必要な場合は再度ダウンロードできます。"
+                                  : "Are you sure you want to delete the downloaded SAM 3 models (~1.69 GB)? You can re-download them later if needed."),
+                    primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
+                        sam3Downloader.deleteModels()
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .auxiliary(let model, let ownerFolder):
+                let isCrossAppShared = (ownerFolder != "ViewStereo")
+                let msgJA = isCrossAppShared
+                    ? "「\(ownerFolder)」に保存されている共有モデル（\(model.shortLabel)）を削除しますか？2DtoStereo や DepthStereo など他の StereoStudio アプリからも利用できなくなります。"
+                    : "ダウンロード済みの \(model.shortLabel) を削除しますか？必要な場合は再度ダウンロードできます。"
+                let msgEN = isCrossAppShared
+                    ? "Delete the shared model (\(model.shortLabel)) stored in \"\(ownerFolder)\"? It will no longer be available to other StereoStudio apps (such as 2DtoStereo or DepthStereo) until re-downloaded."
+                    : "Delete the downloaded \(model.shortLabel) model? You can re-download it later if needed."
+                return Alert(
+                    title: Text(isJapanese ? "共有 AI モデルを削除" : "Delete Shared AI Model"),
+                    message: Text(isJapanese ? msgJA : msgEN),
+                    primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
+                        performDeleteAuxiliaryModel(model)
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
         }
+    }
+
+    private func performDeleteAuxiliaryModel(_ model: StudioAuxiliaryModel) {
+        do {
+            if model.isColorizerModel {
+                StereoVintageRestorationEngine.releaseCachedModels()
+            } else if model == .lamaInpaint {
+                StudioCleanPlateGenerator.releaseCachedModel()
+            }
+            _ = try auxDownloader.deleteModel(model)
+            auxActionNotice = isJapanese
+                ? "\(model.shortLabel) を削除しました。"
+                : "Deleted \(model.shortLabel)."
+            auxStatusTick += 1
+        } catch {
+            auxDownloader.errorMessage = isJapanese
+                ? "削除に失敗しました: \(error.localizedDescription)"
+                : "Failed to delete: \(error.localizedDescription)"
+        }
+    }
+
+    @ViewBuilder
+    private func auxiliaryModelRow(_ model: StudioAuxiliaryModel) -> some View {
+        let located = model.locateInstalledModel(preferredAppFolder: "ViewStereo")
+        let installed = (located != nil)
+        let isPreferredColorizer = model.isColorizerModel && (settings.preferredColorizerModel == model)
+
+        HStack(spacing: 10) {
+            Image(systemName: model.isColorizerModel ? "paintpalette.fill" : "wand.and.stars")
+                .foregroundColor(model.isColorizerModel ? .pink : .brightTeal)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(isJapanese ? model.displayName : model.displayNameEN)
+                        .font(.system(.subheadline, design: .rounded).bold())
+                        .lineLimit(1)
+
+                    if isPreferredColorizer && installed {
+                        Text(String(localized: "Preferred"))
+                            .font(.system(size: 9.5, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.pink.opacity(0.22), in: Capsule())
+                            .foregroundColor(.pink)
+                    }
+
+                    if let owner = located?.ownerFolder {
+                        Text(isJapanese ? "共有: \(owner)" : "Shared: \(owner)")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.brightTeal.opacity(0.16), in: Capsule())
+                            .foregroundColor(.brightTeal)
+                    }
+                }
+                Text(isJapanese ? model.badgeSummary : model.badgeSummaryEN)
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 6)
+
+            if installed, let owner = located?.ownerFolder {
+                HStack(spacing: 6) {
+                    if model.isColorizerModel {
+                        Button(isPreferredColorizer ? String(localized: "Selected") : String(localized: "Use")) {
+                            settings.preferredColorizerModel = model
+                            StereoVintageRestorationEngine.releaseCachedModels()
+                            auxStatusTick += 1
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isPreferredColorizer)
+                    } else {
+                        Text(String(localized: "Ready"))
+                            .font(.system(.caption, design: .rounded).bold())
+                            .foregroundColor(.brightTeal)
+                    }
+
+                    Button(role: .destructive) {
+                        if owner != "ViewStereo" {
+                            pendingDeleteAlert = .auxiliary(model: model, ownerFolder: owner)
+                        } else {
+                            performDeleteAuxiliaryModel(model)
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "Delete model from shared folder"))
+                    .disabled(auxDownloader.isDownloading)
+                }
+            } else {
+                Button(String(localized: "Download")) {
+                    auxActionNotice = nil
+                    auxDownloader.downloadModel(model) { _ in
+                        DispatchQueue.main.async {
+                            if model.isColorizerModel {
+                                settings.preferredColorizerModel = model
+                                StereoVintageRestorationEngine.releaseCachedModels()
+                            } else if model == .lamaInpaint {
+                                StudioCleanPlateGenerator.releaseCachedModel()
+                            }
+                            auxActionNotice = isJapanese
+                                ? "\(model.shortLabel) を導入しました。"
+                                : "Installed \(model.shortLabel)."
+                            auxStatusTick += 1
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(model.isColorizerModel ? .pink : .brightTeal)
+                .controlSize(.small)
+                .disabled(auxDownloader.isDownloading || downloader.isDownloading)
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
