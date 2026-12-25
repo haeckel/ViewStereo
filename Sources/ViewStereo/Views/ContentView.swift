@@ -2843,8 +2843,8 @@ struct ContentView: View {
                             Text("Color Intensity (%)")
                                 .appSystemFont(size: 11.5, weight: .semibold)
                             Spacer()
-                            ResetButton(isModified: abs(vm.restorationColorStrength - 20.0) > 0.5) {
-                                vm.restorationColorStrength = 20.0
+                            ResetButton(isModified: abs(vm.restorationColorStrength - ViewStereoViewModel.defaultRestorationColorStrength) > 0.5) {
+                                vm.restorationColorStrength = ViewStereoViewModel.defaultRestorationColorStrength
                             }
                             .disabled(isColorizeOff || vm.isProcessing)
                             NumericInput(

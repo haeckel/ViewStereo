@@ -1159,13 +1159,20 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var restorationLocalContrast: Double = 0.0
     @Published var restorationDeblurStrength: Double = 0.0
     @Published var restorationTextureProtection: Double = 60.0
+    nonisolated static let defaultRestorationColorStrength: Double = 70.0
+    nonisolated static let defaultColorizationOptions = StereoColorizationOptions(
+        mode: .off,
+        colorStrength: defaultRestorationColorStrength / 100.0,
+        paperWarmth: 0.30
+    )
+
     @Published var restorationColorizationMode: StereoColorizationMode = .off
-    @Published var restorationColorStrength: Double = 20.0
+    @Published var restorationColorStrength: Double = defaultRestorationColorStrength
     @Published var restorationPaperWarmth: Double = 30.0
 
     @Published private(set) var appliedRestorationOptions: VintageRestorationOptions = VintageRestorationOptions()
     @Published private(set) var appliedDetailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
-    @Published private(set) var appliedColorizationOptions: StereoColorizationOptions = StereoColorizationOptions()
+    @Published private(set) var appliedColorizationOptions: StereoColorizationOptions = defaultColorizationOptions
 
     @Published var isShowingBeforeRestoration: Bool = false {
         didSet {
@@ -1307,7 +1314,7 @@ final class ViewStereoViewModel: ObservableObject {
         restorationDeblurStrength = 25.0
         restorationTextureProtection = 65.0
         restorationColorizationMode = .handTinted1890s
-        restorationColorStrength = 20.0
+        restorationColorStrength = Self.defaultRestorationColorStrength
         restorationPaperWarmth = 30.0
         isApplyingRestorationBatch = false
         statusMessage = "Loaded 1890s Hand-Tinted preset."
@@ -1333,9 +1340,9 @@ final class ViewStereoViewModel: ObservableObject {
     func resetColorization(renderPreview: Bool = true) {
         isApplyingRestorationBatch = true
         restorationColorizationMode = .off
-        restorationColorStrength = 20.0
+        restorationColorStrength = Self.defaultRestorationColorStrength
         restorationPaperWarmth = 30.0
-        appliedColorizationOptions = StereoColorizationOptions()
+        appliedColorizationOptions = Self.defaultColorizationOptions
         isApplyingRestorationBatch = false
         if renderPreview {
             statusMessage = "Reset colorization settings."

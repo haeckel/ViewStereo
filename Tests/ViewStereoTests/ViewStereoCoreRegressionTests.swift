@@ -3170,4 +3170,65 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         XCTAssertEqual(tinyPrefHit?.url.path, tinyURL.path)
         XCTAssertEqual(tinyPrefHit?.model, .ddColorTiny)
     }
+
+    func testColorizationDefaultStrength70ResetAndSavedValuePrecedence() throws {
+        // 1. 新規 ViewModel の既定値は 70.0、かつ未変更時は appliedColorizationOptions と一致して pending 扱いにならないこと
+        let vm = makeConfiguredViewModel(cardMode: .off, autoAlignOnLoad: false)
+        XCTAssertEqual(vm.restorationColorStrength, 70.0, accuracy: 1e-6)
+        XCTAssertEqual(vm.appliedColorizationOptions.colorStrength, 0.70, accuracy: 1e-6)
+        XCTAssertFalse(vm.hasPendingColorizationChanges)
+
+        // 2. 値変更後の resetColorization() で 70.0 へ戻り、1890s プリセットも 70.0 を採用すること
+        vm.restorationColorizationMode = .naturalAI
+        vm.restorationColorStrength = 35.0
+        vm.resetColorization(renderPreview: false)
+        XCTAssertEqual(vm.restorationColorizationMode, .off)
+        XCTAssertEqual(vm.restorationColorStrength, 70.0, accuracy: 1e-6)
+        XCTAssertEqual(vm.appliedColorizationOptions.colorStrength, 0.70, accuracy: 1e-6)
+
+        vm.apply1890sHandTintedPreset()
+        XCTAssertEqual(vm.restorationColorizationMode, .handTinted1890s)
+        XCTAssertEqual(vm.restorationColorStrength, 70.0, accuracy: 1e-6)
+
+        // 3. .vstereo v1（彩色設定なし）からの新規変換では既定値 70.0 が入り、既存 baseline があれば保存値が優先されること
+        let v1JSON = """
+        {
+          "version": 1,
+          "sourceFilename": "legacy_card.jpg",
+          "updatedAt": "2026-01-01T00:00:00Z",
+          "isSwapped": false,
+          "windowShiftX": 0.0,
+          "stereoCardModeRaw": "Off",
+          "frameStyleRaw": "Square",
+          "autoColorModeRaw": "Off",
+          "keepOriginalAspectRatio": true,
+          "virtualDepthBasePercent": 3.0,
+          "depthGamma": 1.0,
+          "exportLayoutRaw": "SBS",
+          "exportImageFormatRaw": "JPEG"
+        }
+        """
+        let decodedV1 = try XCTUnwrap(StereoSidecarCodec.decode(from: Data(v1JSON.utf8)))
+        let freshFromV1 = decodedV1.toFolderItemSettings()
+        XCTAssertEqual(freshFromV1.restorationColorStrength, 70.0, accuracy: 1e-6)
+
+        var customBaseline = freshFromV1
+        customBaseline.restorationColorStrength = 25.0
+        let preservedFromV1 = decodedV1.toFolderItemSettings(baseline: customBaseline)
+        XCTAssertEqual(preservedFromV1.restorationColorStrength, 25.0, accuracy: 1e-6)
+
+        // 4. 既存の .vstereo v2 に個別値（20.0）が保存されている場合は、既定値 70.0 で上書きせず保存値（20.0）が優先されること
+        var savedSettings = vm.snapshotCurrentItemSettings()
+        savedSettings.restorationColorizationModeRaw = StereoColorizationMode.handTinted1890s.rawValue
+        savedSettings.restorationColorStrength = 20.0
+        let v2Doc = ViewStereoSidecarDocumentV2(
+            appVersion: "0.4.0",
+            updatedAt: Date(timeIntervalSince1970: 1_766_200_000),
+            sourceFilename: "saved_20pct.jpg",
+            settings: savedSettings
+        )
+        let encodedV2 = try StereoSidecarCodec.encodeV2(v2Doc)
+        let decodedV2 = try XCTUnwrap(StereoSidecarCodec.decode(from: encodedV2))
+        XCTAssertEqual(decodedV2.toFolderItemSettings().restorationColorStrength, 20.0, accuracy: 1e-6)
+    }
 }

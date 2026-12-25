@@ -617,7 +617,7 @@ private struct AIModelsSettingsTab: View {
                     HStack(spacing: 10) {
                         Button(action: {
                             ViewStereoDepthSynthesizer.shared.releaseCachedModels()
-                            memoryReleasedNotice = String(localized: "Cached depth AI models released from memory.")
+                            memoryReleasedNotice = String(localized: "Cached AI models released from memory.")
                         }) {
                             Label(String(localized: "Release Memory Now"), systemImage: "arrow.counterclockwise.circle")
                         }
@@ -852,6 +852,17 @@ private struct AIModelsSettingsTab: View {
         }
     }
 
+    private func auxiliaryModelTitle(_ model: StudioAuxiliaryModel) -> String {
+        switch model {
+        case .ddColorLarge:
+            return isJapanese ? "DDColor Large (高品位 FP16)" : "DDColor Large (FP16)"
+        case .ddColorTiny:
+            return isJapanese ? "DDColor Tiny (軽量高速)" : "DDColor Tiny (Fast)"
+        case .lamaInpaint:
+            return isJapanese ? "LaMa Clean-Plate (背景補完)" : "LaMa Clean-Plate"
+        }
+    }
+
     @ViewBuilder
     private func auxiliaryModelRow(_ model: StudioAuxiliaryModel) -> some View {
         let located = model.locateInstalledModel(preferredAppFolder: "ViewStereo")
@@ -865,9 +876,10 @@ private struct AIModelsSettingsTab: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(isJapanese ? model.displayName : model.displayNameEN)
+                    Text(auxiliaryModelTitle(model))
                         .font(.system(.subheadline, design: .rounded).bold())
                         .lineLimit(1)
+                        .layoutPriority(1)
 
                     if isPreferredColorizer && installed {
                         Text(String(localized: "Preferred"))

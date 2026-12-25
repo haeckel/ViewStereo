@@ -375,7 +375,7 @@
 "Release depth AI models after inference" = "推論完了後に深度 AI モデルをメモリから解放する";
 "release_depth_ai_models_description" = "オン（デフォルト）の場合、3D 変換完了直後に Core ML モデルをメモリから自動解放し、カード描画や他の AI 修復処理のための空きメモリを確保します。連続処理の高速化を優先する場合はオフにしてください。";
 "Release Memory Now" = "今すぐメモリを解放";
-"Cached depth AI models released from memory." = "深度 AI モデルのキャッシュを解放しました。";
+"Cached AI models released from memory." = "AI モデルのキャッシュを解放しました。";
 "Bundled Restoration & Segmentation Models" = "内蔵修復・解析 AI モデル";
 "bundled_models_description" = "アプリに最初から同梱されており、追加ダウンロード不要で動作する専用 AI モデルです。";
 "Stereoview card mount & L/R panel segmentation" = "ステレオカード台紙 ＆ 左右パネル自動切り出し";

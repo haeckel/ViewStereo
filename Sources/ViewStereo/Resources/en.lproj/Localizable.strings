@@ -364,7 +364,7 @@
 "Release depth AI models after inference" = "Release depth AI models after inference";
 "release_depth_ai_models_description" = "When enabled (default), Core ML models are unloaded from memory right after 3D conversion to keep RAM free for card rendering and other AI restoration tools. Disable for faster batch processing.";
 "Release Memory Now" = "Release Memory Now";
-"Cached depth AI models released from memory." = "Cached depth AI models released from memory.";
+"Cached AI models released from memory." = "Cached AI models released from memory.";
 "Bundled Restoration & Segmentation Models" = "Bundled Restoration & Segmentation Models";
 "bundled_models_description" = "Core ML models bundled with ViewStereo and ready to use without extra downloads.";
 "Stereoview card mount & L/R panel segmentation" = "Stereoview card mount & L/R panel segmentation";
