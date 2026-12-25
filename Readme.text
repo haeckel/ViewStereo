@@ -4,6 +4,32 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.4.1 リリースノート / Release Notes (2026.12.25)
+
+==================================================
+【ViewStereo v0.4.1 新機能・改善点 / New Features & Improvements】
+==================================================
+- アプリ容量の大幅削減（約 1.0 GB → 176 MB）& 補助 AI モデル共有管理:
+  - 同梱していた `DDColor-Large` を実機検証済み FP16 版（サイズ半減・約 1.35〜1.46 倍高速・知覚無劣化）へ移行し、GitHub Releases（`haeckel/StereoStudio-Models`）からのオンデマンド導入に変更。
+  - 全 5 アプリ共通の保存先 `~/Library/Application Support/StereoStudio/Models/` により、深度 9 種＋補助 3 種（`DDColor-Large FP16` / `DDColor Tiny` / `LaMa`）をアプリ間で重複なく共有し、1 クリック取得／削除・一括メモリ解放に対応。
+  - 補助モデル管理 UI およびバッチ処理時の未導入ガードを追加。
+- AI 彩色 2 モードの表現刷新 & 仕上げ:
+  - `Natural Full Color (AI)` に暗部クロマガード（低輝度マゼンタ／青紫暴走抑制）を追加。
+  - `1890s Hand-Tinted (Watercolor)` を透明水彩ウォッシュ・暗部/明部透明抜け・鶏卵紙温かみ連動へ刷新し、`Warmth` を 1890s 専用化。
+  - 彩色強度の既定値・リセット値を `70%` へ統一（既存 `.vstereo` 保存値は優先維持）し、Swift コンパイラ警告 0 件化を達成。
+
+--------------------------------------------------
+[v0.4.1 New Features & Highlights]
+- Major Bundle Size Reduction (~1.0 GB → 176 MB) & Shared Auxiliary AI Model Management:
+  - Migrated bundled `DDColor-Large` to an on-demand, device-verified FP16 model from GitHub Releases (`haeckel/StereoStudio-Models`) — half the size, ~1.35–1.46x faster, with no perceptible quality loss.
+  - Shared across all 5 Stereo Studio apps via `~/Library/Application Support/StereoStudio/Models/` (9 depth models + 3 auxiliary models: `DDColor-Large FP16`, `DDColor Tiny`, `LaMa`) with one-click download/delete, unified memory release, auxiliary model management UI, and batch missing-model guard.
+- Refined Two-Mode AI Colorization & Polish:
+  - Added dark-region chroma guard to `Natural Full Color (AI)` to suppress low-luminance magenta/violet cast.
+  - Revamped `1890s Hand-Tinted (Watercolor)` with transparent watercolor wash, shadow/highlight transparency, and albumen-paper warmth coupling (`Warmth` scoped exclusively to 1890s mode).
+  - Unified default and reset colorization strength to `70%` (preserving existing `.vstereo` values) and achieved zero Swift compiler warnings.
+
+==================================================
+
 ViewStereo v0.4.0 リリースノート / Release Notes (2026.12.24)
 
 ==================================================
