@@ -41,7 +41,7 @@ Stereo Studio シリーズ間でモデル定義・共有探索・Hugging Face �
 ### 2.2 シリーズ間ゼロ重複共有の仕組み
 
 - ユーザーがすでに **DepthStereo** 等で `Depth Pro 2 Large` や `Depth Pro` をダウンロード済みの場合、ViewStereo は `StudioModelLocator` によって `~/Library/Application Support/DepthStereo/Models/` 等からモデルを自動検出し、**追加ダウンロード・追加ディスク容量ゼロで即座に「利用可能（DepthStereo から共有）」** として利用できる。
-- 逆に ViewStereo 上からオンデマンドダウンロードしたモデルは `~/Library/Application Support/ViewStereo/Models/` に保存され、他シリーズアプリからもそのまま共有・利用可能となる。
+- 逆に ViewStereo 上からオンデマンドダウンロードしたモデル（深度 9 種および補助 3 種：`DDColor-Large FP16` / `DDColor Tiny` / `LaMa`）は全 5 アプリ共通の既定保存先 `~/Library/Application Support/StereoStudio/Models/` に保存され、他シリーズアプリからも重複なく共有・利用可能となる。
 
 ---
 

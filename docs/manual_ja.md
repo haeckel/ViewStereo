@@ -89,7 +89,7 @@ ViewStereo のウィンドウは、視認性と作業効率を両立した 2 ペ
 - **Core ML Card Segmentation (AI)**:
   - オンにすると、3段階カスケード台紙解析エンジン（`StereoCardMountAnalyzer`：スキャン余白分離＆水平化 → CIE Lab 台紙色バリア → 双子窓フィッティング）と内蔵 Core ML モデル（`StereoCardSeg` U-Net）が連携し、極細台紙枠や暗背景写真でも左右写真領域と台紙輝度を高精度に自動推定します。
 - **Segmentation Refiner**:
-  - `MobileSAM`: 高速かつ軽量なマスク精密化エンジン。通常のステレオカードスキャンに最適です。
+  - `SAM 2.1 Tiny` / `SAM 3`: 高速かつ高精度なマスク精密化エンジン。通常のステレオカードスキャンから複雑なアーチ枠まで安定して抽出します。
   - `SAM 2.1 Tiny`: Meta AI の SAM 2.1 Tiny を用いた高精度リファイナー。色褪せや境界が曖昧なカードでも高精度に輪郭を抽出します。
   - `U-Net Only`: `StereoCardSeg` のみで超高速処理を行います。
 - **Card Frame**（現代写真向けフレーム演出）:

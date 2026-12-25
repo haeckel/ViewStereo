@@ -49,7 +49,7 @@ When `StereoCardMode` is `.cropInner` or `.keepArchBlack`:
   - `removeUnilateralNoise`: Detects and attenuates single-view dust, scratches, and emulsion defects with instant non-destructive preview updates.
   - **Vintage Photo Restoration (`VintageRestorationOptions` / `StereoDetailRestorationOptions`)**: Non-destructive print tone presets (`Original`, `Albumen Sepia (1860s)`, `Warm Silver (1890s)`, `Pure Monochrome`), Auto-Level (B/W Point %), Local Contrast (CLAHE %), and a real-time **Compare Before** toggle.
   - **Core ML Optical Deblur (`NAFNetDeblur.mlmodelc`)**: Bundled on-device NAFNet-GoPro model for optical deblurring and edge sharpness recovery, paired with `Foliage / Texture Protection (%)` to prevent stereoscopic retinal rivalry.
-  - **Core ML AI Colorization & Hand-Tint (`StereoColorizer.mlmodelc`)**: Bundled on-device colorization model supporting `1890s Hand-Tinted (Watercolor)`, `Natural Full Color (AI)`, and `Harmonize Existing Hand-Tint` with `Color Intensity (%)` and `Tint Warmth (%)` controls.
+  - **Core ML AI Colorization & Hand-Tint (`DDColor-Large FP16` / `DDColor Tiny`)**: On-demand cross-app shared colorization models (`~/Library/Application Support/StereoStudio/Models/`, fetched from GitHub Releases `haeckel/StereoStudio-Models` / Hugging Face) supporting `1890s Hand-Tinted (Watercolor)` (transparent watercolor wash + 1890s-only `Tint Warmth (%)`), `Natural Full Color (AI)` (with dark-region chroma guard), and `Harmonize Existing Hand-Tint` with `Color Intensity (%)` (default/reset `70%`).
 
 ### Stage 5: Digital Remount & Letterpress OCR Engine
 - **Era-Authentic Mount Presets (`StereoCardMountPreset`)**:

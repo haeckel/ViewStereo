@@ -11,7 +11,7 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `MobileSAM` / `SAM 2.1 Tiny`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, and historical digital remounting in a native Dark-First macOS workflow. For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, and historical digital remounting in a native Dark-First macOS workflow (ultra-light **176 MB** bundle with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
@@ -135,7 +135,7 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 - **Integrated Standby Hero Background**: Integrated high-resolution archival sample hero artwork for initial drop guidance.
 
 ### 🎨 v0.1.3: AI Colorization & Hand-Tint Harmonization (`StereoColorizer`)
-- **On-Device AI & Hand-Tint Colorization**: Bundled `StereoColorizer.mlmodelc` transforms monochrome stereoviews into **Natural Full Color (AI)** or **1890s Hand-Tinted (Watercolor)** prints, or **Harmonizes Existing Hand-Tint** across left and right views.
+- **On-Device AI & Hand-Tint Colorization**: On-demand cross-app shared Core ML models (`DDColor-Large FP16` / `DDColor Tiny`, downloaded from GitHub Releases `haeckel/StereoStudio-Models` to `~/Library/Application Support/StereoStudio/Models/`) transform monochrome stereoviews into **Natural Full Color (AI)** (with dark-region chroma guard) or **1890s Hand-Tinted (Watercolor)** (transparent watercolor wash & albumen-paper `Warmth`), or **Harmonize Existing Hand-Tint** across left and right views (default/reset strength `70%`).
 - **Streamlined Toolbar & SAM 2.1 Tiny Pipeline**: Added dedicated toolbar toggles for Restore, Colorize, Window, Mount, Recipe, and Batch panels, and standardized segmentation on `StereoCardSeg + SAM 2.1 Tiny`.
 
 ### 🎞️ v0.1.2 New: Vintage Photo Restoration & Core ML AI Optical Deblur
@@ -147,7 +147,7 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 - **Refined Arch-Top Shift Bounds & Shortcuts**: Caps horizontal window shift to prevent arch-top clipping (`2.0%` auto / `3.5%` manual limit) and promotes `StereoView` card display to `⌘1` (with `2D` at `⌘8`).
 
 ### 🧩 Core ML Stereoview Card Segmentation
-- **Automatic Card & Arch-Top Detection**: Drop scanned 19th-century stereoview cards directly onto the canvas. `StereoCardSeg` (U-Net) paired with selectable **MobileSAM** or **SAM 2.1 Tiny** refinement accurately isolates left/right photographic prints and authentic arch-top frames.
+- **Automatic Card & Arch-Top Detection**: Drop scanned 19th-century stereoview cards directly onto the canvas. `StereoCardSeg` (U-Net) paired with selectable **SAM 2.1 Tiny** or **SAM 3** refinement accurately isolates left/right photographic prints and authentic arch-top frames.
 - **Flexible Extraction Modes**: Choose between **Crop Inner** (clean rectangular extraction), **Keep Arch (Black)** (preserving original arched borders), or **Off** (for modern L/R pairs and SBS images).
 
 ### 📐 7-DoF Symmetric Homography & MAAIR Crop
@@ -176,7 +176,7 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 
 ```mermaid
 flowchart LR
-    A["Stereoview Card / L+R / SBS"] --> B["Stage 1: Core ML Segmentation<br/>StereoCardSeg + MobileSAM / SAM 2.1 Tiny"]
+    A["Stereoview Card / L+R / SBS"] --> B["Stage 1: Core ML Segmentation<br/>StereoCardSeg + SAM 2.1 Tiny / SAM 3"]
     B --> C["Stage 2: 7-DoF Homography<br/>StereoCore + LAPACK dposv_ + IRLS"]
     C --> D["Stage 3: Window & Restoration<br/>Foreground / Saliency + MAAIR + Color Match"]
     D --> E1["Interactive Preview<br/>8 Stereo Modes & Live Shift"]
