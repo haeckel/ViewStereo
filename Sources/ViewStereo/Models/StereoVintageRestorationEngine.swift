@@ -13,6 +13,12 @@ enum StereoVintageRestorationEngine {
         resolveColorizerModelURL() != nil
     }
 
+    /// キャッシュ済みの復元・彩色 Core ML モデル（NAFNetDeblur / StereoColorizer）をメモリから一括解放する
+    static func releaseCachedModels() {
+        StereoColorizer.releaseCachedModel()
+        StereoDetailRestorer.releaseCachedModel()
+    }
+
     static func resolveDeblurModelURL() -> URL? {
         if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlmodelc") { return u }
         if let u = Bundle.main.url(forResource: "NAFNetDeblur", withExtension: "mlpackage") { return u }

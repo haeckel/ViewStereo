@@ -3215,6 +3215,9 @@ final class ViewStereoViewModel: ObservableObject {
                 depthGamma: gamma,
                 focusRatio: winSetup.focusRatio
             )
+            if releaseAfter {
+                synth.releaseCachedModels()
+            }
 
             // プレビュー用軽量バッファ（最大長辺 previewMaxDimension = 1440）の生成
             let prevScale = min(1.0, Double(Self.previewMaxDimension) / Double(max(srcW, srcH)))
@@ -3332,6 +3335,9 @@ final class ViewStereoViewModel: ObservableObject {
                 depthGamma: gamma,
                 focusRatio: winSetup.focusRatio
             )
+            if releaseAfter {
+                synth.releaseCachedModels()
+            }
 
             let prevScale = min(1.0, Double(Self.previewMaxDimension) / Double(max(srcW, srcH)))
             let prevW = max(1, Int(Double(srcW) * prevScale))
@@ -3950,6 +3956,9 @@ final class ViewStereoViewModel: ObservableObject {
                     )
                     dispL = restored.left
                     dispR = restored.right
+                    if ViewStereoSettings.shared.releaseAIModelsAfterGeneration {
+                        StereoVintageRestorationEngine.releaseCachedModels()
+                    }
                 }
                 if mode != .stereoviewCard {
                     StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: prevCW, height: prevCH, style: style)
@@ -4483,6 +4492,9 @@ final class ViewStereoViewModel: ObservableObject {
                     )
                     dispL = restored.left
                     dispR = restored.right
+                    if ViewStereoSettings.shared.releaseAIModelsAfterGeneration {
+                        StereoVintageRestorationEngine.releaseCachedModels()
+                    }
                 }
                 if mode != .stereoviewCard {
                     StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: w, height: h, style: style)

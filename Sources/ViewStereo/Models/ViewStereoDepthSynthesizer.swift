@@ -18,8 +18,10 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
 
     // MARK: - Memory Management
 
+    /// 深度モデル・LaMa クリーンプレート・DDColor・NAFNet の Core ML キャッシュを一括解放する
     public func releaseCachedModels() {
         core.releaseCachedModels()
+        StereoVintageRestorationEngine.releaseCachedModels()
     }
 
     // MARK: - Model Resolution

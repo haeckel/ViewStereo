@@ -207,6 +207,11 @@ struct ViewStereoApp: App {
                         vm.sendToStudioApp(.panorstereo)
                     }
                     .disabled(!vm.canSendToStudioFromMenu)
+
+                    Button("Send to 2DtoStereo (2D→3D)...") {
+                        vm.sendToStudioApp(.twoDToStereo)
+                    }
+                    .disabled(!vm.canSendToStudioFromMenu)
                 }
                 .disabled(!vm.canSendToStudioFromMenu)
             }
