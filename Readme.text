@@ -4,6 +4,26 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.5.0 リリースノート / Release Notes (2026.12.25)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.5.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- StereoStudio 2026.12 · Shared Model Hub マイルストーンリリース:
+  - 全 5 アプリ共通の AI モデル保存先 `~/Library/Application Support/StereoStudio/Models/`（深度 9 種＋補助 3 種）および `StereoStudioCore v1.0.0` マイルストーン基盤へ完全統合。
+  - v0.4.1 で達成した超軽量化（約 1.0 GB → 176 MB）・DDColor-Large FP16 オンデマンド共有・AI 彩色 2 モード刷新・既定強度 70% 統一・Swift 警告 0 件化を正式マイナーマイルストーンとして集大成。
+  - About 画面に共通エディション名（`2026.12 · Shared Model Hub`）を表示。
+
+--------------------------------------------------
+[v0.5.0 New Features & Highlights]
+- StereoStudio 2026.12 · Shared Model Hub Milestone Release:
+  - Fully unified on the cross-app shared AI model hub (`~/Library/Application Support/StereoStudio/Models/`, 9 depth + 3 auxiliary models) and `StereoStudioCore v1.0.0`.
+  - Consolidates the ultra-light bundle (~1.0 GB → 176 MB), on-demand DDColor-Large FP16 sharing, revamped two-mode AI colorization, unified 70% default strength, and zero Swift compiler warnings.
+  - Displays the shared edition label (`2026.12 · Shared Model Hub`) in the About window.
+
+==================================================
+
 ViewStereo v0.4.1 リリースノート / Release Notes (2026.12.25)
 
 ==================================================
