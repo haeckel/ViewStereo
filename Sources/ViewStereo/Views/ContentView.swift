@@ -2816,7 +2816,8 @@ struct ContentView: View {
                             .disabled(isColorizeOff || vm.isProcessing)
                     }
 
-                    // 3点セット: Tint Warmth (%)
+                    // 3点セット: Tint Warmth (%)（1890s Hand-Tinted 専用）
+                    let isWarmthDisabled = (vm.restorationColorizationMode != .handTinted1890s) || vm.isProcessing
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Tint Warmth (%)")
@@ -2825,20 +2826,24 @@ struct ContentView: View {
                             ResetButton(isModified: abs(vm.restorationPaperWarmth - 30.0) > 0.5) {
                                 vm.restorationPaperWarmth = 30.0
                             }
-                            .disabled(isColorizeOff || vm.isProcessing)
+                            .disabled(isWarmthDisabled)
                             NumericInput(
                                 value: $vm.restorationPaperWarmth,
                                 range: 0.0...100.0,
                                 format: "%.0f"
                             )
-                            .disabled(isColorizeOff || vm.isProcessing)
+                            .disabled(isWarmthDisabled)
                         }
                         Slider(value: $vm.restorationPaperWarmth, in: 0.0...100.0, onEditingChanged: { editing in
                             if editing { vm.beginRecipeSliderUndo(actionName: String(localized: "Paper Warmth")) } else { vm.endRecipeSliderUndo() }
                         })
                             .tint(accent)
-                            .disabled(isColorizeOff || vm.isProcessing)
+                            .disabled(isWarmthDisabled)
                     }
+                    .opacity(vm.restorationColorizationMode == .handTinted1890s ? 1.0 : 0.42)
+                    .help(vm.restorationColorizationMode == .handTinted1890s
+                          ? String(localized: "Adjusts albumen paper & watercolor dye warmth.")
+                          : String(localized: "Available only in 1890s Hand-Tinted (Watercolor) mode."))
                 }
                 .disabled(isColorizeOff)
                 .opacity(isColorizeOff ? 0.45 : 1.0)
