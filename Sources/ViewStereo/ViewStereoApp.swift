@@ -60,7 +60,7 @@ struct ViewStereoApp: App {
     }
 
     private var isJapanese: Bool {
-        Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        StudioDocumentationSupport.prefersJapanese()
     }
 
     var body: some Scene {
@@ -392,10 +392,7 @@ struct ViewStereoApp: App {
                 .keyboardShortcut("?", modifiers: .command)
 
                 Button(isJapanese ? "オンラインマニュアル..." : "Online Manual...") {
-                    let urlStr = isJapanese
-                        ? "https://viewstereo.p-media.jp/docs.html"
-                        : "https://viewstereo.p-media.jp/docs_en.html"
-                    if let url = URL(string: urlStr) {
+                    if let url = StudioDocumentationSupport.onlineManualURL(forAppName: "ViewStereo", isJapanese: isJapanese) {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -503,7 +500,7 @@ private struct AIModelsSettingsTab: View {
     @State private var pendingDeleteAlert: PendingDeleteAlert? = nil
 
     private var isJapanese: Bool {
-        Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        StudioDocumentationSupport.prefersJapanese()
     }
 
     var body: some View {
@@ -1111,7 +1108,7 @@ private struct LibrarySettingsTab: View {
     }
 
     private var isJapanese: Bool {
-        Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
+        StudioDocumentationSupport.prefersJapanese()
     }
 
     private var isDefaultLocation: Bool {
