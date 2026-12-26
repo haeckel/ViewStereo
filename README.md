@@ -17,6 +17,14 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 
 ## 🚀 Key Features
 
+### ✨ v0.5.0 New: 2026.12 Shared Model Hub Milestone (`StereoStudioCore v1.0.0`)
+- **全 5 アプリ共通 AI モデルハブ完全統合**: 共通保存先 `~/Library/Application Support/StereoStudio/Models/`（深度 9 種＋補助 3 種）および `StereoStudioCore v1.0.0` マイルストーン基盤へ完全統合。
+- **リアルステレオ修復スタジオの集大成**: v0.4.0 のリアルステレオ純化と v0.4.1 の超軽量化（176 MB）・AI 彩色 2 モード刷新・Swift 警告 0 件化を正式マイナーマイルストーンとして統合し、About 画面に共通エディション名（`2026.12 · Shared Model Hub`）を表示。
+
+### 📦 v0.4.1 New: Ultra-Light Bundle (~1.0 GB → 176 MB), Shared AI Model Manager & Revamped 2-Mode AI Colorization
+- **アプリ容量の大幅削減 & 補助 AI モデル共有管理**: 同梱していた `DDColor-Large` を実機検証済み FP16 版（サイズ半減・約 1.35〜1.46 倍高速・知覚無劣化）へ移行し、GitHub Releases（`haeckel/StereoStudio-Models`）からのオンデマンド導入に変更。深度 9 種＋補助 3 種（`DDColor-Large FP16` / `DDColor Tiny` / `LaMa`）の 1 クリック取得／削除・一括メモリ解放・バッチ未導入ガードを追加。
+- **AI 彩色 2 モード刷新 & 仕上げ**: `Natural Full Color (AI)` に暗部クロマガードを追加し、`1890s Hand-Tinted (Watercolor)` を透明水彩ウォッシュへ刷新（`Warmth` は 1890s 専用化）。既定／リセット強度を `70%` へ統一し、Swift コンパイラ警告 0 件化を達成。
+
 ### 🥽 v0.4.0 New: Purified Real-Stereo Restoration Studio & UI Polish
 - **リアルステレオ修復専用スタジオへ純化**: 2D→3D 専用ワークスペースモードおよび 2D 動画パイプラインを姉妹アプリ **2DtoStereo** へ独立分離し、動画ドロップ時の 2DtoStereo 案内導線を新設。
 - **ネガポジ反転の完全伝播 & サイドバー／Library 堅牢化**: ネガポジ反転（`isNegativeInverted`）の書き出し・バッチ・空間配信・Handoff 伝播を修正し、Library プレビューの世代ガード、サイドバー選択範囲・バッチ件数・ハイライト同期、出力フォルダ除外、ウェルカム画面・ツールバースライドショー UI を統一・強化。
@@ -217,7 +225,7 @@ flowchart LR
 
 ## 🎨 Stereo Creative Studio Series
 
-ViewStereo shares the Dark-First studio design DNA and `StereoStudioCore` architecture with the Stereo Creative Studio Trilogy:
+ViewStereo is the core archival hub of the 5-app StereoStudio Labs suite built on `StereoStudioCore`:
 
 | Studio | Theme Color | Focus & Pipeline | Official Website |
 | :--- | :--- | :--- | :--- |
@@ -225,7 +233,7 @@ ViewStereo shares the Dark-First studio design DNA and `StereoStudioCore` archit
 | **DepthStereo** | 🟢 Green | 2.5D Monocular AI Metric Depth & Spatial Video | [https://depthstereo.p-media.jp/](https://depthstereo.p-media.jp/) |
 | **PanorStereo** | ⚪️ White | 360° Equirectangular Panoramic AI Depth & ODS Stereo | [https://panorstereo.p-media.jp/](https://panorstereo.p-media.jp/) |
 | **ViewStereo** | 🟠 Amber Gold | 19th-Century Stereoview Restoration, 7-DoF Alignment, Single-Eye Salvage & Remount | [https://viewstereo.p-media.jp/](https://viewstereo.p-media.jp/) |
-| **2DtoStereo** | 🔵 Cobalt Blue | Dedicated AI 2D-to-3D Photo & Video Spatial Conversion (MV-HEVC / SBS / Restoration) | Stereo Creative Studio |
+| **2DtoStereo** | 🔵 Sky Blue | Dedicated AI 2D-to-3D Photo & Video Spatial Conversion (MV-HEVC / SBS / Restoration) | [https://2dtostereo.p-media.jp/](https://2dtostereo.p-media.jp/) |
 
 ---
 
