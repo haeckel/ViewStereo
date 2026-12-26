@@ -4,6 +4,27 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.5.1 リリースノート / Release Notes (2026.12.26)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.5.1 新機能・改善点 / New Features & Improvements】
+==================================================
+- アプリ内ヘルプの日英言語切替 ＆ 言語連動オンラインマニュアル対応（StudioDocumentationSupport）:
+  - `StereoStudioCore` の `HelpView` に日英言語ピッカーおよびオンラインマニュアルボタンを追加し、現在の表示言語に応じたオンラインマニュアル URL へ直接アクセスできるよう整備。
+  - ヘルプメニュー導線およびアプリ内ドキュメント・公式サイト（日英）の表示言語切替連携を統一。
+- ドキュメント最新化 ＆ 独立分離済み機能記述の整理:
+  - `README.md`・`docs/manual_ja.md`・`docs/specification.md`・オンラインマニュアル（日英）を最新仕様へ同期し、v0.4.0 で兄弟アプリ `2DtoStereo` へ分離した 2D 動画・空間ビデオ関連の旧記述を現行仕様セクションから整理・削除。
+
+--------------------------------------------------
+[v0.5.1 New Features & Highlights]
+- Bilingual In-App Help Switcher & Language-Aware Online Manual (StudioDocumentationSupport):
+  - Added a Japanese/English language picker and language-aware online manual button to `StereoStudioCore`'s `HelpView`, and unified Help menu links.
+- Documentation Sync & Legacy Reference Cleanup:
+  - Synced `README.md`, `docs/manual_ja.md`, `docs/specification.md`, and the online manual (ja/en), removing legacy 2D video / Spatial Video descriptions spun off into `2DtoStereo` in v0.4.0 from current-feature sections.
+
+==================================================
+
 ViewStereo v0.5.0 リリースノート / Release Notes (2026.12.25)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 
