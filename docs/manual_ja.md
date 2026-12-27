@@ -1,8 +1,8 @@
-# ViewStereo ユーザーマニュアル v0.5.1
+# ViewStereo ユーザーマニュアル v0.5.2
 
 > [!NOTE]
 > **開発初期段階のご案内**
-> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.5.1）です。仕様変更や機能追加が頻繁に行われます。
+> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.5.2）です。仕様変更や機能追加が頻繁に行われます。
 
 ---
 
@@ -28,15 +28,16 @@
 **ViewStereo（ビューステレオ）** は、19世紀から20世紀初頭にかけて制作された歴史的ステレオカード（Stereoview / Stereograph / Stereo Card）のスキャン画像、および現代の2眼カメラやチャチャ（Cha-Cha）撮影によるステレオ写真を、**Core ML** と **数理幾何最適化（7自由度対称ホモグラフィ）** によって自動検出・位置調整・ステレオウィンドウ最適化し、現代の鑑賞環境（Apple Vision Pro 空間写真、VR用SBS、アナグリフ、デジタル・リマウントカード等）へと復元・変換する macOS ネイティブスタジオアプリケーションです。
 
 ### Stereo Creative Studio シリーズにおける位置づけ
-ViewStereo は、3D Gaussian Splatting の **SplatStereo**、2.5D 単眼AI深度の **DepthStereo**、360° 全天球パノラマの **PanorStereo** と同じ `StereoStudioCore` 共通基盤と Dark-First Studio UI を共有するファミリーアプリケーションです。テーマカラーは19世紀のセピア写真と真鍮製ステレオスコープを想起させる **アンバーゴールド（Amber Gold）** を採用しています。
+ViewStereo は、2D→3D 写真・動画変換の **2DtoStereo**、3D Gaussian Splatting の **SplatStereo**、2.5D 単眼AI深度の **DepthStereo**、360° 全天球パノラマの **PanorStereo** と同じ `StereoStudioCore` 共通基盤・全 5 アプリ共通モデルハブ・Dark-First Studio UI を共有する中核アプリケーションです。テーマカラーは19世紀のセピア写真と真鍮製ステレオスコープを想起させる **アンバーゴールド（Amber Gold）** を採用しています。
 
 ---
 
 ## 2. システム要件とインストール
 
-- **対応OS**: macOS 14.0 (Sonoma) 以降（macOS 15 Sequoia 対応）
+- **対応OS**: **macOS 14.0 (Sonoma) 以降**（本体機能は macOS 14.0+ 維持。オプションのローカル言語 AI〔Gemma 4 E2B Core AI 4K–32K〕のみ **macOS 27.0 以降** の Apple Silicon で独立 XPC Service として動作し、macOS 14〜26 ではルールベース簡易抽出＋案内表示で安全動作）
 - **ハードウェア**: Apple Silicon Mac（M1 / M2 / M3 / M4 シリーズ推奨）
-- **メモリ**: 8 GB 以上（4K〜8Kの高解像度スキャンやバッチ処理には 16 GB 以上を推奨）
+- **メモリ**: 8 GB 以上（4K〜8Kの高解像度スキャンやバッチ処理・言語 AI 利用には 16 GB 以上を推奨）
+- **配布サイズ目安**: `ViewStereo.dmg` 約 **182 MiB（191 MB）**、展開後アプリ約 **246 MB**（オンデマンド共有 AI モデルを除く）
 
 ### インストール手順
 1. 公式サイト（`https://viewstereo.p-media.jp/`）から `ViewStereo.dmg` をダウンロードします。
@@ -155,9 +156,16 @@ ViewStereo は `StereoCore` エンジンにより、左右画像を対称的に�
 - **Print Cut**: `Auto (Match Era)` / `Arched Top` / `Rounded Corners` / `Square`
 - **Center Division**: `Auto` / `Joined (Seamless)` / `Separated (3mm)`
 - **Mount Typography & Text**:
-  - `Letterpress (Auto OCR)`: 元カードの台紙に印刷された番号（上部中央）、タイトル／キャプション（下部）、左右余白の出版社クレジット（縦書き）を Vision OCR で自動読み取りし、活版印刷風タイポグラフィで綺麗に再印字します。
+  - `Letterpress (Auto OCR)`: 元カードの台紙表面 4 領域に印刷された番号（上部中央）、タイトル／キャプション（下部）、左右余白の出版社クレジット（縦書き）を Vision OCR で自動読み取りし、活版印刷風タイポグラフィで綺麗に再印字します。v0.5.2 ではバフ・サーモン・黄土色など暖色台紙での赤透かし除去誤爆を解消し、下部キャプションのタイル分割＆白抜き内側スキャン、左右マージン全高拡張＆`+90°`/`-90°` 両回転自動選択、プレビューキャッシュ経由時の自動 OCR 起動、台紙タブの「OCR 再読み取り」ボタンに対応しました。
   - `Letterpress (Manual)`: 任意の文字を手動入力して印字します。ファイル名をタイトルに流用するオプション（`Use Filename When Title Is Empty`）も搭載しています。
   - `No Text`: 文字なしのクリーンな台紙にします。
+
+### ローカル言語 AI によるアーカイブ OCR 構造化 ＆ 日本語訳ドラフト（v0.5.2・macOS 27.0+）
+- **独立 XPC Service による完全オフライン推論**: 設定（`⌘,`）＞「AI モデル」タブから **Gemma 4 E2B (Core AI 4K–32K)**（モデル本体約 `3.20 GB`、Apache 2.0、Hugging Face からレジューム・SHA-256 検証付きオンデマンド取得）＋永続 ANE キャッシュ（約 `1.11 GB`、事前空き容量 `6 GB` 以上、`~/Library/Application Support/StereoStudio/Models/` 共有保存）を導入できます。推論は独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc` / `CLiteRTLM_mac` v0.21.0）上で完結し、`macOS 14〜26` ではルールベース簡易抽出＋案内表示で安全に動作します。
+- **初回最適化 ＆ ライフサイクル保護**: 初回のみ ANE 最適化（約 2〜3 分・一時ディスク約 `1 GB` 使用、完了後自動削除）が実行され、設定画面の「今すぐ最適化」ボタンで事前完了できます。運用時はアイドル自動停止（既定 `180 秒`、30 秒／180 秒／手動のみ切替可）、高メモリ推論（Depth Pro 2 / SAM 3 / NAFNet・DDColor）前の自動退避、同期終了による 0 MB リセットで安全にメモリを解放します。
+- **Pass 1 構造化抽出 ＆ Pass 2 日本語訳ドラフト**:
+  - **1-shot ハイブリッド Pass 1**: 表面 OCR テキストから `Original Title`（主表示）・日本語タイトル AI ドラフト・撮影地・出版社・推定年代・要約・タグを抽出し、`.vslib` 既存 2 層キャッシュの `auto/` へ保存（手動確定した `items/` は非上書き保護）。ファイルブラウザの横断検索索引にも自動連携します。
+  - **オンデマンド Pass 2 日本語訳ドラフト**: 有効なキャプション／タイトルから日本語訳ドラフトを生成します（空入力・ノイズ入力ガードおよび想定外文字種検出付き）。
 
 ---
 

@@ -4,6 +4,33 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.5.2 リリースノート / Release Notes (2026.12.27)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.5.2 新機能・改善点 / New Features & Improvements】
+==================================================
+- ローカル言語 AI（Gemma 4 E2B Core AI 4K–32K）によるアーカイブ OCR 構造化 ＆ 日本語訳ドラフト生成:
+  - `ViewStereo` 本体は `macOS 14.0+` を維持したまま、言語 AI（Apple Neural Engine / Core AI）のみ `macOS 27.0+` で独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc` / `CLiteRTLM_mac` v0.21.0）上で完全オフライン実行（`macOS 14〜26` ではルールベース簡易抽出＋案内表示で安全動作）。
+  - モデル本体（約 3.20 GB、Apache 2.0、オンデマンド取得・レジューム・SHA-256 検証）＋永続 ANE キャッシュ（約 1.11 GB、事前空き容量 6 GB 以上、共有フォルダ保存）。初回最適化（約 2〜3 分・一時約 1 GB 自動削除）と「今すぐ最適化」導線、アイドル自動停止（既定 180 秒）・高メモリ推論（Depth Pro 2 / SAM 3 / NAFNet・DDColor）前自動退避・同期終了による 0 MB リセットを搭載。
+  - 1-shot ハイブリッド Pass 1 構造化抽出（`Original Title` 主表示＋日本語タイトル AI ドラフト、`.vslib` 既存 2 層キャッシュ `auto/` 保存＆手動設定 `items/` 非上書き保護、ファイルブラウザ横断検索索引連携）およびオンデマンド Pass 2 日本語訳ドラフト生成（空/ノイズ入力ガード・想定外文字種検出）に対応。
+- 19 世紀ステレオカード表面 4 領域 Vision OCR の抜本改善:
+  - バフ・サーモン・黄土色など暖色台紙での赤透かし除去誤爆を修正し、下部キャプションのタイル分割＆白抜き内側スキャン、左右マージン全高拡張＆`+90°`/`-90°` 両回転自動選択に対応。
+  - プレビューキャッシュ経由時の自動 OCR 起動に対応し、台紙タブへ「OCR 再読み取り」ボタンを追加。
+- ライセンス・配布情報更新:
+  - `LiteRT-LM (CLiteRTLM_mac.xcframework v0.21.0)` および `Gemma 4 E2B` の Apache 2.0 帰属・商標注意を同期（配布目安: DMG 約 182 MiB / 191 MB、展開後約 246 MB）。
+
+--------------------------------------------------
+[v0.5.2 New Features & Highlights]
+- On-Device Language AI (Gemma 4 E2B Core AI 4K–32K) Archival OCR Structuring & Japanese Translation Draft:
+  - Keeps `ViewStereo` compatible with `macOS 14.0+` while activating Apple Neural Engine (Core AI) language inference on `macOS 27.0+` inside an isolated XPC Service (`jp.p-media.ViewStereo.LLMService.xpc` / `CLiteRTLM_mac` v0.21.0), 100% offline (`macOS 14–26` safely falls back to rule-based extraction with guidance).
+  - On-demand model download (~3.20 GB, Apache 2.0, resume & SHA-256 verification) + persistent ANE cache (~1.11 GB, >= 6 GB free space required, shared folder storage), first-run ANE optimization (~2–3 min, ~1 GB auto-cleaned temp disk) with "Optimize Now", idle auto-unload (default 180s), automatic pre-inference eviction before high-memory Core ML workloads (Depth Pro 2 / SAM 3 / NAFNet / DDColor), and synchronous termination back to 0 MB.
+  - 1-shot hybrid Pass 1 structured extraction (`Original Title` primary display + Japanese AI title draft, `.vslib` 2-layer cache saving into `auto/` without overwriting manual `items/`, File Browser cross-search index integration) and on-demand Pass 2 Japanese translation drafting (empty/noise input guards & unexpected-script detection).
+- Major 19th-Century Front-Face 4-Region Vision OCR Overhaul:
+  - Fixed red-watermark removal false positives on warm-toned mounts (buff, salmon, ochre), added tiled bottom-caption OCR with white-text inner scan, full-height left/right margin expansion with automatic `+90°`/`-90°` rotation selection, automatic OCR trigger via preview cache, and a "Re-read OCR" button in the Mount tab.
+
+==================================================
+
 ViewStereo v0.5.1 リリースノート / Release Notes (2026.12.26)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.5.1)</title>
+<title>ViewStereo クイックリファレンス (v0.5.2)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.5.1</span>
+        <span class="ver-pill">v0.5.2</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -694,12 +694,13 @@
         </div>
 
         <div class="card" data-searchable>
-          <div class="card-title">Tab 1：デジタル・リマウント &amp; OCR <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
+          <div class="card-title">Tab 1：デジタル・リマウント &amp; 4領域 OCR / 言語 AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
           <ul>
             <li><strong>表示切替：</strong> <kbd>⌘</kbd><kbd>1</kbd>（StereoView）でリマウント結果をリアルタイム確認。</li>
             <li><strong>時代別台紙プリセット（8種）：</strong> Original / Auto Sample / 1900s Keystone Dark / 1880s Buff / 1870s Terracotta・Victorian Green / 1860s Chrome Yellow / 1850s Ivory。</li>
             <li><strong>物理仕様：</strong> Standard (7×3.5 in) / Cabinet / Imperial、印画カット（Arched Top / Rounded / Square）。</li>
-            <li><strong>2パス Vision OCR：</strong> タイトルや出版社クレジットを抽出し活版風再印字＋EXIF/IPTC 埋込。</li>
+            <li><strong>表面 4 領域 Vision OCR ＆ 再読み取り：</strong> 暖色台紙での誤爆を抑え、下部キャプション分割スキャンと左右マージン全高 ±90° 自動回転で高精度抽出。「OCR 再読み取り」ボタンで再実行でき、活版風再印字＋EXIF/IPTC 埋込に対応。</li>
+            <li><strong>AI アーカイブ構造化 ＆ 日本語訳ドラフト（macOS 27.0+）：</strong> 独立 XPC 上の Gemma 4 E2B（ANE / 完全オフライン）で Pass 1 構造化抽出（<code>Original Title</code> 主表示＋日本語タイトル AI ドラフト・ブラウザ検索索引連携・<code>.vslib</code> 2層キャッシュ <code>auto/</code> 保存＆手動 <code>items/</code> 非上書き保護）とオンデマンド Pass 2 日本語訳ドラフト生成を実行。macOS 14〜26 ではルールベース簡易抽出で安全動作。</li>
           </ul>
         </div>
 
@@ -729,7 +730,7 @@
           <li><strong>静止画（11形式）：</strong> <code>Spatial Photo (HEIC)</code>、<code>StereoView Card</code>、<code>SBS</code>、<code>LR/RL</code>、<code>Separate L/R</code>、<code>Dubois / Color / Gray Anaglyph</code>、<code>Polarized</code>、<code>MPO</code>、<code>2D</code>。</li>
           <li><strong>2D 写真・動画の 3D 変換：</strong> 2D 静止画・2D 動画の 3D 変換は専用兄弟アプリ <strong>2DtoStereo</strong> をご利用ください。</li>
           <li><strong>完全非破壊管理：</strong> 調整とキャッシュは集中ライブラリ（<code>~/Pictures/ViewStereo Library.vslib</code>）や <code>.vstereo</code> に保存され、元画像は一切上書きされません。</li>
-          <li><strong>連携機能：</strong> ツールバーから macOS「写真」アプリへ空間配信、<code>File ＞ Send to Studio</code> で <strong>SplatStereo / DepthStereo / PanorStereo</strong> へ直接連携。</li>
+          <li><strong>連携機能：</strong> ツールバーから macOS「写真」アプリへ空間配信、<code>File ＞ Send to Studio</code> で <strong>2DtoStereo / SplatStereo / DepthStereo / PanorStereo</strong> へ直接連携。</li>
         </ul>
       </div>
     </section>
@@ -762,15 +763,27 @@
       </div>
     </section>
 
-    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.3.9) -->
+    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.5.2) -->
     <section id="recent" data-section>
-      <h2><span class="sec-tag">v0.3.5–0.3.9</span> スライドショー・各種マウント対応・片眼救済の高品質化</h2>
+      <h2><span class="sec-tag">v0.5.2</span> ローカル言語 AI アーカイブ OCR 構造化 ＆ 表面 4 領域 Vision OCR 刷新</h2>
       <div class="card" data-searchable>
         <table>
           <thead>
             <tr><th>機能</th><th>概要・操作ポイント</th></tr>
           </thead>
           <tbody>
+            <tr data-searchable>
+              <td><strong>ローカル言語 AI（Gemma 4 E2B Core AI 4K–32K）</strong></td>
+              <td>本体は <strong>macOS 14.0+</strong> 維持のまま、<strong>macOS 27.0+</strong> Apple Silicon では独立 XPC Service（<code>jp.p-media.ViewStereo.LLMService.xpc</code> / <code>CLiteRTLM_mac</code> v0.21.0）上で完全オフライン実行します（macOS 14〜26 ではルールベース簡易抽出＋案内表示）。設定（<kbd>⌘</kbd><kbd>,</kbd>）＞「AI モデル」からモデル本体（約 3.20 GB、Apache 2.0、レジューム・SHA-256 検証）をオンデマンド取得でき、永続 ANE キャッシュ（約 1.11 GB・事前空き容量 6 GB 以上）は共有フォルダへ保存されます。初回最適化（約 2〜3 分・一時約 1 GB 自動削除）用の「今すぐ最適化」導線、アイドル自動停止（既定 180 秒）、高メモリ推論（Depth Pro 2 / SAM 3 / NAFNet・DDColor）前自動退避、同期終了による 0 MB リセットを備えます。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Pass 1 構造化 ＆ Pass 2 日本語訳ドラフト</strong></td>
+              <td>Tab 1（台紙）から 1-shot ハイブリッド Pass 1 構造化抽出を実行でき、<code>Original Title</code> 主表示＋日本語タイトル AI ドラフト・撮影地・出版社・推定年代・要約・タグを <code>.vslib</code> の 2 層キャッシュ <code>auto/</code> へ保存（手動確定済みの <code>items/</code> は非上書き保護）し、ファイルブラウザ横断検索へ連携します。さらにオンデマンドの Pass 2 日本語訳ドラフト生成（空/ノイズ入力ガード・想定外文字種検出付き）に対応します。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>表面 4 領域 Vision OCR 抜本改善</strong></td>
+              <td>バフ・サーモン・黄土色など暖色台紙での赤透かし除去誤爆を修正。下部キャプションのタイル分割＆白抜き内側スキャン、左右マージン全高拡張＆<code>+90°</code>/<code>-90°</code> 両回転自動選択、プレビューキャッシュ経由時の自動 OCR 起動、および台紙タブの「OCR 再読み取り」ボタンを追加しました。</td>
+            </tr>
             <tr data-searchable>
               <td><strong>ステレオスライドショー</strong></td>
               <td>フルスクリーンおよび外部ディスプレイ／3D TV 出力に対応。出力先ディスプレイ、再生対象（ワークスペース全体／選択のみ）、切替間隔、立体視方式、SBS フィット方式（標準 SBS / Full-SBS 左右独立 / Half-SBS 3D TV 50%）、物理偏光インターレース、トランジション（黒挟みフェード / カット / 短クロスフェード）を設定可能。外部出力中はメインブラウザ選択と連動してスライドが切り替わります。</td>

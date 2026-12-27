@@ -43,8 +43,8 @@ ViewStereo shares the following optional Core ML models across StereoStudio Labs
   - **Depth Anything 3 (`DA3Mono-Large`)**: ByteDance Seed — Apache License 2.0
   - **Depth Anything V2 (Small / Large)**: Small (Apache License 2.0), Large (CC-BY-NC-4.0)
 - **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm` — On-Demand, macOS 27.0+ Apple Silicon)**
-  - **Authors**: Google LLC (LiteRT Community distribution: `litert-community/gemma-4-E2B-it-litert-lm`)
-  - **Role**: Optional on-device archival OCR structuring and Japanese translation running on Apple Neural Engine (Core AI) via the isolated `ViewStereoLLMService.xpc` helper.
+  - **Authors**: Google LLC (LiteRT Community distribution on Hugging Face: [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm))
+  - **Role**: Optional 100% on-device (offline) archival OCR structuring and Japanese translation drafting running on Apple Neural Engine (Core AI) via the isolated `jp.p-media.ViewStereo.LLMService.xpc` helper (user-initiated on-demand download from Hugging Face with SHA-256 verification).
   - **Copyright**: Copyright Google LLC.
   - **License**: Apache License, Version 2.0 ([https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0))
   - **Trademark Notice**: "Google" and "Gemma" are trademarks of Google LLC. ViewStereo is an independent application and is not affiliated with, endorsed by, or sponsored by Google LLC.

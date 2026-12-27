@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.5.1)</title>
+<title>ViewStereo Quick Reference (v0.5.2)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.5.1</span>
+        <span class="ver-pill">v0.5.2</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -639,12 +639,13 @@
         </div>
 
         <div class="card" data-searchable>
-          <div class="card-title">Tab 1: Digital Remount &amp; OCR <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
+          <div class="card-title">Tab 1: Digital Remount, 4-Region OCR &amp; Language AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
           <ul>
             <li><strong>Live Preview:</strong> Press <kbd>⌘</kbd><kbd>1</kbd> (StereoView) to preview remounted cards live.</li>
             <li><strong>8 Era Mount Presets:</strong> Original, Auto Sample, 1900s Keystone Dark, 1880s Buff, 1870s Terracotta / Victorian Green, 1860s Chrome Yellow, 1850s Ivory.</li>
             <li><strong>Physical Specs:</strong> Standard (7×3.5 in), Cabinet, Imperial; Arched Top / Rounded / Square cuts.</li>
-            <li><strong>2-Pass Vision OCR:</strong> Extracts card titles &amp; publisher credits for letterpress reprint and EXIF/IPTC metadata.</li>
+            <li><strong>4-Region Front-Face Vision OCR &amp; Re-read:</strong> Avoids warm-mount false positives with tiled bottom-caption inner scanning and full-height ±90° side-margin auto-rotation; includes a "Re-read OCR" button alongside letterpress reprinting and EXIF/IPTC metadata embedding.</li>
+            <li><strong>AI Archival Structuring &amp; Japanese Draft (macOS 27.0+):</strong> Runs Gemma 4 E2B (ANE / 100% offline) inside an isolated XPC worker for Pass 1 structured extraction (<code>Original Title</code> primary display + Japanese AI title draft, File Browser search indexing, <code>.vslib</code> 2-layer cache saving to <code>auto/</code> without overwriting manual <code>items/</code>) and on-demand Pass 2 Japanese translation drafting. On macOS 14–26, rule-based parsing runs safely with guidance.</li>
           </ul>
         </div>
 
@@ -674,7 +675,7 @@
           <li><strong>11 Image Formats:</strong> <code>Spatial Photo (HEIC)</code>, <code>StereoView Card</code>, <code>SBS</code>, <code>LR/RL</code>, <code>Separate L/R</code>, <code>Dubois / Color / Gray Anaglyph</code>, <code>Polarized</code>, <code>MPO</code>, and <code>2D</code>.</li>
           <li><strong>2D Photo &amp; Video Conversion:</strong> Dedicated 2D-to-3D photo and video conversion is provided by our companion app <strong>2DtoStereo</strong>.</li>
           <li><strong>100% Non-Destructive:</strong> Adjustments and caches are stored in <code>~/Pictures/ViewStereo Library.vslib</code> and <code>.vstereo</code> sidecars—originals are never modified.</li>
-          <li><strong>Ecosystem:</strong> One-click Spatial Delivery to Apple Photos, and <code>File &gt; Send to Studio</code> for <strong>SplatStereo / DepthStereo / PanorStereo</strong>.</li>
+          <li><strong>Ecosystem:</strong> One-click Spatial Delivery to Apple Photos, and <code>File &gt; Send to Studio</code> for <strong>2DtoStereo / SplatStereo / DepthStereo / PanorStereo</strong>.</li>
         </ul>
       </div>
     </section>
@@ -707,15 +708,27 @@
       </div>
     </section>
 
-    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.3.9) -->
+    <!-- 5b. RECENT FEATURES (v0.3.5 - v0.5.2) -->
     <section id="recent" data-section>
-      <h2><span class="sec-tag">v0.3.5–0.3.9</span> Slideshow, Slide/Reel Mounts &amp; Single-Eye Salvage Upgrades</h2>
+      <h2><span class="sec-tag">v0.5.2</span> On-Device Language AI Archival OCR &amp; 4-Region Vision OCR Overhaul</h2>
       <div class="card" data-searchable>
         <table>
           <thead>
             <tr><th>Feature</th><th>Overview &amp; Usage</th></tr>
           </thead>
           <tbody>
+            <tr data-searchable>
+              <td><strong>On-Device Language AI (Gemma 4 E2B Core AI 4K–32K)</strong></td>
+              <td>ViewStereo stays compatible with <strong>macOS 14.0+</strong> while activating Apple Neural Engine (Core AI) language inference on <strong>macOS 27.0+</strong> Apple Silicon inside an isolated XPC Service (<code>jp.p-media.ViewStereo.LLMService.xpc</code> / <code>CLiteRTLM_mac</code> v0.21.0), 100% offline (macOS 14–26 safely falls back to rule-based extraction with guidance). Download the model (~3.20 GB, Apache 2.0, resumable with SHA-256 verification) in Settings (<kbd>⌘</kbd><kbd>,</kbd>) &gt; AI Models; persistent ANE cache (~1.11 GB, >= 6 GB free space required) is stored in the shared models folder. Includes "Optimize Now" for first-run optimization (~2–3 min, ~1 GB auto-cleaned temp disk), idle auto-unload (default 180s), automatic eviction before high-memory workloads (Depth Pro 2 / SAM 3 / NAFNet / DDColor), and synchronous termination back to 0 MB.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Pass 1 Structuring &amp; Pass 2 Japanese Draft</strong></td>
+              <td>Run 1-shot hybrid Pass 1 structured extraction from Tab 1 (Mount) to display <code>Original Title</code> alongside a Japanese AI title draft, location, publisher, estimated date, summary, and tags—saved into <code>.vslib</code>'s 2-layer cache (<code>auto/</code>, never overwriting manual <code>items/</code>) and indexed for File Browser cross-search—plus on-demand Pass 2 Japanese translation drafting with empty/noise input guards and unexpected-script detection.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>4-Region Front-Face Vision OCR Overhaul</strong></td>
+              <td>Fixes red-watermark removal false positives on warm-toned mounts (buff, salmon, ochre), adds tiled bottom-caption scanning with white-text inner scan, full-height left/right margin expansion with automatic <code>+90°</code>/<code>-90°</code> rotation selection, automatic OCR launch on preview-cache loads, and a "Re-read OCR" button in the Mount tab.</td>
+            </tr>
             <tr data-searchable>
               <td><strong>Stereo Slideshow</strong></td>
               <td>Fullscreen and external display / 3D TV output with configurable Target Display, Scope, Interval, Display Mode, SBS Fit Mode (Standard SBS / Full-SBS Split Fit / Half-SBS 3D TV 50%), physical polarized interlacing, and transitions (Dip to Black / Cut / Short Crossfade). Syncs with main browser selection in external display mode.</td>

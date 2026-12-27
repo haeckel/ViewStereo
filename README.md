@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.5.1-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.5.2-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -11,11 +11,20 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, and historical digital remounting in a native Dark-First macOS workflow (ultra-light **176 MB** bundle with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 4-region front-face Vision OCR, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**182 MiB / 191 MB**, ~**246 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
 ## 🚀 Key Features
+
+### 🧠 v0.5.2 New: On-Device Language AI Archival OCR Structuring (Gemma 4 E2B ANE XPC) & Overhauled 4-Region Vision OCR
+- **ローカル言語 AI（Gemma 4 E2B Core AI 4K–32K）によるアーカイブ OCR 構造化＆日本語訳ドラフト**:
+  - `ViewStereo` 本体は **`macOS 14.0+` 維持**のまま、言語 AI（Apple Neural Engine / Core AI）のみ **`macOS 27.0+`** で独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc` / `CLiteRTLM_mac.xcframework` v0.21.0）上で 100% オフライン実行（`macOS 14〜26` ではルールベース簡易抽出＋案内表示で安全動作）。
+  - モデル本体（約 `3.20 GB`、Apache 2.0、Hugging Face からオンデマンド取得・レジューム・SHA-256 検証）＋永続 ANE キャッシュ（約 `1.11 GB`、事前空き容量 `6 GB` 以上、共有フォルダ `~/Library/Application Support/StereoStudio/Models/` 保存）。初回最適化（約 2〜3 分・一時約 `1 GB` 自動削除）と「今すぐ最適化」導線、アイドル自動停止（既定 `180 秒`）・高メモリ推論（Depth Pro 2 / SAM 3 / NAFNet・DDColor）前自動退避・同期終了による 0 MB リセットに対応。
+  - **1-shot ハイブリッド Pass 1 構造化抽出**（`Original Title` 主表示＋日本語タイトル AI ドラフト、`.vslib` 既存 2 層キャッシュ `auto/` 保存＆手動設定 `items/` 非上書き保護、ファイルブラウザ横断検索索引連携）および**オンデマンド Pass 2 日本語訳ドラフト生成**（空/ノイズ入力ガード・想定外文字種検出）を搭載。
+- **19 世紀ステレオカード表面 4 領域 Vision OCR の抜本改善**:
+  - バフ・サーモン・黄土色など暖色台紙での赤透かし除去誤爆を修正し、下部キャプションのタイル分割＆白抜き内側スキャン、左右マージン全高拡張＆`+90°`/`-90°` 両回転自動選択を実装。
+  - プレビューキャッシュ経由時の自動 OCR 起動に対応し、台紙タブに「OCR 再読み取り」ボタンを追加。
 
 ### 📖 v0.5.1 New: Bilingual In-App Help Switcher & Documentation Sync (`StudioDocumentationSupport`)
 - **アプリ内ヘルプの日英言語ピッカー ＆ 言語連動オンラインマニュアル**: `StereoStudioCore` の `StudioDocumentationSupport` により、ヘルプウィンドウ内の日英切替ピッカー・オンラインマニュアルボタン・ヘルプメニュー導線を統一。

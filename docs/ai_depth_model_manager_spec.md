@@ -1,8 +1,8 @@
 # ViewStereo 技術検討書および機能仕様書：深度推定 AI モデル管理・オンデマンド導入・マルチエンジン対応（AI Depth Model Manager Specification）
 
-**対象バージョン**: ViewStereo v0.5.1  
-**作成日**: 2026年11月22日  
-**関連プロダクト**: `ViewStereo`, `StereoStudioCore`, `DepthStereo`, `PanorStereo`, `SplatStereo`
+**対象バージョン**: ViewStereo v0.5.2  
+**作成日**: 2026年11月22日（最終同期: 2026年12月27日）  
+**関連プロダクト**: `ViewStereo`, `2DtoStereo`, `StereoStudioCore`, `DepthStereo`, `PanorStereo`, `SplatStereo`
 
 ---
 
@@ -127,12 +127,16 @@ Stereo Studio シリーズ間でモデル定義・共有探索・Hugging Face �
    - **メモリ管理セクション**:
      - `推論完了後に深度 AI モデルをメモリから解放する` トグル（デフォルト `ON`）
      - `[今すぐメモリを解放]` ボタン（キャッシュ中の Core ML モデル・`VNCoreMLModel` を即座に破棄し、完了メッセージを一時表示）
+   - **オンデマンド補助 AI モデルセクション（全 5 アプリ共有）**:
+     - `~/Library/Application Support/StereoStudio/Models/` に共有保存される補助 Core ML モデル（`DDColor-Large Artistic FP16`、`DDColor Tiny`、`LaMa`、`SAM 3`）の 1 クリック取得・削除・メモリ解放を管理。
+   - **オンデマンド言語 AI モデルセクション（Gemma 4 E2B Core AI 4K–32K・macOS 27.0+）**:
+     - `StudioLanguageModel` / `StudioLanguageModelDownloader` により `gemma-4-E2B-it_coreai_4k_32k.litertlm`（約 `3.20 GB`、Apache 2.0、レジューム・SHA-256 検証）＋永続 ANE キャッシュ（約 `1.11 GB`、事前空き容量 `6 GB` 以上）を共通保存先へ管理。
+     - 初回 ANE 最適化（約 2〜3 分・一時約 `1 GB` 自動削除）用の「今すぐ最適化」ボタン、アイドル自動停止設定（`30 秒後` / `180 秒後（既定）` / `手動のみ`）、手動メモリ解放（独立 XPC Service の同期終了による 0 MB リセット）、および `Depth Pro 2` / `SAM 3` / `NAFNet`・`DDColor` 等の高メモリ推論前自動退避を提供（`macOS 14〜26` では非対応案内＋ルールベース簡易抽出で安全動作）。
    - **内蔵修復・解析 AI モデルセクション（情報表示）**:
-     - ViewStereo アプリに最初から同梱されている以下の 4 モデルについて「同梱済み・利用可能」のステータス一覧を表示：
+     - ViewStereo アプリに最初から同梱されている以下の 3 モデルについて「同梱済み・利用可能」のステータス一覧を表示（`DDColor / StereoColorizer` は v0.4.1 でオンデマンド共有モデルへ移行済み）：
        - `StereoCardSeg`（ステレオカード台紙・写真自動切り出し）
        - `SAM 2.1 Tiny`（対象被写体高精度セグメンテーション）
        - `NAFNet Deblur`（ピントボケ・手ブレ光学復元）
-       - `StereoColorizer`（歴史的モノクロ写真の AI カラー化）
 
 ### 5.2 メイン画面（救済バナー）との連動
 

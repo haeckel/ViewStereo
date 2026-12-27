@@ -1,7 +1,7 @@
-# ViewStereo Technical Specification (v0.5.1)
+# ViewStereo Technical Specification (v0.5.2)
 
 ## 1. System Overview
-**ViewStereo** is a native macOS 14.0+ (SwiftUI / AppKit) application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, and modern spatial media export. It builds upon `StereoStudioCore` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML), Vision, and Accelerate (LAPACK).
+**ViewStereo** is a native macOS 14.0+ (SwiftUI / AppKit) application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 4-region front-face OCR, on-device Language AI archival structuring (macOS 27.0+ Apple Silicon via isolated XPC), and modern spatial photo export. It builds upon `StereoStudioCore` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), Vision, and Accelerate (LAPACK). Distribution footprint: `ViewStereo.dmg` ~**182 MiB (191 MB)**, ~**246 MB** expanded (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).
 
 ---
 
@@ -57,22 +57,33 @@ When `StereoCardMode` is `.cropInner` or `.keepArchBlack`:
 - **Physical Geometry**:
   - 7-inch standard card dimensions: `Standard (7 × 3.5 in)`, `Cabinet (7 × 4.0 in)`, `Imperial (7 × 4.5 in)`.
   - Curved mount shading (post-1879 convex card simulation), rounded vs. square mount corners, print cut styles (`archTop`, `roundedCorners`, `square`), and center gap (`joined` vs. `separated` 3mm).
-- **Vision OCR Typography**:
-  - Asynchronous OCR extracts top-center catalog numbers, bottom captions, and rotated left/right margin publisher credits, re-typesetting them with `CoreText` letterpress styling.
+- **4-Region Front-Face Vision OCR Typography**:
+  - Asynchronous OCR extracts top-center catalog numbers, bottom captions (tiled scan with white-text inner scan), and full-height left/right margin publisher credits (automatic `+90°` / `-90°` rotation selection), guarded against red-watermark false positives on warm-toned mounts (buff, salmon, ochre). Supports automatic OCR trigger on preview-cache loads, manual **Re-read OCR** in the Mount tab, and `CoreText` letterpress re-typesetting.
 
-### Stage 6: Display & Export
+### Stage 6: On-Device Language AI Archival Structuring & Translation (`ViewStereoLLMService.xpc`)
+- **OS Isolation & Runtime**:
+  - Main app binary maintains `minos 14.0` with zero link dependency on LiteRT/Core AI.
+  - Isolated XPC Service (`jp.p-media.ViewStereo.LLMService.xpc`, `LSMinimumSystemVersion = 27.0`) embeds `CLiteRTLM_mac.xcframework` v0.21.0 (`arm64` Apple Core AI dispatch) to run **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm`)** 100% offline on Apple Neural Engine (`macOS 14–26` safely falls back to rule-based parsing with guidance).
+- **Model Storage & ANE Lifecycle (`StudioLanguageModel` / `StudioLLMLifecycleController`)**:
+  - On-demand Hugging Face download (~`3.20 GB`, Apache 2.0, resumable with SHA-256 verification) + persistent ANE cache (~`1.11 GB`, `>= 6 GB` free space pre-check) under `~/Library/Application Support/StereoStudio/Models/`.
+  - First-run ANE optimization (~2–3 min, ~`1 GB` temporary disk auto-cleaned) with **Optimize Now** pre-warm button, idle auto-unload (default `180s`, configurable `30s` / `180s` / manual), automatic pre-inference eviction before high-memory workloads (Depth Pro 2 / SAM 3 / NAFNet / DDColor), and synchronous termination back to 0 MB.
+- **2-Pass Archival Pipeline & 2-Layer Cache**:
+  - **Pass 1 (1-shot Hybrid Structuring)**: Extracts `Original Title` (primary display), Japanese AI title draft, location, publisher, estimated date, summary, and tags into `.vslib`'s 2-layer cache (`auto/`, never overwriting user-confirmed `items/`), synced to the File Browser cross-search index.
+  - **Pass 2 (On-Demand Japanese Translation Draft)**: Generates an editable Japanese translation draft with empty/noise input guards and unexpected-script detection.
+
+### Stage 7: Display & Export
 - **8 Real-Time Display Modes**: `StereoView`, `SBS`, `LR/RL`, `Dubois`, `Color Anaglyph`, `Gray Anaglyph`, `Polarized`, `2D`.
 - **11 Export Layouts**: All 8 display layouts (JPEG/PNG) plus `Separate L/R`, `Spatial Photo (HEIC / MV-HEVC)` via `StereoStudioCore.SpatialPhotoExporter`, and `MPO (3D Camera)`.
 - **Batch Engine**: Asynchronous folder processing with `Auto (L/R Pairs + SBS)`, `SBS Images Only`, and `Consecutive L/R Pairs` modes, plus per-item `.txt` adjustment reports.
 - **Scope Boundary**: Dedicated 2D-to-3D photo/video conversion and MV-HEVC Spatial Video generation were spun off to companion app **2DtoStereo** in v0.4.0; ViewStereo focuses exclusively on real-stereo restoration (retaining Single-Eye AI Depth salvage for unilaterally damaged stereo pairs).
 
-### Stage 7: Memory Lifecycle & Hardened Symmetrical Localization
+### Stage 8: Memory Lifecycle & Hardened Symmetrical Localization
 - **Buffer Lifecycle Management**:
-  - Proactive cache clearance routines (`clearDepthSynthesisCache`, `clearStaticImageBuffers`) invoked across document transitions and reset actions to prevent memory leaks during long-running sessions.
+  - Proactive cache clearance routines (`clearDepthSynthesisCache`, `clearStaticImageBuffers`, and XPC `StudioLLMLifecycleController` eviction/shutdown) invoked across document transitions, high-memory Core ML workloads, and reset actions to prevent memory leaks during long-running sessions.
 - **Segmentation Bounds Safety**:
   - Strict lower-upper bound verification (`guard minX < maxX, minY < maxY`) on corner and border sampling scans preventing fatal runtime exceptions.
 - **Symmetrical Localization**:
-  - 100% parity across English and Japanese resource strings (493 keys) with unified programmatic keys (`String(localized: ...)`).
+  - 100% parity across English and Japanese resource strings (`en.lproj` / `ja.lproj`) with unified programmatic keys (`String(localized: ...)`).
 
 ---
 
