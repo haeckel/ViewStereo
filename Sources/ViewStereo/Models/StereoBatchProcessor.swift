@@ -152,6 +152,8 @@ enum StereoBatchProcessor {
         let useSaliency: Bool
         let keepAR: Bool
         let colorMode: StereoAutoColorMode
+        let colorEngine: StereoAutoColorEngine
+        let colorStrength: Double
         let removeNoise: Bool
         let frameStyle: StereoFrameStyle
         let exportLayout: StereoExportLayout
@@ -504,10 +506,17 @@ enum StereoBatchProcessor {
         }
 
         // B. ステレオ画像（カード / SBS / L+Rペア）
+        let itemColorMode = batchItemSetting.flatMap { StereoAutoColorMode(rawValue: $0.autoColorModeRaw) } ?? config.colorMode
+        let itemColorEngine = batchItemSetting?.autoColorEngineRaw.flatMap { StereoAutoColorEngine(rawValue: $0) } ?? config.colorEngine
+        let itemColorStrength = batchItemSetting?.autoColorStrength ?? config.colorStrength
         let res = StereoAlignmentEngine.executeAlignmentPipeline(
             lRGB: lRGB, rRGB: rRGB, width: w, height: h,
             useMask: config.useMask, useSaliency: config.useSaliency, keepAR: config.keepAR,
-            colorMode: config.colorMode, removeNoise: config.removeNoise,
+            colorMode: itemColorMode,
+            colorEngine: itemColorEngine,
+            colorStrength: itemColorStrength,
+            releaseRAFTAfterInference: false,
+            removeNoise: config.removeNoise,
             preserveArch: preservedArch,
             isCardSource: preservedArch || (mountCtx != nil),
             mountContext: mountCtx,
@@ -655,6 +664,8 @@ enum StereoBatchProcessor {
         let useSaliency: Bool
         let keepAR: Bool
         let colorMode: StereoAutoColorMode
+        let colorEngine: StereoAutoColorEngine
+        let colorStrength: Double
         let removeNoise: Bool
         let autoSwapPseudoscopic: Bool
         let existingVerificationsSnapshot: [String: InitialStereoVerificationRecord]
@@ -865,6 +876,9 @@ enum StereoBatchProcessor {
             useSaliency: config.useSaliency,
             keepAR: config.keepAR,
             colorMode: config.colorMode,
+            colorEngine: .histogramFast,
+            colorStrength: 1.0,
+            releaseRAFTAfterInference: false,
             removeNoise: config.removeNoise,
             preserveArch: loaded.preservedArch,
             isCardSource: loaded.preservedArch || (loaded.mountContext != nil),

@@ -461,4 +461,147 @@ final class StereoRAFTColorMatcherTests: XCTestCase {
         XCTAssertEqual(fbOut.left.count, rgb.count)
         XCTAssertEqual(fbOut.right.count, rgb.count)
     }
+
+    // MARK: - Step 3 Integration Tests
+
+    @MainActor
+    func testOnDemandEstimateAndApplyFromPreviewCacheStateOnEnsureFullResSynced() async throws {
+        guard StereoRAFTColorMatcher.isRAFTModelAvailable else {
+            XCTFail("Bundled RAFT768 model must be resolvable via Bundle.safeViewStereoModule / Bundle.main")
+            return
+        }
+        let ud = UserDefaults.standard
+        let savedMode = ud.object(forKey: "VS.autoColorMode")
+        let savedStrength = ud.object(forKey: "VS.autoColorStrength")
+        defer {
+            if let savedMode { ud.set(savedMode, forKey: "VS.autoColorMode") } else { ud.removeObject(forKey: "VS.autoColorMode") }
+            if let savedStrength { ud.set(savedStrength, forKey: "VS.autoColorStrength") } else { ud.removeObject(forKey: "VS.autoColorStrength") }
+            ViewStereoDepthSynthesizer.shared.releaseCachedModels()
+        }
+
+        let w = 256, h = 256
+        let pair = makeSyntheticRichColorPair(
+            width: w,
+            height: h,
+            disparityAt: { x, _ in -8.0 - 4.0 * sin(Double(x) / 48.0) },
+            rightDegrade: { x, y, lab in
+                let nx = x / Double(w - 1)
+                let ny = y / Double(h - 1)
+                let dL = -11.0 + 7.0 * nx
+                let da = +5.0 + 3.0 * ny
+                let db = +9.0 - 4.0 * nx
+                return (min(max(lab.L + dL, 4.0), 96.0), lab.a + da, lab.b + db)
+            }
+        )
+        let deBefore = meanDeltaE(left: pair.left, right: pair.right, width: w, height: h, flow: pair.flow)
+        XCTAssertGreaterThan(deBefore, 12.0)
+
+        let vm = ViewStereoViewModel()
+        vm.autoColorMode = .symmetric
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 1.0
+        vm.configureAlignedStateForColorTesting(
+            leftRGB: pair.left,
+            rightRGB: pair.right,
+            width: w,
+            height: h,
+            reconstructionMode: .trueStereo,
+            lastColorMode: .off
+        )
+        XCTAssertNil(vm.cachedColorCorrectionModel, "Preview-cache state starts with cachedColorCorrectionModel == nil")
+
+        let ok = await vm.ensureFullResAlignedSynced()
+        XCTAssertTrue(ok)
+        XCTAssertNotNil(vm.cachedColorCorrectionModel, "ensureFullResAlignedSynced must perform on-demand RAFT Estimate when model cache is nil")
+        XCTAssertNotNil(vm.cachedRAFTFlowForColor, "ensureFullResAlignedSynced must retain flow result for instant reference-eye switching")
+        guard let outL = vm.activeLeftRGB, let outR = vm.activeRightRGB else {
+            XCTFail("Expected synced full-res L/R buffers")
+            return
+        }
+        let deAfter = meanDeltaE(left: outL, right: outR, width: w, height: h, flow: pair.flow)
+        print(String(format: "[Step3-OnDemand] ΔE_before=%.2f -> ΔE_after=%.2f", deBefore, deAfter))
+        XCTAssertLessThan(deAfter, 2.0, "On-demand RAFT Estimate+Apply should dramatically reduce ΔE (got \(deAfter))")
+    }
+
+    @MainActor
+    func testPreviewCacheRecipeSignatureChangesOnColorEngineAndStrength() {
+        let ud = UserDefaults.standard
+        let savedMode = ud.object(forKey: "VS.autoColorMode")
+        let savedStrength = ud.object(forKey: "VS.autoColorStrength")
+        defer {
+            if let savedMode { ud.set(savedMode, forKey: "VS.autoColorMode") } else { ud.removeObject(forKey: "VS.autoColorMode") }
+            if let savedStrength { ud.set(savedStrength, forKey: "VS.autoColorStrength") } else { ud.removeObject(forKey: "VS.autoColorStrength") }
+        }
+
+        let vm = ViewStereoViewModel()
+        vm.autoColorMode = .symmetric
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 1.0
+        let sigRaft100 = vm.currentPreviewCacheRecipeSignature()
+
+        vm.itemAutoColorEngineOverride = .histogramFast
+        let sigHist100 = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertNotEqual(sigRaft100, sigHist100, "Recipe signature must change when autoColorEngine changes")
+
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 0.5
+        let sigRaft50 = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertNotEqual(sigRaft100, sigRaft50, "Recipe signature must change when autoColorStrength changes")
+    }
+
+    @MainActor
+    func testSingleEyeDepthSalvageSkipsRAFTColorMatching() async {
+        let ud = UserDefaults.standard
+        let savedMode = ud.object(forKey: "VS.autoColorMode")
+        let savedStrength = ud.object(forKey: "VS.autoColorStrength")
+        defer {
+            if let savedMode { ud.set(savedMode, forKey: "VS.autoColorMode") } else { ud.removeObject(forKey: "VS.autoColorMode") }
+            if let savedStrength { ud.set(savedStrength, forKey: "VS.autoColorStrength") } else { ud.removeObject(forKey: "VS.autoColorStrength") }
+        }
+
+        let w = 64, h = 64
+        let left = [UInt8](repeating: 90, count: w * h * 3)
+        let right = [UInt8](repeating: 170, count: w * h * 3)
+
+        let vm = ViewStereoViewModel()
+        vm.autoColorMode = .symmetric
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 1.0
+        vm.configureAlignedStateForColorTesting(
+            leftRGB: left,
+            rightRGB: right,
+            width: w,
+            height: h,
+            reconstructionMode: .singleEyeDepth(.left),
+            lastColorMode: .off
+        )
+
+        let ok = await vm.ensureFullResAlignedSynced()
+        XCTAssertTrue(ok)
+        XCTAssertNil(vm.cachedColorCorrectionModel, "RAFT color matching must be skipped in single-eye 2D->3D salvage mode")
+        XCTAssertNil(vm.cachedRAFTFlowForColor)
+        XCTAssertEqual(vm.activeLeftRGB, left, "Single-eye 2D->3D left buffer must remain untouched")
+        XCTAssertEqual(vm.activeRightRGB, right, "Single-eye 2D->3D right buffer must remain untouched")
+    }
+
+    func testReleaseCachedModelsClearsRAFTFlowEngine() throws {
+        guard let dir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() else {
+            XCTFail("Bundled RAFT768 directory must exist")
+            return
+        }
+        let w = 64, h = 64
+        let rgb = [UInt8](repeating: 128, count: w * h * 3)
+        _ = try StudioRAFTFlowEngine.shared.estimateFlow(
+            leftRGB: rgb,
+            rightRGB: rgb,
+            width: w,
+            height: h,
+            modelsDirectory: dir,
+            options: StudioRAFTFlowOptions(iterations: 2, computeUnits: .all, bidirectional: false, releaseAfterInference: false)
+        )
+        XCTAssertTrue(StudioRAFTFlowEngine.shared.hasCachedModels, "RAFT models should be cached when releaseAfterInference == false")
+
+        ViewStereoDepthSynthesizer.shared.releaseCachedModels()
+        XCTAssertFalse(StudioRAFTFlowEngine.shared.hasCachedModels, "ViewStereoDepthSynthesizer.releaseCachedModels() must synchronously release StudioRAFTFlowEngine cached models")
+    }
 }

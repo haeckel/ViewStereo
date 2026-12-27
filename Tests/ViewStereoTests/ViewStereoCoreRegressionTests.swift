@@ -480,6 +480,8 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let vm = makeConfiguredViewModel(cardMode: .cropInner, autoAlignOnLoad: false)
         vm.useCoreMLCardSegmentation = false
         vm.autoColorMode = .left
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 1.0
         vm.keepOriginalAspectRatio = true
         vm.usePersonMotionMask = true
         vm.useAttentionSaliency = true
@@ -491,7 +493,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         let baseSig = vm.currentPreviewCacheRecipeSignature()
         XCTAssertEqual(
             baseSig,
-            "Crop Inner|false|Match to Left|true|true|true|true|trueStereo|none"
+            "Crop Inner|false|Match to Left|RAFT Spatial|1.00|true|true|true|true|trueStereo|none"
         )
 
         // 水平 Dewarp のみ: 末尾に |v:... が付かない既存署名互換契約

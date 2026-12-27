@@ -104,6 +104,8 @@ enum StereoPreviewCache {
         cardModeRaw: String,
         useCoreML: Bool,
         colorModeRaw: String,
+        colorEngineRaw: String = StereoAutoColorEngine.raftSpatial.rawValue,
+        colorStrength: Double = 1.0,
         keepAR: Bool,
         useMask: Bool,
         useSaliency: Bool,
@@ -123,7 +125,8 @@ enum StereoPreviewCache {
         } else {
             maskSig = "none"
         }
-        let base = "\(cardModeRaw)|\(useCoreML)|\(colorModeRaw)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
+        let colorSig = String(format: "%@|%@|%.2f", colorModeRaw, colorEngineRaw, min(max(colorStrength, 0.0), 1.0))
+        let base = "\(cardModeRaw)|\(useCoreML)|\(colorSig)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
         if let dewarpFrag = cardDewarpParams?.recipeSignatureFragment {
             return "\(base)|\(dewarpFrag)"
         }

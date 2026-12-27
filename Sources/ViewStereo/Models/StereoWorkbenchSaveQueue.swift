@@ -34,6 +34,8 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
         let useSaliency: Bool
         let keepAR: Bool
         let colorMode: StereoAutoColorMode
+        let colorEngine: StereoAutoColorEngine
+        let colorStrength: Double
         let removeNoise: Bool
         let isSingleEyeDepth: Bool
         let renderer: MetalWarpRenderer?
@@ -139,6 +141,9 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
                 useSaliency: job.useSaliency,
                 keepAR: job.keepAR,
                 colorMode: job.colorMode,
+                colorEngine: job.colorEngine,
+                colorStrength: job.colorStrength,
+                releaseRAFTAfterInference: ViewStereoSettings.shared.releaseAIModelsAfterGeneration,
                 removeNoise: job.removeNoise,
                 preserveArch: crop.preservedArch,
                 isCardSource: true,

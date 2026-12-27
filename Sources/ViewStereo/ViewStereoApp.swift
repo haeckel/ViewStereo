@@ -446,6 +446,13 @@ struct AppSettingsView: View {
 
                 Section("Auto Correction") {
                     Toggle("Auto-Swap Reversed Stereo (Pseudoscopic)", isOn: $settings.autoSwapPseudoscopic)
+                    Picker("Color Match Method", selection: $settings.defaultAutoColorEngineRaw) {
+                        Text("RAFT AI (Spatial)").tag(StereoAutoColorEngine.raftSpatial.rawValue)
+                        Text("Fast Histogram").tag(StereoAutoColorEngine.histogramFast.rawValue)
+                    }
+                    Text("Color Match Method Description")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section("Export") {
@@ -717,6 +724,12 @@ private struct AIModelsSettingsTab: View {
                     bundledModelRow(name: "StereoCardSeg", desc: String(localized: "Stereoview card mount & L/R panel segmentation"))
                     bundledModelRow(name: "SAM2_1TinyImageEncoderFLOAT16", title: "SAM 2.1 Tiny", desc: String(localized: "Subject foreground mask & occlusion boundary"))
                     bundledModelRow(name: "NAFNetDeblur", title: "NAFNet Deblur", desc: String(localized: "Optical deblurring & vintage focus restoration"))
+                    bundledModelRow(
+                        name: "RAFT768",
+                        title: "RAFT-Large (768×768)",
+                        desc: String(localized: "RAFT optical flow for dense stereo color & exposure matching"),
+                        isPresentOverride: StereoRAFTColorMatcher.isRAFTModelAvailable
+                    )
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
@@ -1282,8 +1295,8 @@ private struct AIModelsSettingsTab: View {
     }
 
     @ViewBuilder
-    private func bundledModelRow(name: String, title: String? = nil, desc: String) -> some View {
-        let present = Bundle.main.url(forResource: name, withExtension: "mlmodelc") != nil
+    private func bundledModelRow(name: String, title: String? = nil, desc: String, isPresentOverride: Bool? = nil) -> some View {
+        let present = isPresentOverride ?? (Bundle.main.url(forResource: name, withExtension: "mlmodelc") != nil)
         HStack(spacing: 10) {
             Image(systemName: "checkmark.seal.fill")
                 .foregroundColor(present ? .brightTeal : .secondary)
@@ -2103,13 +2116,17 @@ extension Bundle {
     /// `.app` バンドル実行時（`Bundle.main` で完結する構成）でも安全に nil を返す代替アクセサ。
     static let safeViewStereoModule: Bundle? = {
         let bundleName = "ViewStereo_ViewStereo"
-        let candidates: [URL?] = [
+        var candidates: [URL] = [
             Bundle.main.resourceURL,
             Bundle.main.bundleURL,
             Bundle.main.executableURL?.deletingLastPathComponent(),
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        ]
-        for base in candidates.compactMap({ $0 }) {
+        ].compactMap { $0 }
+        for b in Bundle.allBundles {
+            if let r = b.resourceURL { candidates.append(r) }
+            candidates.append(b.bundleURL.deletingLastPathComponent())
+        }
+        for base in candidates {
             let candidate = base.appendingPathComponent("\(bundleName).bundle")
             if let b = Bundle(url: candidate) {
                 return b

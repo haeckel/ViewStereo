@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import simd
 import StereoCore
+import StereoStudioCore
 
 /// 7-DoF ステレオ整準・Metal 並列ワープ・交差マスク生成・ステレオ品質／偽視／片側破損診断を担う
 /// ステートレスな計算エンジン（Phase A-6b）。
@@ -43,6 +44,14 @@ enum StereoAlignmentEngine {
         let stereoReportText: String
         let salvageAdvisory: StereoSalvageAdvisory
         let maskDiscrepancyWarning: String?
+        let preColorWarpedL: [UInt8]
+        let preColorWarpedR: [UInt8]
+        let preColorPrevL: [UInt8]
+        let preColorPrevR: [UInt8]
+        let raftFlowForColor: StudioRAFTFlowResult?
+        let colorCorrectionModel: StereoColorCorrectionModel?
+        let colorCorrectionRefShiftX: Double
+        let colorMatchUsedFallback: Bool
     }
 
     enum PipelineError: Error {
@@ -269,6 +278,9 @@ enum StereoAlignmentEngine {
         useSaliency: Bool,
         keepAR: Bool,
         colorMode: StereoAutoColorMode,
+        colorEngine: StereoAutoColorEngine = .raftSpatial,
+        colorStrength: Double = 1.0,
+        releaseRAFTAfterInference: Bool = false,
         removeNoise: Bool,
         preserveArch: Bool,
         isCardSource: Bool = false,
@@ -681,19 +693,35 @@ enum StereoAlignmentEngine {
         }
         let warpedCardMask = intersectionResult?.mask
 
-        // 7. 自動カラーマッチング（基本設定）
-        let pixelCount = cw * ch
-        switch colorMode {
-        case .off:
-            break
-        case .left:
-            warpedR = HistogramColorMatcher.matchHistogram(referenceRGB: warpedL, targetRGB: warpedR, pixelCount: pixelCount)
-        case .right:
-            warpedL = HistogramColorMatcher.matchHistogram(referenceRGB: warpedR, targetRGB: warpedL, pixelCount: pixelCount)
-        case .symmetric:
-            let matched = StereoRAFTColorMatcher.applyHistogramFallback(leftRGB: warpedL, rightRGB: warpedR, width: cw, height: ch, mode: .symmetric)
-            warpedL = matched.left
-            warpedR = matched.right
+        // 7. 自動カラーマッチング（基本設定：RAFT 空間色合わせ / 高速ヒストグラムフォールバック）
+        let preColorWarpedL = warpedL
+        let preColorWarpedR = warpedR
+        var raftFlowForColor: StudioRAFTFlowResult? = nil
+        var colorCorrectionModel: StereoColorCorrectionModel? = nil
+        var colorMatchUsedFallback = false
+
+        if colorMode != .off {
+            let colorOutcome = StereoRAFTColorMatcher.estimateWithFlowAndApply(
+                leftRGB: warpedL,
+                rightRGB: warpedR,
+                width: cw,
+                height: ch,
+                mode: colorMode,
+                engine: colorEngine,
+                strength: colorStrength,
+                cardMask: warpedCardMask,
+                flowOptions: StudioRAFTFlowOptions(
+                    iterations: 12,
+                    computeUnits: .all,
+                    bidirectional: true,
+                    releaseAfterInference: releaseRAFTAfterInference
+                )
+            )
+            warpedL = colorOutcome.left
+            warpedR = colorOutcome.right
+            raftFlowForColor = colorOutcome.flow
+            colorCorrectionModel = colorOutcome.model
+            colorMatchUsedFallback = colorOutcome.usedFallback
         }
 
         // 8. 片側ノイズ自動除去（反対側の正常テクスチャを移植）
@@ -736,6 +764,18 @@ enum StereoAlignmentEngine {
         )
         let (prevR, _, _) = StereoImageComposer.downsampleForPreview(
             warpedR,
+            width: cw,
+            height: ch,
+            maxDim: ViewStereoViewModel.previewMaxDimension
+        )
+        let (preColorPrevL, _, _) = StereoImageComposer.downsampleForPreview(
+            preColorWarpedL,
+            width: cw,
+            height: ch,
+            maxDim: ViewStereoViewModel.previewMaxDimension
+        )
+        let (preColorPrevR, _, _) = StereoImageComposer.downsampleForPreview(
+            preColorWarpedR,
             width: cw,
             height: ch,
             maxDim: ViewStereoViewModel.previewMaxDimension
@@ -815,7 +855,15 @@ enum StereoAlignmentEngine {
             stereoQualityWarning: stereoQuality.warningText,
             stereoReportText: reportTextFinal,
             salvageAdvisory: advisory,
-            maskDiscrepancyWarning: intersectionResult?.warningMessage
+            maskDiscrepancyWarning: intersectionResult?.warningMessage,
+            preColorWarpedL: preColorWarpedL,
+            preColorWarpedR: preColorWarpedR,
+            preColorPrevL: preColorPrevL,
+            preColorPrevR: preColorPrevR,
+            raftFlowForColor: raftFlowForColor,
+            colorCorrectionModel: colorCorrectionModel,
+            colorCorrectionRefShiftX: tx,
+            colorMatchUsedFallback: colorMatchUsedFallback
         ))
     }
 

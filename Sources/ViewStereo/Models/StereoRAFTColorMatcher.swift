@@ -69,6 +69,100 @@ struct StereoRAFTColorMatcherOptions: Sendable, Equatable {
 /// - **Stage 4（モノクロ保護＋Soft-knee 軟クリップ＋強度ブレンド）**: 無彩色カードでの偽色混入とハイライト破綻を防止。
 enum StereoRAFTColorMatcher {
 
+    /// 同梱 RAFT768 モデルディレクトリを解決する（アプリ本体 `Bundle.main` および SwiftPM `Bundle.safeViewStereoModule` 両対応）
+    static func resolveRAFTModelsDirectory() -> URL? {
+        if let u = Bundle.main.url(forResource: "RAFT768", withExtension: nil),
+           StudioRAFTFlowEngine.isAvailable(in: u) {
+            return u
+        }
+        #if SWIFT_PACKAGE
+        if let u = Bundle.safeViewStereoModule?.url(forResource: "RAFT768", withExtension: nil),
+           StudioRAFTFlowEngine.isAvailable(in: u) {
+            return u
+        }
+        #endif
+        return nil
+    }
+
+    static var isRAFTModelAvailable: Bool {
+        resolveRAFTModelsDirectory() != nil
+    }
+
+    /// 推論結果付きオンデマンド Estimate + Apply（`StudioRAFTFlowResult` も返却して呼び出し側でキャッシュ可能にする）
+    static func estimateWithFlowAndApply(
+        leftRGB: [UInt8],
+        rightRGB: [UInt8],
+        width: Int,
+        height: Int,
+        mode: StereoAutoColorMode,
+        engine: StereoAutoColorEngine = .raftSpatial,
+        strength: Double = 1.0,
+        modelsDirectory: URL? = nil,
+        cardMask: [UInt8]? = nil,
+        flowOptions: StudioRAFTFlowOptions = .init(),
+        matcherOptions: StereoRAFTColorMatcherOptions = .init()
+    ) -> (
+        left: [UInt8],
+        right: [UInt8],
+        flow: StudioRAFTFlowResult?,
+        model: StereoColorCorrectionModel?,
+        usedFallback: Bool
+    ) {
+        guard mode != .off else {
+            return (leftRGB, rightRGB, nil, nil, false)
+        }
+        guard engine == .raftSpatial else {
+            let fb = applyHistogramFallback(leftRGB: leftRGB, rightRGB: rightRGB, width: width, height: height, mode: mode, strength: strength)
+            return (fb.left, fb.right, nil, nil, false)
+        }
+        guard let dir = modelsDirectory ?? resolveRAFTModelsDirectory() else {
+            NSLog("[StereoRAFTColorMatcher] RAFT768 bundle not found; falling back to HistogramColorMatcher.")
+            let fb = applyHistogramFallback(leftRGB: leftRGB, rightRGB: rightRGB, width: width, height: height, mode: mode, strength: strength)
+            return (fb.left, fb.right, nil, nil, true)
+        }
+
+        // Step 1 実測ピーク 519 MB を反映し、メモリ逼迫時のみ言語 AI（XPC）を退避
+        ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+
+        var effectiveFlowOpts = flowOptions
+        effectiveFlowOpts.bidirectional = true
+
+        let flow: StudioRAFTFlowResult
+        do {
+            flow = try StudioRAFTFlowEngine.shared.estimateFlow(
+                leftRGB: leftRGB,
+                rightRGB: rightRGB,
+                width: width,
+                height: height,
+                modelsDirectory: dir,
+                options: effectiveFlowOpts
+            )
+        } catch {
+            NSLog("[StereoRAFTColorMatcher] RAFT flow inference failed (%@); falling back to HistogramColorMatcher.", error.localizedDescription)
+            let fb = applyHistogramFallback(leftRGB: leftRGB, rightRGB: rightRGB, width: width, height: height, mode: mode, strength: strength)
+            return (fb.left, fb.right, nil, nil, true)
+        }
+
+        switch estimate(
+            leftRGB: leftRGB,
+            rightRGB: rightRGB,
+            width: width,
+            height: height,
+            mode: mode,
+            flow: flow,
+            cardMask: cardMask,
+            options: matcherOptions
+        ) {
+        case .estimated(let model):
+            let applied = apply(model: model, leftRGB: leftRGB, rightRGB: rightRGB, width: width, height: height, strength: strength)
+            return (applied.left, applied.right, flow, model, false)
+        case .fallbackRequired(let reason, _, _):
+            NSLog("[StereoRAFTColorMatcher] Fallback to HistogramColorMatcher (%@).", reason)
+            let fb = applyHistogramFallback(leftRGB: leftRGB, rightRGB: rightRGB, width: width, height: height, mode: mode, strength: strength)
+            return (fb.left, fb.right, flow, nil, true)
+        }
+    }
+
     // MARK: - CIE Lab Conversion (sRGB D65, Thread-Safe Precomputed LUT)
 
     private static let srgbToLinearLUT: [Double] = (0..<256).map { i in

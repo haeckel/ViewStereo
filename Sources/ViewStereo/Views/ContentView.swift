@@ -3151,6 +3151,54 @@ struct ContentView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        .onChange(of: vm.autoColorMode) { _, _ in
+                            vm.reapplyColorModeFromCachedFlow()
+                        }
+                    }
+
+                    if vm.autoColorMode != .off {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Color Match Strength")
+                                    .appSystemFont(size: 10.5, weight: .semibold)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Text("\(Int((vm.autoColorStrength * 100.0).rounded()))%")
+                                    .appSystemFont(size: 10.5, weight: .medium, design: .monospaced)
+                                    .foregroundColor(.primary)
+                                Button {
+                                    vm.pushRecipeUndoSnapshot(actionName: String(localized: "Color Match Strength"))
+                                    vm.autoColorStrength = 1.0
+                                    vm.reapplyColorStrengthToPreview()
+                                } label: {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundColor(abs(vm.autoColorStrength - 1.0) > 0.005 ? .brightPink : .secondary.opacity(0.4))
+                                .disabled(abs(vm.autoColorStrength - 1.0) <= 0.005)
+                                .help(String(localized: "Reset color match strength to 100%"))
+                            }
+
+                            Slider(
+                                value: $vm.autoColorStrength,
+                                in: 0.0...1.0,
+                                step: 0.05,
+                                onEditingChanged: { editing in
+                                    if editing {
+                                        vm.beginRecipeSliderUndo(actionName: String(localized: "Color Match Strength"))
+                                    } else {
+                                        vm.endRecipeSliderUndo()
+                                        vm.reapplyColorStrengthToPreview()
+                                    }
+                                }
+                            )
+                            .controlSize(.small)
+                            .tint(.brightPink)
+                            .onChange(of: vm.autoColorStrength) { _, _ in
+                                vm.reapplyColorStrengthToPreview()
+                            }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -3158,9 +3206,17 @@ struct ContentView: View {
                             .appSystemFont(size: 10.5, weight: .semibold)
                             .foregroundColor(.secondary)
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Button("Symmetric") {
+                                vm.applyAutoColor(mode: .symmetric)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!vm.hasLoadedImages || vm.isProcessing)
+
                             Button("Match Left") {
-                                vm.applyAutoColor(leftReference: true)
+                                vm.applyAutoColor(mode: .left)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -3168,7 +3224,7 @@ struct ContentView: View {
                             .disabled(!vm.hasLoadedImages || vm.isProcessing)
 
                             Button("Match Right") {
-                                vm.applyAutoColor(leftReference: false)
+                                vm.applyAutoColor(mode: .right)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)

@@ -21,6 +21,17 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
+    @Published var defaultAutoColorEngineRaw: String = UserDefaults.standard.string(forKey: "VS.defaultAutoColorEngine") ?? StereoAutoColorEngine.raftSpatial.rawValue {
+        didSet {
+            UserDefaults.standard.set(defaultAutoColorEngineRaw, forKey: "VS.defaultAutoColorEngine")
+        }
+    }
+
+    var defaultAutoColorEngine: StereoAutoColorEngine {
+        get { StereoAutoColorEngine(rawValue: defaultAutoColorEngineRaw) ?? .raftSpatial }
+        set { defaultAutoColorEngineRaw = newValue.rawValue }
+    }
+
     @Published var useLargeTextMode: Bool = UserDefaults.standard.object(forKey: "VS.useLargeTextMode") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(useLargeTextMode, forKey: "VS.useLargeTextMode")

@@ -850,3 +850,12 @@
 "Re-read OCR" = "Re-read OCR";
 "ocr_reread_button_help" = "Re-run Vision OCR on all 4 zones of the original stereoview card mount.";
 "Embed Archival Metadata (IPTC) on Export" = "Embed Archival Metadata (IPTC) on Export";
+"Symmetric" = "Symmetric";
+"Color Match Strength" = "Strength";
+"Reset color match strength to 100%" = "Reset color match strength to 100%";
+"Color Match Method" = "Color Match Method";
+"RAFT AI (Spatial)" = "RAFT AI (Spatial)";
+"Fast Histogram" = "Fast Histogram";
+"Color Match Method Description" = "RAFT AI matches spatially varying fading and exposure across stereo pairs using dense optical flow, while ignoring unilateral stains or damage.";
+"RAFT optical flow for dense stereo color & exposure matching" = "RAFT optical flow for dense stereo color & exposure matching";
+"Auto color match is skipped in single-eye 2D→3D mode." = "Auto color match is skipped in single-eye 2D→3D mode.";

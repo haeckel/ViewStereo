@@ -856,3 +856,12 @@
 "Re-read OCR" = "OCR 再読み取り";
 "ocr_reread_button_help" = "元のステレオカード台紙の4領域から最新の Vision OCR でテキストを再読み取りします。";
 "Embed Archival Metadata (IPTC) on Export" = "書き出し時にアーカイブメタデータ (IPTC) を埋め込む";
+"Symmetric" = "対称";
+"Color Match Strength" = "補正強度";
+"Reset color match strength to 100%" = "色補正強度を 100% に戻す";
+"Color Match Method" = "カラーマッチング方式";
+"RAFT AI (Spatial)" = "RAFT AI（空間変動・高精度）";
+"Fast Histogram" = "高速ヒストグラム";
+"Color Match Method Description" = "RAFT AI は密オプティカルフローで左右の対応点を抽出し、片側だけのカビやシミを除外しながら露光差・退色・日焼けムラを空間的に統一します。";
+"RAFT optical flow for dense stereo color & exposure matching" = "密オプティカルフローによる左右色・露光・退色自動マッチング";
+"Auto color match is skipped in single-eye 2D→3D mode." = "単眼 2D→3D モードでは左右自動カラーマッチングはスキップされます。";
