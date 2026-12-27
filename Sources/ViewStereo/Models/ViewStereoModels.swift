@@ -875,7 +875,7 @@ final class ViewStereoViewModel: ObservableObject {
         var useCoreMLCardSegmentation: Bool = true
         var frameStyle: StereoFrameStyle = .off
         var autoAlignOnLoad: Bool = true
-        var autoColorMode: StereoAutoColorMode = .left
+        var autoColorMode: StereoAutoColorMode = .symmetric
         var keepOriginalAspectRatio: Bool = false
         var usePersonMotionMask: Bool = true
         var useAttentionSaliency: Bool = true
@@ -886,7 +886,7 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var autoAlignOnLoad: Bool = true {
         didSet { UserDefaults.standard.set(autoAlignOnLoad, forKey: "VS.autoAlignOnLoad") }
     }
-    @Published var autoColorMode: StereoAutoColorMode = .left {
+    @Published var autoColorMode: StereoAutoColorMode = .symmetric {
         didSet { UserDefaults.standard.set(autoColorMode.rawValue, forKey: "VS.autoColorMode") }
     }
     @Published var keepOriginalAspectRatio: Bool = false {
@@ -3977,6 +3977,10 @@ final class ViewStereoViewModel: ObservableObject {
                     warpedPR = HistogramColorMatcher.matchHistogram(referenceRGB: warpedPL, targetRGB: warpedPR, pixelCount: prevPixelCount)
                 case .right:
                     warpedPL = HistogramColorMatcher.matchHistogram(referenceRGB: warpedPR, targetRGB: warpedPL, pixelCount: prevPixelCount)
+                case .symmetric:
+                    let matched = StereoRAFTColorMatcher.applyHistogramFallback(leftRGB: warpedPL, rightRGB: warpedPR, width: prevCW, height: prevCH, mode: .symmetric)
+                    warpedPL = matched.left
+                    warpedPR = matched.right
                 }
 
                 let erg = StereoWindowOptimizer.evaluateWindowErgonomics(samples: samples, shiftX: tx, imageWidth: Double(w), imageHeight: Double(h), cropWidth: fullCW)
@@ -4409,6 +4413,10 @@ final class ViewStereoViewModel: ObservableObject {
                 warpedR = HistogramColorMatcher.matchHistogram(referenceRGB: warpedL, targetRGB: warpedR, pixelCount: pixelCount)
             case .right:
                 warpedL = HistogramColorMatcher.matchHistogram(referenceRGB: warpedR, targetRGB: warpedL, pixelCount: pixelCount)
+            case .symmetric:
+                let matched = StereoRAFTColorMatcher.applyHistogramFallback(leftRGB: warpedL, rightRGB: warpedR, width: cw, height: ch, mode: .symmetric)
+                warpedL = matched.left
+                warpedR = matched.right
             }
             if removeNoise {
                 let cleaned = UnilateralNoiseRemover.clean(leftRGB: warpedL, rightRGB: warpedR, width: cw, height: ch)

@@ -170,6 +170,8 @@ enum StereoPersistenceCoordinator {
             frameStyleRaw: sidecar.frameStyleRaw,
             autoAlignOnLoad: baseline?.autoAlignOnLoad ?? true,
             autoColorModeRaw: sidecar.autoColorModeRaw,
+            autoColorEngineRaw: baseline?.autoColorEngineRaw,
+            autoColorStrength: baseline?.autoColorStrength,
             keepOriginalAspectRatio: sidecar.keepOriginalAspectRatio,
             usePersonMotionMask: baseline?.usePersonMotionMask ?? true,
             useAttentionSaliency: baseline?.useAttentionSaliency ?? true,

@@ -135,8 +135,17 @@ enum StereoExportImageFormat: String, CaseIterable, Identifiable {
 /// 自動カラーマッチング設定
 enum StereoAutoColorMode: String, CaseIterable, Identifiable {
     case off = "Off"
+    case symmetric = "Symmetric"
     case left = "Match to Left"
     case right = "Match to Right"
+
+    var id: String { rawValue }
+}
+
+/// 自動カラーマッチング計算エンジン種別
+enum StereoAutoColorEngine: String, CaseIterable, Identifiable, Sendable {
+    case raftSpatial = "RAFT Spatial"
+    case histogramFast = "Fast Histogram"
 
     var id: String { rawValue }
 }

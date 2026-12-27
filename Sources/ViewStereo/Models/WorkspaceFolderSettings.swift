@@ -23,6 +23,10 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var frameStyleRaw: String
     var autoAlignOnLoad: Bool
     var autoColorModeRaw: String
+    /// 自動カラーマッチングエンジン種別（旧 JSON 互換のため Optional、`nil` 時は `.raftSpatial`）
+    var autoColorEngineRaw: String? = nil
+    /// 自動カラーマッチング強度 `0.0...1.0`（旧 JSON 互換のため Optional、`nil` 時は `1.0`）
+    var autoColorStrength: Double? = nil
     var keepOriginalAspectRatio: Bool
     var usePersonMotionMask: Bool
     var useAttentionSaliency: Bool
@@ -86,6 +90,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && frameStyleRaw == other.frameStyleRaw
             && autoAlignOnLoad == other.autoAlignOnLoad
             && autoColorModeRaw == other.autoColorModeRaw
+            && resolvedAutoColorEngine == other.resolvedAutoColorEngine
+            && abs(resolvedAutoColorStrength - other.resolvedAutoColorStrength) < 1e-4
             && keepOriginalAspectRatio == other.keepOriginalAspectRatio
             && usePersonMotionMask == other.usePersonMotionMask
             && useAttentionSaliency == other.useAttentionSaliency
@@ -158,6 +164,17 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
         copy.autoOptimalShiftX = nil
         copy.autoMaskGuide = nil
         return copy
+    }
+
+    var resolvedAutoColorEngine: StereoAutoColorEngine {
+        guard let raw = autoColorEngineRaw, let engine = StereoAutoColorEngine(rawValue: raw) else {
+            return .raftSpatial
+        }
+        return engine
+    }
+
+    var resolvedAutoColorStrength: Double {
+        min(max(autoColorStrength ?? 1.0, 0.0), 1.0)
     }
 }
 

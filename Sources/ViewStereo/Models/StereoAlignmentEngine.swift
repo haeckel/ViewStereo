@@ -497,6 +497,10 @@ enum StereoAlignmentEngine {
             rectPrevR = HistogramColorMatcher.matchHistogram(referenceRGB: rectPrevL, targetRGB: rectPrevR, pixelCount: rCount)
         case .right:
             rectPrevL = HistogramColorMatcher.matchHistogram(referenceRGB: rectPrevR, targetRGB: rectPrevL, pixelCount: rCount)
+        case .symmetric:
+            let matched = StereoRAFTColorMatcher.applyHistogramFallback(leftRGB: rectPrevL, rightRGB: rectPrevR, width: rw, height: rh, mode: .symmetric)
+            rectPrevL = matched.left
+            rectPrevR = matched.right
         }
 
         var siftSamples: [DisparitySample] = []
@@ -686,6 +690,10 @@ enum StereoAlignmentEngine {
             warpedR = HistogramColorMatcher.matchHistogram(referenceRGB: warpedL, targetRGB: warpedR, pixelCount: pixelCount)
         case .right:
             warpedL = HistogramColorMatcher.matchHistogram(referenceRGB: warpedR, targetRGB: warpedL, pixelCount: pixelCount)
+        case .symmetric:
+            let matched = StereoRAFTColorMatcher.applyHistogramFallback(leftRGB: warpedL, rightRGB: warpedR, width: cw, height: ch, mode: .symmetric)
+            warpedL = matched.left
+            warpedR = matched.right
         }
 
         // 8. 片側ノイズ自動除去（反対側の正常テクスチャを移植）

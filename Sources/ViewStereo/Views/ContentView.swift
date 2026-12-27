@@ -2954,6 +2954,7 @@ struct ContentView: View {
         let color: String
         switch vm.autoColorMode {
         case .off: color = String(localized: "Off")
+        case .symmetric: color = String(localized: "Symmetric")
         case .left: color = String(localized: "Left Ref")
         case .right: color = String(localized: "Right Ref")
         }
@@ -3137,7 +3138,15 @@ struct ContentView: View {
 
                         Picker("Auto Color Match", selection: $vm.autoColorMode) {
                             ForEach(StereoAutoColorMode.allCases) { mode in
-                                Text(LocalizedStringKey(mode == .off ? "Off" : (mode == .left ? "Left Ref" : "Right Ref"))).tag(mode)
+                                let label: String = {
+                                    switch mode {
+                                    case .off: return "Off"
+                                    case .symmetric: return "Symmetric"
+                                    case .left: return "Left Ref"
+                                    case .right: return "Right Ref"
+                                    }
+                                }()
+                                Text(LocalizedStringKey(label)).tag(mode)
                             }
                         }
                         .pickerStyle(.segmented)
