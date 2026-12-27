@@ -77,12 +77,14 @@ enum StereoExportLayout: String, CaseIterable, Identifiable {
     case separateLR = "Separate L/R"
     case spatialPhoto = "Spatial Photo (HEIC)"
     case mpo = "MPO (3D Camera)"
+    case depthMap16 = "Depth Map (16-bit PNG)"
+    case rgbd = "RGB+D (16-bit SBS PNG)"
 
     var id: String { rawValue }
 
     var supportsCustomImageFormat: Bool {
         switch self {
-        case .spatialPhoto, .mpo: return false
+        case .spatialPhoto, .mpo, .depthMap16, .rgbd: return false
         default: return true
         }
     }
@@ -91,6 +93,8 @@ enum StereoExportLayout: String, CaseIterable, Identifiable {
         switch self {
         case .spatialPhoto: return "HEIC (MV-HEVC)"
         case .mpo: return "MPO"
+        case .depthMap16: return "PNG (16-bit Gray)"
+        case .rgbd: return "PNG (16-bit RGB+D)"
         default: return ""
         }
     }
@@ -105,7 +109,7 @@ enum StereoExportLayout: String, CaseIterable, Identifiable {
         case .grayAnaglyph: return .grayAnaglyph
         case .polarized: return .polarized
         case .stereoviewCard: return .stereoviewCard
-        case .separateLR, .spatialPhoto, .mpo: return nil
+        case .separateLR, .spatialPhoto, .mpo, .depthMap16, .rgbd: return nil
         }
     }
 }

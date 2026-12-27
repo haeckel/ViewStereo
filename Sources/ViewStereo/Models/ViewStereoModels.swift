@@ -1725,8 +1725,20 @@ final class ViewStereoViewModel: ObservableObject {
     private var lastFullResColorStrength: Double = 1.0
     private var hasPreservedArch: Bool = false
 
-    // RAFT 左右色合わせキャッシュ（現在編集中の 1 枚のみ保持し、画像切替時に即解放）
-    private(set) var cachedRAFTFlowForColor: StudioRAFTFlowResult? = nil
+    /// 現在編集中の 1 枚に対する共通 RAFT 双方向フローキャッシュ（色合わせ・視差解析・16-bit 深度/RGB+D・Re-baselining 共用）
+    struct CachedStereoRAFTFlow: Sendable {
+        let flow: StudioRAFTFlowResult
+        let refWidth: Int
+        let refHeight: Int
+        let refWindowShiftX: Double
+        let sourceGeneration: Int
+    }
+
+    // 共通 RAFT フロー＆色合わせキャッシュ（現在編集中の 1 枚のみ保持し、画像切替・単眼2D→3D切替時に即解放）
+    private(set) var cachedRAFTFlow: CachedStereoRAFTFlow? = nil
+    private(set) var latestRAFTDisparityAnalysis: StudioRAFTDisparityAnalysis? = nil
+    private var raftFlowGeneration: Int = 0
+    var cachedRAFTFlowForColor: StudioRAFTFlowResult? { cachedRAFTFlow?.flow }
     private(set) var cachedColorCorrectionModel: StereoColorCorrectionModel? = nil
     private(set) var cachedColorCorrectionRefShiftX: Double = 0.0
     private(set) var alignedPreColorLeftRGB: [UInt8]? = nil
@@ -1734,14 +1746,106 @@ final class ViewStereoViewModel: ObservableObject {
     private(set) var previewPreColorLeftRGB: [UInt8]? = nil
     private(set) var previewPreColorRightRGB: [UInt8]? = nil
 
+    func storeCachedRAFTFlow(
+        _ flow: StudioRAFTFlowResult?,
+        refWidth: Int,
+        refHeight: Int,
+        refWindowShiftX: Double
+    ) {
+        if let flow {
+            raftFlowGeneration += 1
+            cachedRAFTFlow = CachedStereoRAFTFlow(
+                flow: flow,
+                refWidth: refWidth,
+                refHeight: refHeight,
+                refWindowShiftX: refWindowShiftX,
+                sourceGeneration: raftFlowGeneration
+            )
+        } else {
+            cachedRAFTFlow = nil
+            latestRAFTDisparityAnalysis = nil
+        }
+    }
+
     func clearColorCorrectionCache() {
-        cachedRAFTFlowForColor = nil
+        raftFlowGeneration += 1
+        cachedRAFTFlow = nil
+        latestRAFTDisparityAnalysis = nil
         cachedColorCorrectionModel = nil
         cachedColorCorrectionRefShiftX = 0.0
         alignedPreColorLeftRGB = nil
         alignedPreColorRightRGB = nil
         previewPreColorLeftRGB = nil
         previewPreColorRightRGB = nil
+    }
+
+    /// キャッシュ済み共通 RAFT フローから現在の `isSwapped` / `windowShiftX` に対応する精密視差レンジを再評価し、
+    /// 信頼できる場合（インライア >= 10%）は `StereoDepthBudgetMeterView` 向けメトリクスを更新する（追加推論 0ms）。
+    @discardableResult
+    func refreshRAFTDisparityMetricsIfAvailable() -> Bool {
+        guard isAligned,
+              !stereoReconstructionMode.isDepthSynthesized,
+              let cached = cachedRAFTFlow,
+              croppedWidth > 0, croppedHeight > 0 else {
+            return false
+        }
+        let analysis = StudioRAFTDisparityAnalyzer.analyze(
+            flow: cached.flow,
+            cardMask: alignedCardMask,
+            cardMaskWidth: croppedWidth,
+            cardMaskHeight: croppedHeight,
+            isSwapped: isSwapped,
+            shiftDeltaX: windowShiftX - cached.refWindowShiftX
+        )
+        latestRAFTDisparityAnalysis = analysis
+        guard analysis.isReliable else { return false }
+        nearParallaxPercent = analysis.nearPercent
+        farParallaxPercent = analysis.farPercent
+        maxDisparityPercent = analysis.totalRangePercent
+        hasWindowViolationRisk = analysis.hasWindowViolationRisk
+        requiresFloatingWindow = analysis.hasWindowViolationRisk || (analysis.farParallaxPx > 0.04 * Double(croppedWidth) + 0.5)
+        return true
+    }
+
+    /// 共通 1 枚 RAFT フローキャッシュを返す（未キャッシュ時は現在の物理整準済み L/R ペアから 1 回だけオンデマンド推論してキャッシュ）。
+    /// 単眼 2D→3D モード時は常に `nil` を返す。
+    func resolveOrEstimateRAFTFlowForCurrentAlignedPair(
+        releaseAfterInference: Bool
+    ) async -> CachedStereoRAFTFlow? {
+        guard !stereoReconstructionMode.isDepthSynthesized else { return nil }
+        if let cached = cachedRAFTFlow {
+            return cached
+        }
+        let physL = isAligned ? (alignedPreColorLeftRGB ?? alignedLeftRGB) : rawLeftRGB
+        let physR = isAligned ? (alignedPreColorRightRGB ?? alignedRightRGB) : rawRightRGB
+        let w = activeWidth
+        let h = activeHeight
+        guard let l = physL, let r = physR, w >= 16, h >= 16,
+              l.count == w * h * 3, r.count == w * h * 3,
+              let modelsDir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() else {
+            return nil
+        }
+        let refTx = windowShiftX
+        let estimatedFlow: StudioRAFTFlowResult? = await Task.detached(priority: .userInitiated) {
+            ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+            return try? StudioRAFTFlowEngine.shared.estimateFlow(
+                leftRGB: l,
+                rightRGB: r,
+                width: w,
+                height: h,
+                modelsDirectory: modelsDir,
+                options: StudioRAFTFlowOptions(
+                    iterations: 12,
+                    computeUnits: .all,
+                    bidirectional: true,
+                    releaseAfterInference: releaseAfterInference
+                )
+            )
+        }.value
+        guard let estimatedFlow else { return nil }
+        storeCachedRAFTFlow(estimatedFlow, refWidth: w, refHeight: h, refWindowShiftX: refTx)
+        _ = refreshRAFTDisparityMetricsIfAvailable()
+        return cachedRAFTFlow
     }
 
     /// テスト用: プレビューキャッシュ経由直後相当の整準済み状態（モデル未キャッシュ）を構築する
@@ -1767,7 +1871,8 @@ final class ViewStereoViewModel: ObservableObject {
         self.lastFullResShiftX = 0.0
         self.lastFullResRemoveNoise = effectiveRemoveUnilateralNoise
         self.lastFullResColorMode = lastColorMode
-        self.cachedRAFTFlowForColor = nil
+        self.cachedRAFTFlow = nil
+        self.latestRAFTDisparityAnalysis = nil
         self.cachedColorCorrectionModel = nil
         self.cachedColorCorrectionRefShiftX = 0.0
         if reconstructionMode.isDepthSynthesized {
@@ -3140,7 +3245,8 @@ final class ViewStereoViewModel: ObservableObject {
         previewPreColorRightRGB = out.preColorPrevR
         previewCroppedWidth = out.prevCW
         previewCroppedHeight = out.prevCH
-        cachedRAFTFlowForColor = out.raftFlowForColor
+        storeCachedRAFTFlow(out.raftFlowForColor, refWidth: out.cw, refHeight: out.ch, refWindowShiftX: out.colorCorrectionRefShiftX)
+        latestRAFTDisparityAnalysis = out.raftDisparityAnalysis
         cachedColorCorrectionModel = out.colorCorrectionModel
         cachedColorCorrectionRefShiftX = out.colorCorrectionRefShiftX
         lastFullResColorMode = (preservedSingleEyeSide != nil) ? .off : autoColorMode
@@ -3201,6 +3307,9 @@ final class ViewStereoViewModel: ObservableObject {
             pendingRestoredIsSwapped = nil
         } else if !preserveExistingWindowShift && out.isPseudoscopicSuspected && ViewStereoSettings.shared.autoSwapPseudoscopic {
             isSwapped = true
+        }
+        if let disp = out.raftDisparityAnalysis, disp.isSwapped != isSwapped {
+            _ = refreshRAFTDisparityMetricsIfAvailable()
         }
         isProcessing = false
         if let warn = out.stereoQualityWarning {
@@ -4220,7 +4329,7 @@ final class ViewStereoViewModel: ObservableObject {
                 previewCroppedHeight = prevCH
                 croppedWidth = fullCW
                 croppedHeight = fullCH
-                if !samples.isEmpty {
+                if !refreshRAFTDisparityMetricsIfAvailable(), !samples.isEmpty {
                     hasWindowViolationRisk = wvRisk
                     requiresFloatingWindow = fwReq
                     maxDisparityPercent = dispPct
@@ -4230,7 +4339,7 @@ final class ViewStereoViewModel: ObservableObject {
                 if let previewImg {
                     displayImage = previewImg
                 }
-                statusMessage = String(format: "Window Shift: %.1f px | Disparity: %.2f%%", tx, dispPct)
+                statusMessage = String(format: "Window Shift: %.1f px | Disparity: %.2f%%", tx, maxDisparityPercent)
 
                 if let cRoot = cacheRootForSave,
                    let cKey = cacheRelKeyForSave {
@@ -4518,7 +4627,8 @@ final class ViewStereoViewModel: ObservableObject {
                 previewPreColorRightRGB = hydrated.out.preColorPrevR
                 previewCroppedWidth = hydrated.out.prevCW
                 previewCroppedHeight = hydrated.out.prevCH
-                cachedRAFTFlowForColor = hydrated.out.raftFlowForColor
+                storeCachedRAFTFlow(hydrated.out.raftFlowForColor, refWidth: hydrated.out.cw, refHeight: hydrated.out.ch, refWindowShiftX: hydrated.out.colorCorrectionRefShiftX)
+                latestRAFTDisparityAnalysis = hydrated.out.raftDisparityAnalysis
                 cachedColorCorrectionModel = hydrated.out.colorCorrectionModel
                 cachedColorCorrectionRefShiftX = hydrated.out.colorCorrectionRefShiftX
                 lastFullResColorMode = colorMode
@@ -4730,7 +4840,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
             alignedLeftRGB = colorRes.0
             alignedRightRGB = colorRes.1
-            cachedRAFTFlowForColor = colorRes.2
+            storeCachedRAFTFlow(colorRes.2, refWidth: cw, refHeight: ch, refWindowShiftX: colorRes.4)
             cachedColorCorrectionModel = colorRes.3
             cachedColorCorrectionRefShiftX = colorRes.4
             lastFullResColorMode = colorMode
@@ -4903,7 +5013,7 @@ final class ViewStereoViewModel: ObservableObject {
         alignedCardMask = syncedMask
         croppedWidth = cw
         croppedHeight = ch
-        cachedRAFTFlowForColor = outFlow
+        storeCachedRAFTFlow(outFlow, refWidth: cw, refHeight: ch, refWindowShiftX: outRefTx)
         cachedColorCorrectionModel = outModel
         cachedColorCorrectionRefShiftX = outRefTx
         lastFullResShiftX = tx
@@ -5062,7 +5172,7 @@ final class ViewStereoViewModel: ObservableObject {
                 previewCroppedHeight = result.5
                 rectifiedPreviewLeftRGB = result.6
                 rectifiedPreviewRightRGB = result.7
-                cachedRAFTFlowForColor = result.8
+                storeCachedRAFTFlow(result.8, refWidth: w, refHeight: h, refWindowShiftX: currentTx)
                 cachedColorCorrectionModel = result.9
                 cachedColorCorrectionRefShiftX = currentTx
                 lastFullResColorMode = mode
@@ -5758,6 +5868,7 @@ final class ViewStereoViewModel: ObservableObject {
         let title = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Handoff"
         let shiftX = windowShiftX
         let isDepthSynth = stereoReconstructionMode.isDepthSynthesized
+        let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
 
         isProcessing = true
         statusMessage = String(format: String(localized: "Preparing handoff to %@..."), target.displayName)
@@ -5778,16 +5889,44 @@ final class ViewStereoViewModel: ObservableObject {
             let w = activeWidth
             let h = activeHeight
             let sendRGB = primaryRGB
+            let maskForHandoff = self.activeCardMask
+            let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
+            let monoW = self.cachedDepthW
+            let monoH = self.cachedDepthH
+
+            let cachedFlowForHandoff: CachedStereoRAFTFlow? = isDepthSynth
+                ? nil
+                : await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+            let flowToUse = cachedFlowForHandoff?.flow
+            let flowDeltaTx = cachedFlowForHandoff.map { shiftX - $0.refWindowShiftX } ?? 0.0
 
             let result: Result<(id: String, directoryURL: URL), Error> = await Task.detached(priority: .userInitiated) {
                 do {
+                    let resolvedDepth = StereoExportCoordinator.resolveFullResDepthForExportOrHandoff(
+                        physicalLeftRGB: lRaw,
+                        physicalRightRGB: rRaw,
+                        guidePrimaryRGB: sendRGB,
+                        width: w,
+                        height: h,
+                        isSwapped: swapped,
+                        cardAlphaMask: maskForHandoff,
+                        precomputedDepthValues: monoDepth,
+                        precomputedDepthW: monoW,
+                        precomputedDepthH: monoH,
+                        raftFlow: flowToUse,
+                        raftShiftDeltaX: flowDeltaTx,
+                        releaseRAFTAfterInference: releaseRAFT
+                    )
                     let written = try StereoExportCoordinator.writeStudioHandoffPackage(
                         primaryRGB: sendRGB,
                         width: w,
                         height: h,
                         title: title,
                         windowShiftX: shiftX,
-                        isDepthSynthesized: isDepthSynth
+                        isDepthSynthesized: isDepthSynth,
+                        depthValues: resolvedDepth?.depthValues,
+                        zeroDisparityPlaneOverride: resolvedDepth?.zeroDisparityPlane,
+                        depthSourceLabel: resolvedDepth?.sourceLabel
                     )
                     return .success(written)
                 } catch {
@@ -5897,6 +6036,17 @@ final class ViewStereoViewModel: ObservableObject {
                 let w = activeWidth, h = activeHeight
                 let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
+                let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
+                let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
+                let monoW = self.cachedDepthW
+                let monoH = self.cachedDepthH
+                let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                let needsDepth = (layout == .depthMap16 || layout == .rgbd)
+                let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+                    ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                    : self.cachedRAFTFlow
+                let flowToUse = cachedFlowForExport?.flow
+                let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
                 let ok = await Task.detached(priority: .userInitiated) {
                     StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,
@@ -5909,6 +6059,12 @@ final class ViewStereoViewModel: ObservableObject {
                         removeRedStamp: removeStamp,
                         isNegativeInverted: negInverted,
                         archivalMetadata: exportArchivalMeta,
+                        precomputedDepthValues: monoDepth,
+                        precomputedDepthW: monoW,
+                        precomputedDepthH: monoH,
+                        raftFlow: flowToUse,
+                        raftShiftDeltaX: flowDeltaTx,
+                        releaseRAFTAfterInference: releaseRAFT,
                         to: url
                     )
                 }.value
@@ -6049,6 +6205,17 @@ final class ViewStereoViewModel: ObservableObject {
                 let outURL = baseDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")
                 let maskForSave = self.activeCardMask
                 let resolvedMountCtx = self.currentMountContext ?? mountCtx
+                let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
+                let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
+                let monoW = self.cachedDepthW
+                let monoH = self.cachedDepthH
+                let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                let needsDepth = (layout == .depthMap16 || layout == .rgbd)
+                let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+                    ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                    : self.cachedRAFTFlow
+                let flowToUse = cachedFlowForExport?.flow
+                let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
                 ok = await Task.detached(priority: .userInitiated) {
                     StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,
@@ -6061,6 +6228,12 @@ final class ViewStereoViewModel: ObservableObject {
                         removeRedStamp: removeStamp,
                         isNegativeInverted: negInverted,
                         archivalMetadata: exportArchivalMeta,
+                        precomputedDepthValues: monoDepth,
+                        precomputedDepthW: monoW,
+                        precomputedDepthH: monoH,
+                        raftFlow: flowToUse,
+                        raftShiftDeltaX: flowDeltaTx,
+                        releaseRAFTAfterInference: releaseRAFT,
                         to: outURL
                     )
                 }.value
@@ -6130,6 +6303,17 @@ final class ViewStereoViewModel: ObservableObject {
         let h = activeHeight
         let maskForSave = self.activeCardMask
         let resolvedMountCtx = self.currentMountContext ?? mountCtx
+        let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
+        let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
+        let monoW = self.cachedDepthW
+        let monoH = self.cachedDepthH
+        let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        let needsDepth = (layout == .depthMap16 || layout == .rgbd)
+        let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+            ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+            : self.cachedRAFTFlow
+        let flowToUse = cachedFlowForExport?.flow
+        let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
 
         return try await StereoExportCoordinator.exportSingleDeliveryItems(
             left: lRaw,
@@ -6149,7 +6333,13 @@ final class ViewStereoViewModel: ObservableObject {
             colorOptions: colorOpts,
             removeRedStamp: removeStamp,
             isNegativeInverted: negInverted,
-            archivalMetadata: exportArchivalMeta
+            archivalMetadata: exportArchivalMeta,
+            precomputedDepthValues: monoDepth,
+            precomputedDepthW: monoW,
+            precomputedDepthH: monoH,
+            raftFlow: flowToUse,
+            raftShiftDeltaX: flowDeltaTx,
+            releaseRAFTAfterInference: releaseRAFT
         )
     }
 

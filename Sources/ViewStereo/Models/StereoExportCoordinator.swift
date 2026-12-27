@@ -76,6 +76,10 @@ enum StereoExportCoordinator {
         case .mpo:
             let mpoTypes: [UTType] = UTType(filenameExtension: "mpo").map { [$0] } ?? [.jpeg]
             return SingleFileExportSpec(suffix: "", fileExtension: "mpo", allowedContentTypes: mpoTypes, deliveryKind: .image)
+        case .depthMap16:
+            return SingleFileExportSpec(suffix: "_depth", fileExtension: "png", allowedContentTypes: [.png], deliveryKind: .image)
+        case .rgbd:
+            return SingleFileExportSpec(suffix: "_rgbd", fileExtension: "png", allowedContentTypes: [.png], deliveryKind: .image)
         case .separateLR:
             return SingleFileExportSpec(suffix: "", fileExtension: ext, allowedContentTypes: [imgUT], deliveryKind: .image)
         }
@@ -175,26 +179,144 @@ enum StereoExportCoordinator {
         title: String,
         windowShiftX: Double,
         isDepthSynthesized: Bool,
+        depthValues: [Float]? = nil,
+        zeroDisparityPlaneOverride: Double? = nil,
+        depthSourceLabel: String? = nil,
         stagingRootURL: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> (id: String, directoryURL: URL) {
         guard let cgImage = StereoImageIO.makeCGImage(from: primaryRGB, width: width, height: height) else {
             throw StudioHandoffError.colorEncodingFailed
         }
-        let zeroPlane = normalizedZeroDisparityPlane(windowShiftX: windowShiftX)
+        let zeroPlane = zeroDisparityPlaneOverride ?? normalizedZeroDisparityPlane(windowShiftX: windowShiftX)
         let modeLabel = isDepthSynthesized ? "2D3D" : "StereoPair"
+        var meta: [String: String] = ["mode": modeLabel]
+        if let depthSourceLabel {
+            meta["depthSource"] = depthSourceLabel
+        }
+        let validDepth = (depthValues?.count == width * height) ? depthValues : nil
         return try StudioHandoffManager.writePackage(
             sourceApp: "ViewStereo",
             sourceTitle: title,
             colorImage: cgImage,
-            depthValues: nil,
+            depthValues: validDepth,
             depthConvention: .disparityNearHigh,
             zeroDisparityPlane: zeroPlane,
             includeRGBDSideBySide: false,
-            metadata: ["mode": modeLabel],
+            metadata: meta,
             stagingRootURL: stagingRootURL,
             fileManager: fileManager
         )
+    }
+
+    // MARK: - 16-bit Depth & RGB+D Resolution Helper
+
+    /// 単眼 2D→3D の既存深度配列を目標解像度へバイリニア整形する
+    static func resampleDisparityMapBilinear(
+        _ src: [Float],
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int
+    ) -> [Float]? {
+        guard srcW > 0, srcH > 0, dstW > 0, dstH > 0, src.count >= srcW * srcH else { return nil }
+        if srcW == dstW && srcH == dstH {
+            return Array(src.prefix(dstW * dstH))
+        }
+        var out = [Float](repeating: 0, count: dstW * dstH)
+        let sx = Float(srcW) / Float(dstW)
+        let sy = Float(srcH) / Float(dstH)
+        let maxX = Float(srcW - 1)
+        let maxY = Float(srcH - 1)
+        for y in 0..<dstH {
+            let fy = min(maxY, max(0, (Float(y) + 0.5) * sy - 0.5))
+            let y0 = Int(floor(fy))
+            let y1 = min(srcH - 1, y0 + 1)
+            let wy = fy - Float(y0)
+            let r0 = y0 * srcW
+            let r1 = y1 * srcW
+            let dstRow = y * dstW
+            for x in 0..<dstW {
+                let fx = min(maxX, max(0, (Float(x) + 0.5) * sx - 0.5))
+                let x0 = Int(floor(fx))
+                let x1 = min(srcW - 1, x0 + 1)
+                let wx = fx - Float(x0)
+                let v00 = src[r0 + x0]
+                let v10 = src[r0 + x1]
+                let v01 = src[r1 + x0]
+                let v11 = src[r1 + x1]
+                let top = v00 + (v10 - v00) * wx
+                let bot = v01 + (v11 - v01) * wx
+                out[dstRow + x] = min(1.0, max(0.0, top + (bot - top) * wy))
+            }
+        }
+        return out
+    }
+
+    /// 書き出しまたは Studio Handoff 用のフル解像度深度配列（`.disparityNearHigh`: 白＝近・黒＝遠）を解決する。
+    /// - 単眼 2D→3D 時（`precomputedDepthValues != nil`）は RAFT を走らせず既存単眼深度を整形。
+    /// - 実写ステレオ時はキャッシュ済み `raftFlow`（未キャッシュ時はオンデマンド推論）から `StudioRAFTDepthMapGenerator` で生成。
+    static func resolveFullResDepthForExportOrHandoff(
+        physicalLeftRGB: [UInt8],
+        physicalRightRGB: [UInt8],
+        guidePrimaryRGB: [UInt8],
+        width: Int,
+        height: Int,
+        isSwapped: Bool,
+        cardAlphaMask: [UInt8]?,
+        precomputedDepthValues: [Float]? = nil,
+        precomputedDepthW: Int = 0,
+        precomputedDepthH: Int = 0,
+        raftFlow: StudioRAFTFlowResult? = nil,
+        raftShiftDeltaX: Double = 0.0,
+        releaseRAFTAfterInference: Bool = false
+    ) -> (depthValues: [Float], zeroDisparityPlane: Double?, sourceLabel: String)? {
+        if let pre = precomputedDepthValues, precomputedDepthW > 0, precomputedDepthH > 0,
+           let resampled = resampleDisparityMapBilinear(pre, srcW: precomputedDepthW, srcH: precomputedDepthH, dstW: width, dstH: height) {
+            return (resampled, nil, "MonocularDepth")
+        }
+
+        let resolvedFlow: StudioRAFTFlowResult
+        if let existing = raftFlow {
+            resolvedFlow = existing
+        } else {
+            guard let modelsDir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() else {
+                NSLog("[StereoExportCoordinator] RAFT768 bundle not found; cannot generate stereo depth map.")
+                return nil
+            }
+            ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+            do {
+                resolvedFlow = try StudioRAFTFlowEngine.shared.estimateFlow(
+                    leftRGB: physicalLeftRGB,
+                    rightRGB: physicalRightRGB,
+                    width: width,
+                    height: height,
+                    modelsDirectory: modelsDir,
+                    options: StudioRAFTFlowOptions(
+                        iterations: 12,
+                        computeUnits: .all,
+                        bidirectional: true,
+                        releaseAfterInference: releaseRAFTAfterInference
+                    )
+                )
+            } catch {
+                NSLog("[StereoExportCoordinator] On-demand RAFT flow failed for depth export: %@", error.localizedDescription)
+                return nil
+            }
+        }
+
+        guard let depthRes = StudioRAFTDepthMapGenerator.generate(
+            guidePrimaryRGB: guidePrimaryRGB,
+            width: width,
+            height: height,
+            flow: resolvedFlow,
+            cardMask: cardAlphaMask,
+            isSwapped: isSwapped,
+            shiftDeltaX: raftShiftDeltaX
+        ) else {
+            return nil
+        }
+        return (depthRes.disparityNearHigh, depthRes.zeroDisparityPlane, "RAFT")
     }
 
     // MARK: - Spatial Delivery Collection & Single Export
@@ -248,7 +370,13 @@ enum StereoExportCoordinator {
         colorOptions: StereoColorizationOptions,
         removeRedStamp: Bool,
         isNegativeInverted: Bool = false,
-        archivalMetadata: VersoArchivalMetadata? = nil
+        archivalMetadata: VersoArchivalMetadata? = nil,
+        precomputedDepthValues: [Float]? = nil,
+        precomputedDepthW: Int = 0,
+        precomputedDepthH: Int = 0,
+        raftFlow: StudioRAFTFlowResult? = nil,
+        raftShiftDeltaX: Double = 0.0,
+        releaseRAFTAfterInference: Bool = false
     ) async throws -> [SpatialDeliveryItem] {
         if layout == .separateLR {
             let ext = imageFormat.fileExtension
@@ -289,7 +417,7 @@ enum StereoExportCoordinator {
             filename: "\(baseName)\(spec.suffix)",
             ext: spec.fileExtension
         )
-        let maskForSave = (layout == .stereoviewCard) ? cardAlphaMask : nil
+        let maskForSave = (layout == .stereoviewCard || layout == .depthMap16 || layout == .rgbd) ? cardAlphaMask : nil
         let ok = await Task.detached(priority: .userInitiated) {
             renderAndSaveSingleFile(
                 left: left,
@@ -309,6 +437,12 @@ enum StereoExportCoordinator {
                 removeRedStamp: removeRedStamp,
                 isNegativeInverted: isNegativeInverted,
                 archivalMetadata: archivalMetadata,
+                precomputedDepthValues: precomputedDepthValues,
+                precomputedDepthW: precomputedDepthW,
+                precomputedDepthH: precomputedDepthH,
+                raftFlow: raftFlow,
+                raftShiftDeltaX: raftShiftDeltaX,
+                releaseRAFTAfterInference: releaseRAFTAfterInference,
                 to: tempURL
             )
         }.value
@@ -397,8 +531,81 @@ enum StereoExportCoordinator {
         removeRedStamp: Bool = false,
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
+        precomputedDepthValues: [Float]? = nil,
+        precomputedDepthW: Int = 0,
+        precomputedDepthH: Int = 0,
+        raftFlow: StudioRAFTFlowResult? = nil,
+        raftShiftDeltaX: Double = 0.0,
+        releaseRAFTAfterInference: Bool = false,
         to url: URL
     ) -> Bool {
+        // 深度・RGB+D 書き出し時は物理 L/R 座標系と cardAlphaMask を保ったまま生成（フレーム枠の黒塗りで深度が汚染されるのを防ぐ）
+        if layout == .depthMap16 || layout == .rgbd {
+            var dispL = left
+            var dispR = right
+            if isNegativeInverted {
+                StereoImageComposer.invertNegativeRGB(&dispL)
+                StereoImageComposer.invertNegativeRGB(&dispR)
+            }
+            if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
+                let restored = StereoVintageRestorationEngine.applyVintagePipeline(
+                    left: dispL,
+                    right: dispR,
+                    width: width,
+                    height: height,
+                    toneOptions: restorationOptions,
+                    detailOptions: detailOptions,
+                    colorOptions: colorOptions,
+                    removeRedStamp: removeRedStamp
+                )
+                dispL = restored.left
+                dispR = restored.right
+            }
+            let guidePrimaryRGB = isSwapped ? dispR : dispL
+            guard let resolved = resolveFullResDepthForExportOrHandoff(
+                physicalLeftRGB: left,
+                physicalRightRGB: right,
+                guidePrimaryRGB: guidePrimaryRGB,
+                width: width,
+                height: height,
+                isSwapped: isSwapped,
+                cardAlphaMask: cardAlphaMask,
+                precomputedDepthValues: precomputedDepthValues,
+                precomputedDepthW: precomputedDepthW,
+                precomputedDepthH: precomputedDepthH,
+                raftFlow: raftFlow,
+                raftShiftDeltaX: raftShiftDeltaX,
+                releaseRAFTAfterInference: releaseRAFTAfterInference
+            ) else {
+                return false
+            }
+            var primaryRGB = guidePrimaryRGB
+            if let mask = cardAlphaMask, mask.count >= width * height {
+                StereoCardSegmenter.applyAlphaMaskBlack(&primaryRGB, alpha: mask, width: width, height: height)
+            }
+            if layout == .depthMap16 {
+                guard let pngData = RGBDImageCodec.encodeDisparityTo16BitPNG(
+                    values: resolved.depthValues,
+                    width: width,
+                    height: height
+                ) else {
+                    return false
+                }
+                return (try? pngData.write(to: url, options: .atomic)) != nil
+            } else {
+                guard let colorCG = StereoImageIO.makeCGImage(from: primaryRGB, width: width, height: height),
+                      let rgbdData = RGBDImageCodec.composeRGBD16BitSideBySidePNG(
+                          colorImage: colorCG,
+                          disparityValues: resolved.depthValues,
+                          width: width,
+                          height: height
+                      ) else {
+                    return false
+                }
+                return (try? rgbdData.write(to: url, options: .atomic)) != nil
+            }
+        }
+
         var l = left
         var r = right
         if isNegativeInverted {
@@ -520,7 +727,7 @@ enum StereoExportCoordinator {
             return StereoImageIO.saveSpatialHEIC(left: tl, right: tr, width: tw, height: th, to: url)
         case .mpo:
             return StereoImageIO.saveMPO(left: tl, right: tr, width: tw, height: th, to: url, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
-        case .separateLR:
+        case .depthMap16, .rgbd, .separateLR:
             return false
         }
     }
@@ -595,7 +802,10 @@ enum StereoExportCoordinator {
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         saveReport: Bool,
-        alignmentOutput out: StereoAlignmentEngine.Output? = nil
+        alignmentOutput out: StereoAlignmentEngine.Output? = nil,
+        precomputedDepthValues: [Float]? = nil,
+        precomputedDepthW: Int = 0,
+        precomputedDepthH: Int = 0
     ) -> Bool {
         let ext = imageFormat.fileExtension
         var preL = left
@@ -649,6 +859,12 @@ enum StereoExportCoordinator {
                 mountContext: (layout == .stereoviewCard) ? mountContext : nil,
                 cardAlphaMask: out?.warpedCardMask,
                 archivalMetadata: archivalMetadata,
+                precomputedDepthValues: precomputedDepthValues,
+                precomputedDepthW: precomputedDepthW,
+                precomputedDepthH: precomputedDepthH,
+                raftFlow: out?.raftFlowForColor,
+                raftShiftDeltaX: 0.0,
+                releaseRAFTAfterInference: false,
                 to: outDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")
             )
         }

@@ -495,7 +495,10 @@ enum StereoBatchProcessor {
                 removeRedStamp: resolvedOpts.removeStamp,
                 isNegativeInverted: itemNegativeInverted,
                 archivalMetadata: itemArchivalMetadata,
-                saveReport: config.saveReport, alignmentOutput: nil
+                saveReport: config.saveReport, alignmentOutput: nil,
+                precomputedDepthValues: depthRes.disparity,
+                precomputedDepthW: depthRes.width,
+                precomputedDepthH: depthRes.height
             )
             return savedOK
                 ? .aiConverted2D3D(
@@ -576,7 +579,10 @@ enum StereoBatchProcessor {
                 removeRedStamp: resolvedOpts.removeStamp,
                 isNegativeInverted: itemNegativeInverted,
                 archivalMetadata: itemArchivalMetadata,
-                saveReport: config.saveReport, alignmentOutput: nil
+                saveReport: config.saveReport, alignmentOutput: nil,
+                precomputedDepthValues: dispMap,
+                precomputedDepthW: depthRes.width,
+                precomputedDepthH: depthRes.height
             )
             return savedOK
                 ? .aiConverted2D3D(

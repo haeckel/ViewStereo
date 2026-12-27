@@ -49,6 +49,7 @@ enum StereoAlignmentEngine {
         let preColorPrevL: [UInt8]
         let preColorPrevR: [UInt8]
         let raftFlowForColor: StudioRAFTFlowResult?
+        let raftDisparityAnalysis: StudioRAFTDisparityAnalysis?
         let colorCorrectionModel: StereoColorCorrectionModel?
         let colorCorrectionRefShiftX: Double
         let colorMatchUsedFallback: Bool
@@ -724,6 +725,18 @@ enum StereoAlignmentEngine {
             colorMatchUsedFallback = colorOutcome.usedFallback
         }
 
+        // 7.5 RAFT 密視差レンジ解析（Step 7 で取得済みフローを 0ms 追加推論で流用、二重フルワープなし）
+        let raftDisparityAnalysis: StudioRAFTDisparityAnalysis? = raftFlowForColor.map { flow in
+            StudioRAFTDisparityAnalyzer.analyze(
+                flow: flow,
+                cardMask: warpedCardMask,
+                cardMaskWidth: cw,
+                cardMaskHeight: ch,
+                isSwapped: willAutoSwap,
+                shiftDeltaX: 0.0
+            )
+        }
+
         // 8. 片側ノイズ自動除去（反対側の正常テクスチャを移植）
         if removeNoise {
             let cleaned = UnilateralNoiseRemover.clean(
@@ -753,9 +766,23 @@ enum StereoAlignmentEngine {
         }
 
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
-        let nearPct = cw > 0 ? (windowDecision.minShiftedParallax / Double(cw) * 100.0) : 0.0
-        let farPct = cw > 0 ? (windowDecision.farShiftedParallax / Double(cw) * 100.0) : 0.0
-        let dispRangePct = cw > 0 ? ((windowDecision.farShiftedParallax - windowDecision.minShiftedParallax) / Double(cw) * 100.0) : 0.0
+        var finalWindowDecision = windowDecision
+        var nearPct = cw > 0 ? (windowDecision.minShiftedParallax / Double(cw) * 100.0) : 0.0
+        var farPct = cw > 0 ? (windowDecision.farShiftedParallax / Double(cw) * 100.0) : 0.0
+        var dispRangePct = cw > 0 ? ((windowDecision.farShiftedParallax - windowDecision.minShiftedParallax) / Double(cw) * 100.0) : 0.0
+        if let raftDisp = raftDisparityAnalysis, raftDisp.isReliable {
+            nearPct = raftDisp.nearPercent
+            farPct = raftDisp.farPercent
+            dispRangePct = raftDisp.totalRangePercent
+            let exceedsComfort = raftDisp.farParallaxPx > 0.04 * Double(cw) + 0.5
+            finalWindowDecision = StereoWindowDecision(
+                optimalShiftX: windowDecision.optimalShiftX,
+                minShiftedParallax: raftDisp.nearParallaxPx,
+                farShiftedParallax: raftDisp.farParallaxPx,
+                hasWindowViolationRisk: raftDisp.hasWindowViolationRisk,
+                requiresFloatingWindow: raftDisp.hasWindowViolationRisk || exceedsComfort
+            )
+        }
         let (prevL, prevCW, prevCH) = StereoImageComposer.downsampleForPreview(
             warpedL,
             width: cw,
@@ -845,7 +872,7 @@ enum StereoAlignmentEngine {
             samples: samples,
             denseEdgeSamples: denseEdgeSamples,
             saliencyMap: saliencyMap,
-            windowDecision: windowDecision,
+            windowDecision: finalWindowDecision,
             elapsedMs: elapsedMs,
             dispRangePct: max(0, dispRangePct),
             nearPct: nearPct,
@@ -861,6 +888,7 @@ enum StereoAlignmentEngine {
             preColorPrevL: preColorPrevL,
             preColorPrevR: preColorPrevR,
             raftFlowForColor: raftFlowForColor,
+            raftDisparityAnalysis: raftDisparityAnalysis,
             colorCorrectionModel: colorCorrectionModel,
             colorCorrectionRefShiftX: tx,
             colorMatchUsedFallback: colorMatchUsedFallback

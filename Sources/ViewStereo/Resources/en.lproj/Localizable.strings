@@ -859,3 +859,5 @@
 "Color Match Method Description" = "RAFT AI matches spatially varying fading and exposure across stereo pairs using dense optical flow, while ignoring unilateral stains or damage.";
 "RAFT optical flow for dense stereo color & exposure matching" = "RAFT optical flow for dense stereo color & exposure matching";
 "Auto color match is skipped in single-eye 2D→3D mode." = "Auto color match is skipped in single-eye 2D→3D mode.";
+"Depth Map (16-bit PNG)" = "Depth Map (16-bit PNG)";
+"RGB+D (16-bit SBS PNG)" = "RGB+D (16-bit SBS PNG)";
