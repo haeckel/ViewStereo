@@ -84,6 +84,7 @@ final class StereoCardSAM3Fallback: @unchecked Sendable {
 
     /// ステレオカード画像から `"photo"` プロンプトで左右2枚の写真マスクを抽出する
     func detectStereoPair(cgImage: CGImage) -> PairMaskResult? {
+        ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 2_500 * 1024 * 1024)
         inferenceLock.lock()
         defer { inferenceLock.unlock() }
 

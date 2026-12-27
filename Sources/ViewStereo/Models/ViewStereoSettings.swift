@@ -64,6 +64,30 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
+    /// 言語 AI（XPC Service）のアイドル自動停止秒数（既定 180 秒、0 = 手動のみ）
+    @Published var llmIdleUnloadSeconds: Int = {
+        if let saved = UserDefaults.standard.object(forKey: "VS.llmIdleUnloadSeconds") as? Int {
+            return max(0, saved)
+        }
+        return 180
+    }() {
+        didSet {
+            let clamped = max(0, llmIdleUnloadSeconds)
+            if clamped != llmIdleUnloadSeconds {
+                llmIdleUnloadSeconds = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: "VS.llmIdleUnloadSeconds")
+        }
+    }
+
+    /// 表面 OCR 実行時に自動で AI 構造化（Pass 1）を走らせるか（既定 false = オンデマンド手動／一括実行）
+    @Published var llmAutoExtractOnOCR: Bool = UserDefaults.standard.object(forKey: "VS.llmAutoExtractOnOCR") as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(llmAutoExtractOnOCR, forKey: "VS.llmAutoExtractOnOCR")
+        }
+    }
+
     @Published var startupFolderActionRaw: String = UserDefaults.standard.string(forKey: "VS.startupFolderAction") ?? StartupFolderAction.reopenLastFolder.rawValue {
         didSet {
             UserDefaults.standard.set(startupFolderActionRaw, forKey: "VS.startupFolderAction")

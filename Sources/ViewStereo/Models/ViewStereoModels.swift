@@ -397,7 +397,7 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var cardTextMode: StereoCardTextMode = .ocrAuto {
         didSet {
             UserDefaults.standard.set(cardTextMode.rawValue, forKey: "VS.cardTextMode")
-            if cardTextMode == .ocrAuto, oldValue != .ocrAuto, currentMountContext != nil {
+            if cardTextMode == .ocrAuto, oldValue != .ocrAuto, hasCardMountForOCR {
                 extractTextsFromOriginalCardMount()
             }
         }
@@ -431,6 +431,14 @@ final class ViewStereoViewModel: ObservableObject {
     // フォルダ単位の個別設定（ViewStereo_Settings.json）
     @Published var folderSettingsMap: [String: FolderItemSettings] = [:]
     @Published var initialVerificationsMap: [String: InitialStereoVerificationRecord] = [:]
+    /// AI 言語モデル自動抽出キャッシュ（`auto/<itemHash>.json`、手動確定値とは厳格分離）
+    @Published var archivalLLMMap: [String: ArchivalLLMCacheRecord] = [:]
+    @Published var activeArchivalMetadataOverride: VersoArchivalMetadata? = nil
+    @Published var activeArchivalTranslationJa: String = ""
+    @Published var isRunningArchivalLLM: Bool = false
+    @Published var isRunningArchivalTranslation: Bool = false
+    @Published var archivalLLMWarningMessage: String? = nil
+    @Published var archivalTranslationScriptWarnings: [String] = []
     @Published var isRunningInitialVerification: Bool = false
     @Published var initialVerificationCompletedCount: Int = 0
     @Published var initialVerificationTotalCount: Int = 0
@@ -779,13 +787,56 @@ final class ViewStereoViewModel: ObservableObject {
         cardRightMarginText = ""
     }
 
+    /// プレビューキャッシュから開いた直後（`currentMountContext == nil` かつ `cachedMountHint != nil`）も含め、
+    /// 元ステレオカード台紙から OCR 読み取りが可能かどうか
+    var hasCardMountForOCR: Bool {
+        currentMountContext != nil || (cachedMountHint != nil && leftURL != nil)
+    }
+
     func extractTextsFromOriginalCardMount() {
-        guard let ctx = currentMountContext else { return }
+        let existingCtx = currentMountContext
+        let targetURL = leftURL
+        guard existingCtx != nil || (cachedMountHint != nil && targetURL != nil) else { return }
+
         ocrGeneration += 1
         let gen = ocrGeneration
         isRunningCardOCR = true
         statusMessage = "Recognizing text on original stereoview mount (Vision OCR)..."
+        let cardMode = stereoCardMode
+        let useCoreML = useCoreMLCardSegmentation
+        let maskOverride = currentMaskGuideOverride
+        let activeDewarp = cardDewarpParams.normalizedForPersistence
+
         Task {
+            var resolvedCtx = existingCtx
+            if resolvedCtx == nil, let url = targetURL {
+                resolvedCtx = await Task.detached(priority: .userInitiated) {
+                    let ingCtx = StereoIngestionContext(leftURL: url, rightURL: nil)
+                    let overrides = StereoIngestionOverrides(
+                        maskGuideOverride: maskOverride,
+                        dewarpParams: activeDewarp
+                    )
+                    let ingested = StereoviewCardAdapter().tryExtract(
+                        context: ingCtx,
+                        cardMode: cardMode,
+                        useCoreML: useCoreML,
+                        overrides: overrides
+                    )
+                    return ingested?.mountContext ?? ingested?.rawMountContext
+                }.value
+                guard gen == self.ocrGeneration, self.leftURL == targetURL else { return }
+                if let resolvedCtx {
+                    self.currentMountContext = resolvedCtx
+                }
+            }
+
+            guard let ctx = resolvedCtx else {
+                guard gen == self.ocrGeneration else { return }
+                self.isRunningCardOCR = false
+                self.statusMessage = "No readable text detected on card mount."
+                return
+            }
+
             let recognized = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
             guard gen == self.ocrGeneration else { return }
             isRunningCardOCR = false
@@ -797,8 +848,24 @@ final class ViewStereoViewModel: ObservableObject {
             statusMessage = foundCount > 0
                 ? "OCR extracted \(foundCount) text zone(s) from card mount."
                 : "No readable text detected on card mount."
+
+            // 初期検証レコードの OCR キャッシュおよび検索索引も最新結果へ同期する
+            if let key = currentFolderItemKey(), var ver = initialVerificationsMap[key] {
+                ver.ocrBottomCaption = recognized.bottomCaption
+                ver.ocrTopCenter = recognized.topCenter
+                ver.ocrLeftMargin = recognized.leftMargin
+                ver.ocrRightMargin = recognized.rightMargin
+                initialVerificationsMap[key] = ver
+                if let folder = currentFolderRootURL() {
+                    saveWorkspaceFolderItem(relKey: key, in: folder, silent: true)
+                }
+            }
+            syncBrowserOCRSearchIndex()
             appliedCardMountConfig = makeCardMountConfig()
             renderDisplayPreview()
+            if foundCount > 0 && ViewStereoSettings.shared.llmAutoExtractOnOCR {
+                runArchivalLLMExtraction(forceRefresh: false)
+            }
         }
     }
 
@@ -1397,6 +1464,10 @@ final class ViewStereoViewModel: ObservableObject {
         pendingPreservedUserWindowDelta = nil
         clearCardMountTexts()
         isRunningCardOCR = false
+        activeArchivalMetadataOverride = nil
+        activeArchivalTranslationJa = ""
+        archivalLLMWarningMessage = nil
+        archivalTranslationScriptWarnings = []
 
         imageWidth = 0
         imageHeight = 0
@@ -2415,11 +2486,15 @@ final class ViewStereoViewModel: ObservableObject {
             }
 
             statusMessage = res.isContainerStereo ? "Loaded Stereo Container (\(res.width)×\(res.height))" : "Loaded SBS (\(res.width)×\(res.height))"
-            if cardTextMode == .ocrAuto, res.mountCtx != nil, restoredFolderSettings == nil {
+            let hasCardMount = (res.mountCtx != nil || res.cachedMeta?.mountAppearanceHint != nil)
+            if cardTextMode == .ocrAuto, hasCardMount, restoredFolderSettings == nil {
                 if let root = currentFolderRootURL(),
                    let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root),
                    let cached = initialVerificationsMap[relKey],
-                   cached.ocrBottomCaption != nil {
+                   ![cached.ocrBottomCaption, cached.ocrTopCenter, cached.ocrLeftMargin, cached.ocrRightMargin]
+                    .compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+                    .filter({ !$0.isEmpty })
+                    .isEmpty {
                     cardBottomCaption = cached.ocrBottomCaption ?? ""
                     cardTopCenterText = cached.ocrTopCenter ?? ""
                     cardLeftMarginText = cached.ocrLeftMargin ?? ""
@@ -4707,7 +4782,9 @@ final class ViewStereoViewModel: ObservableObject {
             exportLayoutRaw: exportLayout.rawValue,
             exportImageFormatRaw: exportImageFormat.rawValue,
             inputInterpretationRaw: inputInterpretation.rawValue,
-            stereoReconstructionModeRaw: stereoReconstructionMode.storageKey
+            stereoReconstructionModeRaw: stereoReconstructionMode.storageKey,
+            archivalMetadataOverride: activeArchivalMetadataOverride,
+            archivalTranslationJa: activeArchivalTranslationJa.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : activeArchivalTranslationJa
         )
     }
 
@@ -4856,14 +4933,18 @@ final class ViewStereoViewModel: ObservableObject {
     @discardableResult
     func applyFolderItemSettingsBeforeLoad(for url: URL) -> FolderItemSettings? {
         // もし folderSettingsMap が空で、親フォルダに ViewStereo_Settings.json / ViewStereo_AutoSettings.json があれば自動ロード
-        if folderSettingsMap.isEmpty, initialVerificationsMap.isEmpty, let root = currentFolderRootURL() {
+        if folderSettingsMap.isEmpty, initialVerificationsMap.isEmpty, archivalLLMMap.isEmpty, let root = currentFolderRootURL() {
             if let doc = WorkspaceFolderSettingsStore.load(from: root) {
                 folderSettingsMap = doc.items
                 if let ver = doc.initialVerifications {
                     initialVerificationsMap = ver
                 }
+                if let ai = doc.archivalLLMByKey {
+                    archivalLLMMap = ai
+                }
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
                 syncBrowserReconstructionModes()
+                syncBrowserOCRSearchIndex()
             }
         }
 
@@ -4871,6 +4952,10 @@ final class ViewStereoViewModel: ObservableObject {
             pendingRestoredWindowShiftX = nil
             pendingRestoredIsSwapped = nil
             pendingRestoredMaskGuideOverride = nil
+            activeArchivalMetadataOverride = nil
+            activeArchivalTranslationJa = ""
+            archivalLLMWarningMessage = nil
+            archivalTranslationScriptWarnings = []
             return nil
         }
 
@@ -4886,6 +4971,12 @@ final class ViewStereoViewModel: ObservableObject {
             pendingRestoredWindowShiftX = nil
             pendingRestoredIsSwapped = nil
             pendingRestoredMaskGuideOverride = nil
+            activeArchivalMetadataOverride = nil
+            let cached = archivalLLMMap[key]
+            let cachedTr = cached?.translatedTextJa ?? ""
+            activeArchivalTranslationJa = ArchivalTranslationQualityChecker.isRefusalOrChatBoilerplate(cachedTr) ? "" : cachedTr
+            archivalTranslationScriptWarnings = cached?.translationUnexpectedScripts ?? []
+            archivalLLMWarningMessage = nil
             return nil
         }
 
@@ -4950,6 +5041,12 @@ final class ViewStereoViewModel: ObservableObject {
         pendingRestoredWindowShiftX = s.windowShiftX
         pendingRestoredIsSwapped = s.isSwapped
         pendingRestoredMaskGuideOverride = s.maskGuideOverride
+        activeArchivalMetadataOverride = s.archivalMetadataOverride
+        let cachedAI = archivalLLMMap[key]
+        let rawTr = s.archivalTranslationJa ?? cachedAI?.translatedTextJa ?? ""
+        activeArchivalTranslationJa = ArchivalTranslationQualityChecker.isRefusalOrChatBoilerplate(rawTr) ? "" : rawTr
+        archivalTranslationScriptWarnings = cachedAI?.translationUnexpectedScripts ?? []
+        archivalLLMWarningMessage = nil
         if let savedDewarp = s.cardDewarpParams, !savedDewarp.isIdentity {
             var restored = savedDewarp
             restored.previewFlattened = false
@@ -4973,6 +5070,7 @@ final class ViewStereoViewModel: ObservableObject {
                     relKey: relKey,
                     settings: folderSettingsMap[relKey],
                     initialVerification: initialVerificationsMap[relKey],
+                    archivalLLM: archivalLLMMap[relKey],
                     in: targetFolder
                 )
             } catch {
@@ -5009,6 +5107,7 @@ final class ViewStereoViewModel: ObservableObject {
             let savedURL = try StereoPersistenceCoordinator.saveFolderDocument(
                 items: folderSettingsMap,
                 initialVerifications: initialVerificationsMap,
+                archivalLLMByKey: archivalLLMMap,
                 to: folder
             )
             if !silent {
@@ -5542,6 +5641,9 @@ final class ViewStereoViewModel: ObservableObject {
         if let doc = WorkspaceFolderSettingsStore.load(from: stdFolder) {
             folderSettingsMap = doc.items
             initialVerificationsMap = doc.initialVerifications ?? [:]
+            archivalLLMMap = doc.archivalLLMByKey ?? [:]
+        } else {
+            archivalLLMMap = [:]
         }
         if ViewStereoLibraryManager.shared.useCentralLibrary {
             ViewStereoLibraryManager.shared.recordFolderAccess(stdFolder)
@@ -5652,28 +5754,337 @@ final class ViewStereoViewModel: ObservableObject {
         browserStore.itemReconstructionModes = modes
     }
 
-    private func syncBrowserOCRSearchIndex() {
+    /// 表面 OCR 生テキストおよび AI 構造化メタデータ（自動キャッシュ・手動確定値）から
+    /// ファイルブラウザ検索用の小文字化インデックスを構築する純粋関数。
+    nonisolated static func buildOCRSearchIndex(
+        initialVerifications: [String: InitialStereoVerificationRecord],
+        folderSettings: [String: FolderItemSettings],
+        archivalLLM: [String: ArchivalLLMCacheRecord]
+    ) -> [String: String] {
+        func metadataTokens(_ meta: VersoArchivalMetadata?) -> [String] {
+            guard let m = meta else { return [] }
+            var parts: [String] = []
+            if let v = m.catalogNumber, !v.isEmpty { parts.append(v) }
+            if let v = m.seriesName, !v.isEmpty { parts.append(v) }
+            if let v = m.titleOriginal, !v.isEmpty { parts.append(v) }
+            if let v = m.titleJa, !v.isEmpty { parts.append(v) }
+            if let v = m.captionSummaryJa, !v.isEmpty { parts.append(v) }
+            if let v = m.locationOriginal, !v.isEmpty { parts.append(v) }
+            if let v = m.countryISO, !v.isEmpty { parts.append(v) }
+            if let pub = m.publisher {
+                if let name = pub.name, !name.isEmpty { parts.append(name) }
+                parts.append(contentsOf: pub.offices.filter { !$0.isEmpty })
+                if let pat = pub.patentOrCopyright, !pat.isEmpty { parts.append(pat) }
+            }
+            if let dr = m.dateRange {
+                if let sy = dr.startYear {
+                    parts.append(String(sy))
+                    if dr.circa { parts.append("circa \(sy)") }
+                }
+                if let ey = dr.endYear, ey != dr.startYear {
+                    parts.append(String(ey))
+                }
+                if let basis = dr.basis, !basis.isEmpty { parts.append(basis) }
+            }
+            parts.append(contentsOf: m.subjects.filter { !$0.isEmpty })
+            return parts
+        }
+
+        let allKeys = Set(initialVerifications.keys)
+            .union(folderSettings.keys)
+            .union(archivalLLM.keys)
+
         var index: [String: String] = [:]
-        for (key, rec) in initialVerificationsMap {
-            let joined = [rec.ocrBottomCaption, rec.ocrTopCenter, rec.ocrLeftMargin, rec.ocrRightMargin]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-                .lowercased()
+        for key in allKeys {
+            var tokens: [String] = []
+            if let item = folderSettings[key] {
+                tokens.append(contentsOf: [item.cardBottomCaption, item.cardTopCenterText, item.cardLeftMarginText, item.cardRightMarginText].filter { !$0.isEmpty })
+                tokens.append(contentsOf: metadataTokens(item.archivalMetadataOverride))
+                if let tr = item.archivalTranslationJa, !tr.isEmpty {
+                    tokens.append(tr)
+                }
+            } else if let rec = initialVerifications[key] {
+                tokens.append(contentsOf: [rec.ocrBottomCaption, rec.ocrTopCenter, rec.ocrLeftMargin, rec.ocrRightMargin].compactMap { $0 }.filter { !$0.isEmpty })
+            }
+            if let autoAI = archivalLLM[key] {
+                tokens.append(contentsOf: metadataTokens(autoAI.metadata))
+                if let tr = autoAI.translatedTextJa, !tr.isEmpty {
+                    tokens.append(tr)
+                }
+            }
+            let joined = tokens.joined(separator: " ").lowercased()
             if !joined.isEmpty {
                 index[key] = joined
             }
         }
-        for (key, item) in folderSettingsMap {
-            let joined = [item.cardBottomCaption, item.cardTopCenterText, item.cardLeftMarginText, item.cardRightMarginText]
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-                .lowercased()
-            if !joined.isEmpty {
-                index[key] = joined
+        return index
+    }
+
+    func syncBrowserOCRSearchIndex() {
+        browserStore.ocrSearchTextsByKey = Self.buildOCRSearchIndex(
+            initialVerifications: initialVerificationsMap,
+            folderSettings: folderSettingsMap,
+            archivalLLM: archivalLLMMap
+        )
+    }
+
+    // MARK: - On-Device Archival LLM (Pass 1 Structuring & Pass 2 Translation)
+
+    var currentArchivalLLMCache: ArchivalLLMCacheRecord? {
+        guard let key = currentFolderItemKey() else { return nil }
+        return archivalLLMMap[key]
+    }
+
+    var displayedArchivalMetadata: VersoArchivalMetadata? {
+        activeArchivalMetadataOverride ?? currentArchivalLLMCache?.metadata
+    }
+
+    var hasManualArchivalOverride: Bool {
+        activeArchivalMetadataOverride != nil
+    }
+
+    /// 現在の編集画面 4 欄テキストと、保存されている `auto/<itemHash>.json` キャッシュの入力元ハッシュが異なるか。
+    /// （例: 4 欄が空のまま過去キャッシュだけ残っている場合に、ユーザーへ誤認させないための透明化フラグ）
+    var isCurrentArchivalCacheStale: Bool {
+        guard !hasManualArchivalOverride, let cached = currentArchivalLLMCache else { return false }
+        let input = currentArchivalOCRInput()
+        if input.isEmpty { return true }
+        return cached.rawSourceHash != input.rawSourceHash()
+    }
+
+    /// インスペクタ「根拠スパン・OCR 補正メモ」内に表示する入力 OCR 生テキスト（参照用）
+    var displayedArchivalSourceInputText: String? {
+        if let saved = currentArchivalLLMCache?.sourceInputText, !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return saved
+        }
+        let currentText = currentArchivalOCRInput().formattedLabeledText()
+        return currentText.isEmpty ? nil : currentText
+    }
+
+    /// Pass 2（日本語訳ドラフト生成）の実行可否と対象テキストを検証する
+    var pass2TranslationValidation: ArchivalTranslationInputValidator.ValidationResult {
+        ArchivalTranslationInputValidator.validate(
+            input: currentArchivalOCRInput(),
+            metadata: displayedArchivalMetadata
+        )
+    }
+
+    /// 現在のアイテム（画面上の表面 4 領域入力欄 ＋ View-Master リール由来テキスト）から `ArchivalOCRInput` を構築する。
+    /// 4 欄が空のまま裏の `initialVerificationsMap` の別テキストを無断混入させないことで透明性を担保する。
+    func currentArchivalOCRInput() -> ArchivalOCRInput {
+        return ViewStereoLLMService.makeOCRInput(
+            bottomCaption: cardBottomCaption,
+            topCenter: cardTopCenterText,
+            leftMargin: cardLeftMarginText,
+            rightMargin: cardRightMarginText,
+            sourceURL: leftURL
+        )
+    }
+
+    /// 単枚 Pass 1: 表面 OCR テキストを言語 AI（またはルールベースフォールバック）で構造化し、
+    /// `.vslib` の `auto/<itemHash>.json` のみを更新する（`FolderItemSettings` のユーザー手動値は絶対に上書きしない）。
+    func runArchivalLLMExtraction(
+        forceRefresh: Bool = false,
+        service: ViewStereoLLMService? = nil
+    ) {
+        let llmService = service ?? .shared
+        let input = currentArchivalOCRInput()
+        guard !input.isEmpty else {
+            archivalLLMWarningMessage = String(localized: "llm_no_ocr_text_warning")
+            return
+        }
+        let targetKey = currentFolderItemKey()
+        let targetFolder = currentFolderRootURL()
+        let existingCache = targetKey.flatMap { archivalLLMMap[$0] }
+
+        isRunningArchivalLLM = true
+        archivalLLMWarningMessage = nil
+        Task {
+            let outcome = await llmService.extractArchivalMetadata(
+                input: input,
+                existingCache: existingCache,
+                forceRefresh: forceRefresh
+            )
+            self.isRunningArchivalLLM = false
+            self.archivalLLMWarningMessage = outcome.warningMessage
+
+            if let key = targetKey {
+                self.archivalLLMMap[key] = outcome.record
+                if let folder = targetFolder {
+                    try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                        relKey: key,
+                        record: outcome.record,
+                        in: folder
+                    )
+                }
+                self.syncBrowserOCRSearchIndex()
+            }
+            if outcome.wasCacheHit {
+                self.statusMessage = String(localized: "llm_extraction_cache_hit_status")
+            } else {
+                self.statusMessage = String(localized: "llm_extraction_completed_status")
             }
         }
-        browserStore.ocrSearchTextsByKey = index
+    }
+
+    /// 抽出された AI メタデータをユーザー確定値として `FolderItemSettings`（`items/<itemHash>.json`）へ反映する。
+    /// 既にユーザーが手動入力済みのキャプション欄は上書きしない。
+    func applyArchivalMetadataToManualSettings() {
+        guard let meta = displayedArchivalMetadata else { return }
+        activeArchivalMetadataOverride = meta
+        if cardBottomCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let title = meta.titleOriginal, !title.isEmpty {
+            cardBottomCaption = title
+        }
+        if cardTopCenterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let catalog = meta.catalogNumber, !catalog.isEmpty {
+            cardTopCenterText = catalog
+        }
+        captureActiveItemSettingsToFolderMap(force: true)
+        if let key = currentFolderItemKey(), let folder = currentFolderRootURL() {
+            saveWorkspaceFolderItem(relKey: key, in: folder, silent: true)
+        }
+        syncBrowserOCRSearchIndex()
+        statusMessage = String(localized: "llm_metadata_applied_manual_status")
+    }
+
+    /// 手動確定オーバーライドを解除し、`auto/<itemHash>.json` キャッシュ表示へ戻す
+    func clearManualArchivalOverride() {
+        activeArchivalMetadataOverride = nil
+        captureActiveItemSettingsToFolderMap(force: true)
+        if let key = currentFolderItemKey(), let folder = currentFolderRootURL() {
+            saveWorkspaceFolderItem(relKey: key, in: folder, silent: true)
+        }
+        syncBrowserOCRSearchIndex()
+    }
+
+    /// Pass 2: 現在の OCR 原文からオンデマンドで日本語訳ドラフトを生成する（空・ノイズ入力ガード＋拒否文フィルタ＋想定外 Unicode スクリプト検出付き）
+    func runArchivalTranslationPass2(service: ViewStereoLLMService? = nil) {
+        let llmService = service ?? .shared
+        let input = currentArchivalOCRInput()
+        let validation = ArchivalTranslationInputValidator.validate(
+            input: input,
+            metadata: displayedArchivalMetadata
+        )
+        guard validation.isValid else {
+            archivalLLMWarningMessage = Self.pass2RejectionTooltip(for: validation.reason)
+            return
+        }
+
+        let targetKey = currentFolderItemKey()
+        let targetFolder = currentFolderRootURL()
+        let sourceHash = input.rawSourceHash()
+
+        isRunningArchivalTranslation = true
+        archivalLLMWarningMessage = nil
+        archivalTranslationScriptWarnings = []
+
+        Task {
+            do {
+                let result = try await llmService.translateToJapanese(rawText: validation.effectiveText)
+                self.isRunningArchivalTranslation = false
+                if ArchivalTranslationQualityChecker.isRefusalOrChatBoilerplate(result.translatedJapanese) {
+                    self.archivalLLMWarningMessage = String(localized: "llm_pass2_refusal_filtered_warning")
+                    return
+                }
+                self.activeArchivalTranslationJa = result.translatedJapanese
+                let scriptNames = result.unexpectedScripts.map { "\($0.scriptName): \($0.sample)" }
+                self.archivalTranslationScriptWarnings = scriptNames
+
+                if let key = targetKey {
+                    var rec = self.archivalLLMMap[key] ?? ArchivalLLMCacheRecord(
+                        metadata: self.displayedArchivalMetadata ?? RuleBasedArchivalOCRParser.parse(input),
+                        rawSourceHash: sourceHash,
+                        sourceInputText: input.formattedLabeledText(),
+                        strategyRaw: StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue,
+                        extractedAt: Date()
+                    )
+                    rec.translatedTextJa = result.translatedJapanese
+                    rec.translatedSourceHash = sourceHash
+                    rec.translatedAt = Date()
+                    rec.translationUnexpectedScripts = scriptNames.isEmpty ? nil : scriptNames
+                    self.archivalLLMMap[key] = rec
+                    if let folder = targetFolder {
+                        try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                            relKey: key,
+                            record: rec,
+                            in: folder
+                        )
+                    }
+                    self.syncBrowserOCRSearchIndex()
+                }
+                self.statusMessage = String(localized: "llm_translation_completed_status")
+            } catch {
+                self.isRunningArchivalTranslation = false
+                self.archivalLLMWarningMessage = error.localizedDescription
+            }
+        }
+    }
+
+    static func pass2RejectionTooltip(for reason: ArchivalTranslationInputValidator.RejectionReason?) -> String {
+        switch reason {
+        case .empty:
+            return String(localized: "llm_pass2_disabled_empty")
+        case .missingCaptionOrTitle:
+            return String(localized: "llm_pass2_disabled_no_caption")
+        case .insufficientSubstantiveText:
+            return String(localized: "llm_pass2_disabled_too_short")
+        case nil:
+            return ""
+        }
+    }
+
+    /// フォルダ内の OCR 済みアイテムに対して一括で Pass 1 抽出を実行する（セッション中は XPC を保持し、完了後に解放ルール適用）
+    func runBatchArchivalLLMExtraction(
+        forceRefresh: Bool = false,
+        service: ViewStereoLLMService? = nil
+    ) {
+        let llmService = service ?? .shared
+        guard let folder = currentFolderRootURL() else { return }
+        let keys = Array(Set(initialVerificationsMap.keys).union(folderSettingsMap.keys)).sorted()
+        guard !keys.isEmpty else { return }
+
+        isRunningArchivalLLM = true
+        archivalLLMWarningMessage = nil
+
+        Task {
+            await llmService.beginBatchSession()
+            defer {
+                Task { await llmService.endBatchSession() }
+            }
+            var processed = 0
+            for key in keys {
+                if Task.isCancelled { break }
+                let manual = self.folderSettingsMap[key]
+                let ver = self.initialVerificationsMap[key]
+                let input = ViewStereoLLMService.makeOCRInput(
+                    bottomCaption: (manual?.cardBottomCaption.isEmpty == false ? manual!.cardBottomCaption : (ver?.ocrBottomCaption ?? "")),
+                    topCenter: (manual?.cardTopCenterText.isEmpty == false ? manual!.cardTopCenterText : (ver?.ocrTopCenter ?? "")),
+                    leftMargin: (manual?.cardLeftMarginText.isEmpty == false ? manual!.cardLeftMarginText : (ver?.ocrLeftMargin ?? "")),
+                    rightMargin: (manual?.cardRightMarginText.isEmpty == false ? manual!.cardRightMarginText : (ver?.ocrRightMargin ?? "")),
+                    sourceURL: nil
+                )
+                guard !input.isEmpty else { continue }
+                let outcome = await llmService.extractArchivalMetadata(
+                    input: input,
+                    existingCache: self.archivalLLMMap[key],
+                    forceRefresh: forceRefresh
+                )
+                self.archivalLLMMap[key] = outcome.record
+                try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                    relKey: key,
+                    record: outcome.record,
+                    in: folder
+                )
+                processed += 1
+            }
+            self.isRunningArchivalLLM = false
+            self.syncBrowserOCRSearchIndex()
+            self.statusMessage = String(
+                format: String(localized: "llm_batch_extraction_completed_format"),
+                Int64(processed)
+            )
+        }
     }
 
     /// フォルダを開いた際、初期検証未実施のステレオファイルのみをバックグラウンドで静かに検証し、

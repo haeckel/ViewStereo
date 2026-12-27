@@ -332,13 +332,15 @@ enum StereoPersistenceCoordinator {
     static func saveFolderDocument(
         items: [String: FolderItemSettings],
         initialVerifications: [String: InitialStereoVerificationRecord],
+        archivalLLMByKey: [String: ArchivalLLMCacheRecord] = [:],
         to folder: URL
     ) throws -> URL {
         let doc = FolderSettingsDocument(
             version: 2,
             updatedAt: Date(),
             items: items,
-            initialVerifications: initialVerifications.isEmpty ? nil : initialVerifications
+            initialVerifications: initialVerifications.isEmpty ? nil : initialVerifications,
+            archivalLLMByKey: archivalLLMByKey.isEmpty ? nil : archivalLLMByKey
         )
         return try WorkspaceFolderSettingsStore.save(doc, to: folder)
     }

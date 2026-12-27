@@ -1,4 +1,5 @@
 import Foundation
+import StereoStudioCore
 
 // MARK: - フォルダ単位の個別設定ファイル（ViewStereo_Settings.json）
 
@@ -74,6 +75,10 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var inputInterpretationRaw: String? = nil
     var stereoReconstructionModeRaw: String? = nil
 
+    // AI 構造化メタデータの手動確定オーバーライド（ユーザー確定値・AI 再実行で絶対に上書きしない）
+    var archivalMetadataOverride: VersoArchivalMetadata? = nil
+    var archivalTranslationJa: String? = nil
+
     /// タイムスタンプ（updatedAt）を除き、すべての調整値・設定値が一致しているかを比較する
     func isSameValues(as other: FolderItemSettings) -> Bool {
         return stereoCardModeRaw == other.stereoCardModeRaw
@@ -117,6 +122,8 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && exportImageFormatRaw == other.exportImageFormatRaw
             && inputInterpretationRaw == other.inputInterpretationRaw
             && stereoReconstructionModeRaw == other.stereoReconstructionModeRaw
+            && archivalMetadataOverride == other.archivalMetadataOverride
+            && archivalTranslationJa == other.archivalTranslationJa
     }
 
     /// .vstereo サイドカーの値で設定を更新・マージする
@@ -172,6 +179,20 @@ struct InitialStereoVerificationRecord: Codable, Equatable, Sendable {
     var ocrRightMargin: String? = nil
 }
 
+/// 言語 AI（Gemma 4 E2B / ルールベースフォールバック）による自動抽出キャッシュ（`auto/<itemHash>.json` 保存枠）
+struct ArchivalLLMCacheRecord: Codable, Equatable, Sendable {
+    var metadata: VersoArchivalMetadata
+    var rawSourceHash: String
+    /// 実際に LLM へ渡した入力 OCR 生テキスト（インスペクタ参照用・透明化）
+    var sourceInputText: String? = nil
+    var strategyRaw: String
+    var extractedAt: Date
+    var translatedTextJa: String? = nil
+    var translatedSourceHash: String? = nil
+    var translatedAt: Date? = nil
+    var translationUnexpectedScripts: [String]? = nil
+}
+
 /// ワークスペースフォルダ直下の ViewStereo_Settings.json ドキュメント（手動設定用）
 struct FolderSettingsDocument: Codable, Sendable {
     var version: Int = 3
@@ -179,6 +200,8 @@ struct FolderSettingsDocument: Codable, Sendable {
     var items: [String: FolderItemSettings]
     /// v2以前の旧形式との読み込み互換用（v3以降の保存時は nil にして自動設定ファイルへ分離）
     var initialVerifications: [String: InitialStereoVerificationRecord]? = nil
+    /// 自動 AI メタデータキャッシュ（実行時ロード・保存受け渡し用。手動 ViewStereo_Settings.json 書き出し時は nil にして自動ファイルへ分離）
+    var archivalLLMByKey: [String: ArchivalLLMCacheRecord]? = nil
 }
 
 /// ワークスペースフォルダ直下の ViewStereo_AutoSettings.json ドキュメント（自動設定・初期検証用）
@@ -186,6 +209,7 @@ struct FolderAutoSettingsDocument: Codable, Sendable {
     var version: Int = 1
     var updatedAt: Date
     var initialVerifications: [String: InitialStereoVerificationRecord]
+    var archivalLLMByKey: [String: ArchivalLLMCacheRecord]? = nil
 }
 
 /// ローカルライブラリ内の 1 画像ファイルに対応する手動設定レコード（items/<itemHash>.json）
@@ -204,7 +228,8 @@ struct LibraryAutoItemRecord: Codable, Sendable {
     var version: Int = 1
     var relKey: String
     var updatedAt: Date
-    var initialVerification: InitialStereoVerificationRecord
+    var initialVerification: InitialStereoVerificationRecord?
+    var archivalLLM: ArchivalLLMCacheRecord? = nil
     var fingerprint: String? = nil
 }
 
@@ -254,6 +279,7 @@ enum WorkspaceFolderSettingsStore {
 
             var items: [String: FolderItemSettings] = [:]
             var verifications: [String: InitialStereoVerificationRecord] = [:]
+            var archivalLLMMap: [String: ArchivalLLMCacheRecord] = [:]
             var legacySplitKeys: Set<String> = []
             var latestDate = Date.distantPast
 
@@ -298,7 +324,12 @@ enum WorkspaceFolderSettingsStore {
                     if rec.updatedAt > latestDate {
                         latestDate = rec.updatedAt
                     }
-                    verifications[rec.relKey] = rec.initialVerification
+                    if let ver = rec.initialVerification {
+                        verifications[rec.relKey] = ver
+                    }
+                    if let ai = rec.archivalLLM {
+                        archivalLLMMap[rec.relKey] = ai
+                    }
                 }
             }
 
@@ -309,17 +340,19 @@ enum WorkspaceFolderSettingsStore {
                         relKey: key,
                         settings: items[key],
                         initialVerification: verifications[key],
+                        archivalLLM: archivalLLMMap[key],
                         in: folder
                     )
                 }
             }
 
-            if !items.isEmpty || !verifications.isEmpty {
+            if !items.isEmpty || !verifications.isEmpty || !archivalLLMMap.isEmpty {
                 return FolderSettingsDocument(
                     version: 3,
                     updatedAt: latestDate == .distantPast ? Date() : latestDate,
                     items: items,
-                    initialVerifications: verifications.isEmpty ? nil : verifications
+                    initialVerifications: verifications.isEmpty ? nil : verifications,
+                    archivalLLMByKey: archivalLLMMap.isEmpty ? nil : archivalLLMMap
                 )
             }
 
@@ -349,6 +382,13 @@ enum WorkspaceFolderSettingsStore {
                     mergedVer[k] = v
                 }
                 base.initialVerifications = mergedVer
+                if let aiMap = autoDoc.archivalLLMByKey, !aiMap.isEmpty {
+                    var mergedAI = base.archivalLLMByKey ?? [:]
+                    for (k, v) in aiMap {
+                        mergedAI[k] = v
+                    }
+                    base.archivalLLMByKey = mergedAI
+                }
                 base.updatedAt = max(base.updatedAt, autoDoc.updatedAt)
                 migratedDoc = base
             }
@@ -404,19 +444,79 @@ enum WorkspaceFolderSettingsStore {
                 mergedVerifications[k] = v
             }
         }
+        let mergedAI = autoDoc?.archivalLLMByKey
         let latest = max(manualDoc?.updatedAt ?? .distantPast, autoDoc?.updatedAt ?? .distantPast)
         return FolderSettingsDocument(
             version: 3,
             updatedAt: latest == .distantPast ? Date() : latest,
             items: manualDoc?.items ?? [:],
-            initialVerifications: mergedVerifications.isEmpty ? nil : mergedVerifications
+            initialVerifications: mergedVerifications.isEmpty ? nil : mergedVerifications,
+            archivalLLMByKey: (mergedAI?.isEmpty ?? true) ? nil : mergedAI
         )
+    }
+
+    /// `auto/<itemHash>.json`（または `ViewStereo_AutoSettings.json`）内の AI メタデータキャッシュのみを安全に更新する。
+    /// ユーザーが手動編集・確定した `items/<itemHash>.json`（`FolderItemSettings`）には一切触れない。
+    static func saveArchivalLLMCache(
+        relKey: String,
+        record: ArchivalLLMCacheRecord,
+        in folder: URL
+    ) throws {
+        let lib = ViewStereoLibraryManager.shared
+        let fm = FileManager.default
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        if lib.useCentralLibrary {
+            let autoDir = lib.settingsAutoDirectory(for: folder)
+            try fm.createDirectory(at: autoDir, withIntermediateDirectories: true)
+            let autoFileURL = lib.itemAutoSettingsFileURL(for: relKey, in: folder)
+
+            var existingAuto: LibraryAutoItemRecord? = nil
+            if let existingData = try? Data(contentsOf: autoFileURL) {
+                existingAuto = try? decoder.decode(LibraryAutoItemRecord.self, from: existingData)
+            }
+            let sourceFileURL = folder.standardizedFileURL.appendingPathComponent(relKey, isDirectory: false)
+            let fp = existingAuto?.fingerprint ?? ViewStereoLibraryManager.fastFingerprint(for: sourceFileURL)
+
+            let updated = LibraryAutoItemRecord(
+                version: 1,
+                relKey: relKey,
+                updatedAt: max(existingAuto?.updatedAt ?? .distantPast, record.extractedAt),
+                initialVerification: existingAuto?.initialVerification,
+                archivalLLM: record,
+                fingerprint: fp
+            )
+            let data = try encoder.encode(updated)
+            try data.write(to: autoFileURL, options: [.atomic])
+            lib.recordFolderAccess(folder)
+        } else {
+            let autoURL = legacyAutoFileURL(in: folder)
+            var existingDoc: FolderAutoSettingsDocument
+            if let data = try? Data(contentsOf: autoURL),
+               let decoded = try? decoder.decode(FolderAutoSettingsDocument.self, from: data) {
+                existingDoc = decoded
+            } else {
+                existingDoc = FolderAutoSettingsDocument(version: 1, updatedAt: Date(), initialVerifications: [:], archivalLLMByKey: [:])
+            }
+            var map = existingDoc.archivalLLMByKey ?? [:]
+            map[relKey] = record
+            existingDoc.archivalLLMByKey = map
+            existingDoc.updatedAt = Date()
+            try fm.createDirectory(at: autoURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try encoder.encode(existingDoc)
+            try data.write(to: autoURL, options: [.atomic])
+        }
     }
 
     static func saveItem(
         relKey: String,
         settings: FolderItemSettings?,
         initialVerification: InitialStereoVerificationRecord?,
+        archivalLLM: ArchivalLLMCacheRecord? = nil,
         in folder: URL,
         fingerprint: String? = nil
     ) throws {
@@ -465,30 +565,38 @@ enum WorkspaceFolderSettingsStore {
         }
 
         // 2. 自動設定ファイル（auto/<itemHash>.json）の保存（既存自動設定は nil 指定では消さない）
-        if let ver = initialVerification {
+        if initialVerification != nil || archivalLLM != nil {
             let autoDir = lib.settingsAutoDirectory(for: folder)
             try fm.createDirectory(at: autoDir, withIntermediateDirectories: true)
             let autoFileURL = lib.itemAutoSettingsFileURL(for: relKey, in: folder)
 
-            var existingFP: String? = nil
+            var existingAuto: LibraryAutoItemRecord? = nil
             if let existingData = try? Data(contentsOf: autoFileURL) {
                 let decoder = JSONDecoder()
                 decoder.dateDecodingStrategy = .iso8601
-                existingFP = (try? decoder.decode(LibraryAutoItemRecord.self, from: existingData))?.fingerprint
+                existingAuto = try? decoder.decode(LibraryAutoItemRecord.self, from: existingData)
             }
+
+            let mergedVer = initialVerification ?? existingAuto?.initialVerification
+            let mergedAI = archivalLLM ?? existingAuto?.archivalLLM
+            let updatedAt = max(
+                mergedVer?.verifiedAt ?? .distantPast,
+                mergedAI?.extractedAt ?? .distantPast
+            )
 
             let autoRecord = LibraryAutoItemRecord(
                 version: 1,
                 relKey: relKey,
-                updatedAt: ver.verifiedAt,
-                initialVerification: ver,
-                fingerprint: resolveFingerprint(existing: existingFP)
+                updatedAt: updatedAt == .distantPast ? Date() : updatedAt,
+                initialVerification: mergedVer,
+                archivalLLM: mergedAI,
+                fingerprint: resolveFingerprint(existing: existingAuto?.fingerprint)
             )
             let data = try encoder.encode(autoRecord)
             try data.write(to: autoFileURL, options: [.atomic])
         }
 
-        if settings != nil || initialVerification != nil {
+        if settings != nil || initialVerification != nil || archivalLLM != nil {
             lib.recordFolderAccess(folder)
         }
     }
@@ -503,11 +611,15 @@ enum WorkspaceFolderSettingsStore {
             if let verKeys = document.initialVerifications?.keys {
                 allKeys.formUnion(verKeys)
             }
+            if let aiKeys = document.archivalLLMByKey?.keys {
+                allKeys.formUnion(aiKeys)
+            }
             for key in allKeys {
                 try saveItem(
                     relKey: key,
                     settings: document.items[key],
                     initialVerification: document.initialVerifications?[key],
+                    archivalLLM: document.archivalLLMByKey?[key],
                     in: folder
                 )
             }
@@ -528,18 +640,22 @@ enum WorkspaceFolderSettingsStore {
             version: 3,
             updatedAt: document.updatedAt,
             items: cleanItems,
-            initialVerifications: nil
+            initialVerifications: nil,
+            archivalLLMByKey: nil
         )
         let data = try encoder.encode(manualDoc)
         try data.write(to: url, options: [.atomic])
 
         // 2. 自動設定ファイル（ViewStereo_AutoSettings.json）
-        if let verifications = document.initialVerifications, !verifications.isEmpty {
+        let hasVer = !(document.initialVerifications?.isEmpty ?? true)
+        let hasAI = !(document.archivalLLMByKey?.isEmpty ?? true)
+        if hasVer || hasAI {
             let autoURL = legacyAutoFileURL(in: folder)
             let autoDoc = FolderAutoSettingsDocument(
                 version: 1,
                 updatedAt: document.updatedAt,
-                initialVerifications: verifications
+                initialVerifications: document.initialVerifications ?? [:],
+                archivalLLMByKey: hasAI ? document.archivalLLMByKey : nil
             )
             let autoData = try encoder.encode(autoDoc)
             try autoData.write(to: autoURL, options: [.atomic])
@@ -581,12 +697,15 @@ enum WorkspaceFolderSettingsStore {
         let data = try encoder.encode(manualDoc)
         try data.write(to: url, options: [.atomic])
 
-        if let verifications = doc.initialVerifications, !verifications.isEmpty {
+        let hasVer = !(doc.initialVerifications?.isEmpty ?? true)
+        let hasAI = !(doc.archivalLLMByKey?.isEmpty ?? true)
+        if hasVer || hasAI {
             let autoURL = legacyAutoFileURL(in: stdFolder)
             let autoDoc = FolderAutoSettingsDocument(
                 version: 1,
                 updatedAt: doc.updatedAt,
-                initialVerifications: verifications
+                initialVerifications: doc.initialVerifications ?? [:],
+                archivalLLMByKey: hasAI ? doc.archivalLLMByKey : nil
             )
             let autoData = try encoder.encode(autoDoc)
             try autoData.write(to: autoURL, options: [.atomic])

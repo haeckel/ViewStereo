@@ -67,3 +67,6 @@ tools/v3_regression_report.json
 
 # Release DMG sample assets (excluded from Git)
 Sample/
+
+# On-demand fetched LiteRT-LM native binaries (excluded from Git; fetched via scripts/fetch_clitertlm.sh)
+Vendor/CLiteRTLM_mac/

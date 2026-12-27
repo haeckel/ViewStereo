@@ -68,7 +68,49 @@
 		SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200770000000000000001 /* StereoAlignmentEngine.swift */; };
 		SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200780000000000000001 /* StereoWindowOptimizer.swift */; };
 		SW0100790000000000000001 /* StereoMediaIngestor.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200790000000000000001 /* StereoMediaIngestor.swift */; };
+		SW0100800000000000000001 /* ViewStereoLLMXPCProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200800000000000000001 /* ViewStereoLLMXPCProtocol.swift */; };
+		SW0100810000000000000001 /* ViewStereoLLMXPCClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200810000000000000001 /* ViewStereoLLMXPCClient.swift */; };
+		SW0100860000000000000001 /* ViewStereoLLMService.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200860000000000000001 /* ViewStereoLLMService.swift */; };
+		SW0100820000000000000001 /* ViewStereoLLMXPCProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200800000000000000001 /* ViewStereoLLMXPCProtocol.swift */; };
+		SW0100830000000000000001 /* ViewStereoLLMServiceMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200820000000000000001 /* ViewStereoLLMServiceMain.swift */; };
+		SW0100840000000000000001 /* libCLiteRTLM_mac.dylib in Copy Frameworks */ = {isa = PBXBuildFile; fileRef = SW0200830000000000000001 /* libCLiteRTLM_mac.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		SW0100850000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = SW0200840000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		SW0500200000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = SW0600010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = SW0500110000000000000001;
+			remoteInfo = ViewStereoLLMService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		SW0500040000000000000001 /* Embed XPC Services */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/XPCServices;
+			dstSubfolderSpec = 1;
+			files = (
+				SW0100850000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc in Embed XPC Services */,
+			);
+			name = "Embed XPC Services";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		SW0500140000000000000001 /* Copy Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				SW0100840000000000000001 /* libCLiteRTLM_mac.dylib in Copy Frameworks */,
+			);
+			name = "Copy Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ViewMasterReelProcessor.swift; path = Sources/ViewStereo/Models/ViewMasterReelProcessor.swift; sourceTree = "<group>"; };
@@ -132,6 +174,13 @@
 		SW0200620000000000000001 /* SlideshowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowController.swift; sourceTree = "<group>"; };
 		SW0200630000000000000001 /* SlideshowWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowWindowController.swift; sourceTree = "<group>"; };
 		SW0200640000000000000001 /* SlideshowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowView.swift; sourceTree = "<group>"; };
+		SW0200800000000000000001 /* ViewStereoLLMXPCProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLLMXPCProtocol.swift; sourceTree = "<group>"; };
+		SW0200810000000000000001 /* ViewStereoLLMXPCClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLLMXPCClient.swift; sourceTree = "<group>"; };
+		SW0200860000000000000001 /* ViewStereoLLMService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLLMService.swift; sourceTree = "<group>"; };
+		SW0200820000000000000001 /* ViewStereoLLMServiceMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLLMServiceMain.swift; sourceTree = "<group>"; };
+		SW0200830000000000000001 /* libCLiteRTLM_mac.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libCLiteRTLM_mac.dylib; path = Vendor/CLiteRTLM_mac/libCLiteRTLM_mac.dylib; sourceTree = "<group>"; };
+		SW0200840000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = "jp.p-media.ViewStereo.LLMService.xpc"; sourceTree = BUILT_PRODUCTS_DIR; };
+		SW0200850000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,6 +193,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		SW0500130000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -152,6 +208,8 @@
 			children = (
 				293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */,
 				SW0400010000000000000001 /* Sources */,
+				SW0400080000000000000001 /* XPCServices */,
+				SW0200830000000000000001 /* libCLiteRTLM_mac.dylib */,
 				SW0400020000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -168,6 +226,7 @@
 			isa = PBXGroup;
 			children = (
 				SW0200000000000000000001 /* ViewStereo.app */,
+				SW0200840000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -177,6 +236,7 @@
 			children = (
 				SW0200010000000000000001 /* ViewStereoApp.swift */,
 				SW0400040000000000000001 /* Models */,
+				SW0400070000000000000001 /* LLM */,
 				SW0400050000000000000001 /* Views */,
 				SW0400060000000000000001 /* Resources */,
 			);
@@ -261,6 +321,33 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		SW0400070000000000000001 /* LLM */ = {
+			isa = PBXGroup;
+			children = (
+				SW0200800000000000000001 /* ViewStereoLLMXPCProtocol.swift */,
+				SW0200810000000000000001 /* ViewStereoLLMXPCClient.swift */,
+				SW0200860000000000000001 /* ViewStereoLLMService.swift */,
+			);
+			path = LLM;
+			sourceTree = "<group>";
+		};
+		SW0400080000000000000001 /* XPCServices */ = {
+			isa = PBXGroup;
+			children = (
+				SW0400090000000000000001 /* ViewStereoLLMService */,
+			);
+			path = XPCServices;
+			sourceTree = "<group>";
+		};
+		SW0400090000000000000001 /* ViewStereoLLMService */ = {
+			isa = PBXGroup;
+			children = (
+				SW0200820000000000000001 /* ViewStereoLLMServiceMain.swift */,
+				SW0200850000000000000001 /* Info.plist */,
+			);
+			path = ViewStereoLLMService;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -271,10 +358,12 @@
 				SW0500020000000000000001 /* Sources */,
 				SW0300010000000000000001 /* Frameworks */,
 				SW0500030000000000000001 /* Resources */,
+				SW0500040000000000000001 /* Embed XPC Services */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				SW0500210000000000000001 /* PBXTargetDependency */,
 			);
 			name = ViewStereo;
 			packageProductDependencies = (
@@ -284,6 +373,23 @@
 			productName = ViewStereo;
 			productReference = SW0200000000000000000001 /* ViewStereo.app */;
 			productType = "com.apple.product-type.application";
+		};
+		SW0500110000000000000001 /* ViewStereoLLMService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = SW0900090000000000000001 /* Build configuration list for PBXNativeTarget "ViewStereoLLMService" */;
+			buildPhases = (
+				SW0500120000000000000001 /* Sources */,
+				SW0500130000000000000001 /* Frameworks */,
+				SW0500140000000000000001 /* Copy Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ViewStereoLLMService;
+			productName = "jp.p-media.ViewStereo.LLMService";
+			productReference = SW0200840000000000000001 /* jp.p-media.ViewStereo.LLMService.xpc */;
+			productType = "com.apple.product-type.xpc-service";
 		};
 /* End PBXNativeTarget section */
 
@@ -314,6 +420,7 @@
 			projectRoot = "";
 			targets = (
 				SW0500010000000000000001 /* ViewStereo */,
+				SW0500110000000000000001 /* ViewStereoLLMService */,
 			);
 		};
 /* End PBXProject section */
@@ -392,10 +499,30 @@
 				SW0100770000000000000001 /* StereoAlignmentEngine.swift in Sources */,
 				SW0100780000000000000001 /* StereoWindowOptimizer.swift in Sources */,
 				SW0100790000000000000001 /* StereoMediaIngestor.swift in Sources */,
+				SW0100800000000000000001 /* ViewStereoLLMXPCProtocol.swift in Sources */,
+				SW0100810000000000000001 /* ViewStereoLLMXPCClient.swift in Sources */,
+				SW0100860000000000000001 /* ViewStereoLLMService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		SW0500120000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				SW0100820000000000000001 /* ViewStereoLLMXPCProtocol.swift in Sources */,
+				SW0100830000000000000001 /* ViewStereoLLMServiceMain.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		SW0500210000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = SW0500110000000000000001 /* ViewStereoLLMService */;
+			targetProxy = SW0500200000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		SW0200060000000000000001 /* Localizable.strings */ = {
@@ -499,6 +626,62 @@
 			};
 			name = Release;
 		};
+		SW0900070000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = XPCServices/ViewStereoLLMService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.5.1;
+				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
+				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
+				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";
+				SKIP_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Vendor/CLiteRTLM_mac/Headers/CLiteRTLM";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		SW0900080000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = XPCServices/ViewStereoLLMService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.5.1;
+				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
+				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
+				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";
+				SKIP_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Vendor/CLiteRTLM_mac/Headers/CLiteRTLM";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -516,6 +699,15 @@
 			buildConfigurations = (
 				SW0900050000000000000001 /* Debug */,
 				SW0900060000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		SW0900090000000000000001 /* Build configuration list for PBXNativeTarget "ViewStereoLLMService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				SW0900070000000000000001 /* Debug */,
+				SW0900080000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

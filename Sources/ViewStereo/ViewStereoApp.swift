@@ -30,6 +30,7 @@ final class ViewStereoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ViewStereoLLMService.terminateSharedImmediatelySync()
         MainActor.assumeIsolated {
             vm?.saveWorkspaceFolderSettings(silent: true)
         }
@@ -480,21 +481,25 @@ private struct AIModelsSettingsTab: View {
     private enum PendingDeleteAlert: Identifiable {
         case sam3
         case auxiliary(model: StudioAuxiliaryModel, ownerFolder: String)
+        case languageModel
 
         var id: String {
             switch self {
             case .sam3: return "sam3"
             case .auxiliary(let model, let owner): return "aux_\(model.rawValue)_\(owner)"
+            case .languageModel: return "languageModel"
             }
         }
     }
 
     @StateObject private var sam3Downloader = SAM3ModelDownloader()
     @StateObject private var auxDownloader = StudioAuxiliaryModelDownloader(appFolder: "ViewStereo")
+    @ObservedObject private var llmService = ViewStereoLLMService.shared
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
     @ObservedObject var settings: ViewStereoSettings
     @ObservedObject var downloader: StudioDepthModelDownloader
     @State private var memoryReleasedNotice: String? = nil
+    @State private var llmActionNotice: String? = nil
     @State private var auxActionNotice: String? = nil
     @State private var auxStatusTick: Int = 0
     @State private var pendingDeleteAlert: PendingDeleteAlert? = nil
@@ -794,6 +799,11 @@ private struct AIModelsSettingsTab: View {
                 .onAppear {
                     sam3Downloader.refreshStatus()
                 }
+
+                Divider()
+
+                // MARK: - 第 3 セクション: 言語 AI（OCR 構造化・翻訳 / Gemma 4 E2B Core AI）
+                languageAISection
             }
             .padding(18)
         }
@@ -826,8 +836,313 @@ private struct AIModelsSettingsTab: View {
                     },
                     secondaryButton: .cancel()
                 )
+            case .languageModel:
+                return Alert(
+                    title: Text(String(localized: "llm_delete_model_and_cache_title")),
+                    message: Text(String(localized: "llm_delete_model_and_cache_message")),
+                    primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
+                        Task {
+                            do {
+                                try await llmService.deleteModelAndCache()
+                                llmActionNotice = String(localized: "llm_deleted_notice")
+                            } catch {
+                                llmService.downloader.errorMessage = error.localizedDescription
+                            }
+                        }
+                    },
+                    secondaryButton: .cancel()
+                )
             }
         }
+    }
+
+    @ViewBuilder
+    private var languageAISection: some View {
+        let langModel = StudioLanguageModel.gemma4E2BCoreAI32K
+        let byteFmt: (Int64) -> String = { bytes in
+            StudioLanguageModel.formatStorageBytes(bytes)
+        }
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Image(systemName: "text.viewfinder")
+                    .font(.title3)
+                    .foregroundColor(.brightAmber)
+                    .frame(width: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Language AI (OCR Structuring & Translation)"))
+                        .font(.headline)
+                    Text(String(localized: "llm_section_description"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer()
+
+                if llmService.isOSSupported {
+                    languageAIStateBadge
+                }
+            }
+
+            if !llmService.isOSSupported {
+                HStack(spacing: 10) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundColor(.brightAmber)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(localized: "llm_macos27_required_notice"))
+                            .font(.subheadline.bold())
+                        Text(String(localized: "llm_macos27_required_detail"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.brightAmber.opacity(0.08)))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(langModel.displayName)
+                                .font(.system(.subheadline, design: .rounded).bold())
+
+                            if llmService.isModelInstalled {
+                                Text(String(
+                                    format: String(localized: "llm_storage_info_format"),
+                                    byteFmt(llmService.modelStorageBytes),
+                                    byteFmt(llmService.cacheStorageBytes)
+                                ))
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                                if llmService.needsInitialOptimization {
+                                    Text(String(localized: llmService.hasPhysicalCacheFiles
+                                                ? "llm_revalidation_needed_hint"
+                                                : "llm_initial_optimization_hint"))
+                                        .font(.caption2)
+                                        .foregroundColor(.brightAmber.opacity(0.92))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            } else {
+                                Text(String(localized: "llm_storage_uninstalled_hint"))
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if llmService.downloader.isDownloading {
+                            HStack(spacing: 6) {
+                                Button(isJapanese ? "一時停止" : "Pause") {
+                                    llmService.downloader.pauseDownload()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button(String(localized: "Cancel")) {
+                                    llmService.downloader.cancelDownload()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else if llmService.isModelInstalled {
+                            HStack(spacing: 6) {
+                                if llmService.needsInitialOptimization {
+                                    Button(action: {
+                                        llmActionNotice = nil
+                                        Task {
+                                            let ok = await llmService.warmUpModelNow()
+                                            if ok {
+                                                llmActionNotice = String(localized: "llm_optimization_completed_notice")
+                                            }
+                                        }
+                                    }) {
+                                        Label(String(localized: "llm_optimize_now_button"), systemImage: "bolt.fill")
+                                    }
+                                    .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
+                                    .disabled(llmService.isBusy)
+                                    .help(String(localized: "llm_optimize_now_help"))
+                                }
+
+                                Button(action: {
+                                    Task {
+                                        await llmService.shutdownAsync()
+                                        llmActionNotice = String(localized: "llm_memory_released_notice")
+                                    }
+                                }) {
+                                    Label(String(localized: "llm_release_memory_button"), systemImage: "arrow.counterclockwise.circle")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(llmService.lifecycleState == .unloaded && !llmService.isBusy)
+
+                                Button(role: .destructive) {
+                                    pendingDeleteAlert = .languageModel
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(String(localized: "llm_delete_model_and_cache_title"))
+                            }
+                        } else if llmService.downloader.isPaused {
+                            HStack(spacing: 6) {
+                                Button(String(localized: "llm_resume_download_button")) {
+                                    llmActionNotice = nil
+                                    llmService.downloader.resumeDownload { _ in
+                                        Task { @MainActor in
+                                            llmService.refreshModelStatus()
+                                        }
+                                    }
+                                }
+                                .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
+
+                                Button(String(localized: "Cancel")) {
+                                    llmService.downloader.cancelDownload()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button(String(localized: "llm_download_button")) {
+                                llmActionNotice = nil
+                                llmService.downloader.downloadModel(langModel) { _ in
+                                    Task { @MainActor in
+                                        llmService.refreshModelStatus()
+                                    }
+                                }
+                            }
+                            .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
+                            .disabled(downloader.isDownloading || auxDownloader.isDownloading)
+                        }
+                    }
+
+                    if llmService.downloader.isDownloading || (llmService.downloader.isPaused && llmService.downloader.downloadedBytes > 0) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ProgressView(value: llmService.downloader.progress)
+                                .tint(.brightAmber)
+                            HStack(spacing: 6) {
+                                let totalForDisplay = llmService.downloader.totalBytes > 0
+                                    ? llmService.downloader.totalBytes
+                                    : langModel.expectedBytes
+                                let numericProgress = StudioLanguageModel.formatDownloadProgress(
+                                    downloadedBytes: llmService.downloader.downloadedBytes,
+                                    totalBytes: totalForDisplay,
+                                    bytesPerSecond: llmService.downloader.isDownloading ? llmService.downloader.bytesPerSecond : 0.0,
+                                    isJapanese: isJapanese
+                                )
+                                Text(llmService.downloader.isPaused
+                                     ? "\(numericProgress) \(String(localized: "llm_paused_progress_suffix"))"
+                                     : numericProgress)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                                Spacer(minLength: 4)
+                                if llmService.downloader.progress >= 0.97 && llmService.downloader.isDownloading {
+                                    Text(llmService.downloader.statusMessage)
+                                        .font(.caption2)
+                                        .foregroundColor(.brightAmber)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+
+                    if let banner = llmService.statusBannerMessage {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(banner)
+                                .font(.caption)
+                                .foregroundColor(.brightAmber)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button(String(localized: "Cancel")) {
+                                llmService.cancelCurrentOperation()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        .padding(7)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.brightAmber.opacity(0.10)))
+                    }
+
+                    if let dlErr = llmService.downloader.errorMessage ?? llmService.lastErrorMessage {
+                        Text(dlErr)
+                            .font(.caption)
+                            .foregroundColor(.palestineRed)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let notice = llmActionNotice {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundColor(.palestineGreen)
+                    }
+
+                    Divider().opacity(0.4)
+
+                    HStack(spacing: 12) {
+                        Picker(String(localized: "llm_idle_unload_label"), selection: $settings.llmIdleUnloadSeconds) {
+                            Text(String(localized: "llm_idle_30s")).tag(30)
+                            Text(String(localized: "llm_idle_180s")).tag(180)
+                            Text(String(localized: "llm_idle_manual_only")).tag(0)
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 280)
+
+                        Spacer()
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle(String(localized: "llm_auto_extract_on_ocr_toggle"), isOn: $settings.llmAutoExtractOnOCR)
+                            .font(.system(.subheadline, design: .rounded))
+                            .tint(.brightAmber)
+
+                        Text(String(localized: "llm_auto_extract_on_ocr_help"))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+        .onAppear {
+            llmService.refreshModelStatus()
+        }
+    }
+
+    @ViewBuilder
+    private var languageAIStateBadge: some View {
+        let (label, color): (String, Color) = {
+            switch llmService.lifecycleState {
+            case .unloaded:
+                return (String(localized: "llm_state_unloaded"), .secondary)
+            case .warmingUp(let isFirst):
+                return (
+                    isFirst ? String(localized: "llm_state_first_compile") : String(localized: "llm_state_warming"),
+                    .brightAmber
+                )
+            case .active:
+                return (String(localized: "llm_state_active"), .brightAmber)
+            case .idleWarm:
+                return (String(localized: "llm_state_idle_warm"), .palestineGreen)
+            }
+        }()
+
+        Text(label)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundColor(color)
     }
 
     private func performDeleteAuxiliaryModel(_ model: StudioAuxiliaryModel) {

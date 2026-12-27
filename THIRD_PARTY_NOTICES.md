@@ -42,8 +42,21 @@ ViewStereo shares the following optional Core ML models across StereoStudio Labs
   - **MoGe-2 (ViT-B / ViT-L Normal)**: Microsoft Research — MIT License
   - **Depth Anything 3 (`DA3Mono-Large`)**: ByteDance Seed — Apache License 2.0
   - **Depth Anything V2 (Small / Large)**: Small (Apache License 2.0), Large (CC-BY-NC-4.0)
+- **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm` — On-Demand, macOS 27.0+ Apple Silicon)**
+  - **Authors**: Google LLC (LiteRT Community distribution: `litert-community/gemma-4-E2B-it-litert-lm`)
+  - **Role**: Optional on-device archival OCR structuring and Japanese translation running on Apple Neural Engine (Core AI) via the isolated `ViewStereoLLMService.xpc` helper.
+  - **Copyright**: Copyright Google LLC.
+  - **License**: Apache License, Version 2.0 ([https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0))
+  - **Trademark Notice**: "Google" and "Gemma" are trademarks of Google LLC. ViewStereo is an independent application and is not affiliated with, endorsed by, or sponsored by Google LLC.
 
-## 7. Apple Frameworks
+## 7. LiteRT-LM (`CLiteRTLM_mac.xcframework` v0.21.0 — Bundled in `ViewStereoLLMService.xpc`)
+- **Authors**: Google AI Edge / LiteRT-LM Contributors
+- **Role**: On-device LLM inference runtime (Apple Silicon `arm64` slice with built-in Apple Core AI dispatch) embedded exclusively inside the isolated `jp.p-media.ViewStereo.LLMService.xpc` helper (activated only on macOS 27.0+).
+- **Copyright**: Copyright Google LLC.
+- **License**: Apache License, Version 2.0 ([https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0))
+- **Repository**: [https://github.com/google-ai-edge/LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
+
+## 8. Apple Frameworks
 - **Core ML & Apple Neural Engine**: Hardware-accelerated on-device inference for card segmentation, mask refinement, deblurring, colorization, and depth estimation.
 - **Vision Framework**: Optical Character Recognition (OCR) for historical mount typography extraction, attention-based saliency detection for stereo window placement, and person segmentation for Cha-Cha motion masking.
 - **Accelerate (LAPACK / vImage)**: High-precision linear algebra (`dposv_`) and image processing.

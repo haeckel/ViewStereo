@@ -197,35 +197,50 @@ enum StereoImageIO {
         return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
     }
 
-    /// OCR 抽出テキスト等から書き出し画像用の EXIF / IPTC / TIFF メタデータ辞書を構築する
+    /// OCR 抽出テキストおよび AI 構造化アーカイブメタデータ（任意）から書き出し画像用の EXIF / IPTC / TIFF メタデータ辞書を構築する
     static func buildImageMetadataProperties(
         baseProps: [CFString: Any] = [:],
-        cardConfig: StereoCardMountConfig?
+        cardConfig: StereoCardMountConfig?,
+        archivalMetadata: VersoArchivalMetadata? = nil
     ) -> [CFString: Any] {
         var props = baseProps
-        guard let cfg = cardConfig else { return props }
+        let caption = cardConfig?.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let topNum = cardConfig?.topCenterText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let leftMargin = cardConfig?.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rightMargin = cardConfig?.rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        let caption = cfg.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
-        let topNum = cfg.topCenterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let leftMargin = cfg.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rightMargin = cfg.rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let fullCaption: String
+        let cardCaption: String
         if !topNum.isEmpty && !caption.isEmpty {
-            fullCaption = "[\(topNum)] \(caption)"
+            cardCaption = "[\(topNum)] \(caption)"
         } else {
-            fullCaption = !caption.isEmpty ? caption : topNum
+            cardCaption = !caption.isEmpty ? caption : topNum
         }
 
-        let creditParts = [leftMargin, rightMargin].filter { !$0.isEmpty }
-        let creditText = creditParts.joined(separator: " | ")
+        let aiTitle = [archivalMetadata?.titleJa, archivalMetadata?.titleOriginal]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " / ")
+        let fullCaption = !cardCaption.isEmpty ? cardCaption : aiTitle
+
+        let cardCredit = [leftMargin, rightMargin].filter { !$0.isEmpty }.joined(separator: " | ")
+        let aiCredit = archivalMetadata?.publisher?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let creditText = !cardCredit.isEmpty ? cardCredit : aiCredit
 
         var commentParts: [String] = []
         if !fullCaption.isEmpty { commentParts.append(fullCaption) }
         if !creditText.isEmpty { commentParts.append(creditText) }
+        if let summary = archivalMetadata?.captionSummaryJa?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            commentParts.append(summary)
+        }
         let userComment = commentParts.joined(separator: " — ")
 
-        guard !userComment.isEmpty else { return props }
+        let keywords = archivalMetadata?.subjects.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
+        let location = archivalMetadata?.locationOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let countryISO = archivalMetadata?.countryISO?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        guard !userComment.isEmpty || !keywords.isEmpty || !location.isEmpty || !countryISO.isEmpty else {
+            return props
+        }
 
         var tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         if !fullCaption.isEmpty {
@@ -242,11 +257,22 @@ enum StereoImageIO {
             iptc[kCGImagePropertyIPTCCredit] = creditText
             iptc[kCGImagePropertyIPTCSource] = creditText
         }
+        if !keywords.isEmpty {
+            iptc[kCGImagePropertyIPTCKeywords] = keywords
+        }
+        if !location.isEmpty {
+            iptc[kCGImagePropertyIPTCSubLocation] = location
+        }
+        if !countryISO.isEmpty {
+            iptc[kCGImagePropertyIPTCCountryPrimaryLocationCode] = countryISO
+        }
         props[kCGImagePropertyIPTCDictionary] = iptc
 
-        var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        exif[kCGImagePropertyExifUserComment] = userComment
-        props[kCGImagePropertyExifDictionary] = exif
+        if !userComment.isEmpty {
+            var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+            exif[kCGImagePropertyExifUserComment] = userComment
+            props[kCGImagePropertyExifDictionary] = exif
+        }
 
         return props
     }

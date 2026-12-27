@@ -18,10 +18,11 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
 
     // MARK: - Memory Management
 
-    /// 深度モデル・LaMa クリーンプレート・DDColor・NAFNet の Core ML キャッシュを一括解放する
+    /// 深度モデル・LaMa クリーンプレート・DDColor・NAFNet および言語 AI（XPC）のキャッシュを一括解放する
     public func releaseCachedModels() {
         core.releaseCachedModels()
         StereoVintageRestorationEngine.releaseCachedModels()
+        ViewStereoLLMService.terminateSharedImmediatelySync()
     }
 
     // MARK: - Model Resolution
@@ -45,7 +46,8 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
         preferredEngine: StudioDepthEngine,
         releaseAfterInference: Bool
     ) -> (disparity: [Float], width: Int, height: Int, engineName: String, coreMLEngine: StudioDepthEngine?, elapsedMs: Double)? {
-        core.estimateDisparity(
+        evictLLMIfNeeded(for: preferredEngine)
+        return core.estimateDisparity(
             rgb: rgb,
             width: width,
             height: height,
@@ -60,12 +62,26 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
         preferredEngine: StudioDepthEngine,
         releaseAfterInference: Bool
     ) -> (disparity: [Float], width: Int, height: Int, engineName: String, coreMLEngine: StudioDepthEngine?, elapsedMs: Double) {
-        core.estimateDisparity(
+        evictLLMIfNeeded(for: preferredEngine)
+        return core.estimateDisparity(
             cgImage: cgImage,
             preferredEngine: preferredEngine,
             releaseAfterInference: releaseAfterInference,
             preferredAppFolder: "ViewStereo"
         )
+    }
+
+    private func evictLLMIfNeeded(for engine: StudioDepthEngine) {
+        let estimatedBytes: Int64
+        switch engine {
+        case .depthPro2Large, .depthPro:
+            estimatedBytes = 4_000 * 1024 * 1024
+        case .depthPro2Base, .moge2ViTL, .depthAnythingV3Mono, .depthAnythingV2Large:
+            estimatedBytes = 2_500 * 1024 * 1024
+        default:
+            estimatedBytes = 1_500 * 1024 * 1024
+        }
+        ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: estimatedBytes)
     }
 
     public func estimateDisparity(
@@ -111,7 +127,8 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
     public func prepareVideoEngine(
         preferredEngine: StudioDepthEngine
     ) -> (model: MLModel, engine: StudioDepthEngine, isFallback: Bool)? {
-        core.prepareVideoEngine(preferredEngine: preferredEngine, preferredAppFolder: "ViewStereo")
+        evictLLMIfNeeded(for: preferredEngine)
+        return core.prepareVideoEngine(preferredEngine: preferredEngine, preferredAppFolder: "ViewStereo")
     }
 
     public func makeVideoInferenceState(for model: MLModel, engine: StudioDepthEngine) -> AnyObject? {

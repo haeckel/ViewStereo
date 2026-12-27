@@ -101,6 +101,10 @@ enum StereoVintageRestorationEngine {
         }
         let hasDetail = !detailOptions.isIdentity
         let hasTone = !effectiveTone.isIdentity
+        if hasDetail || hasColor {
+            // NAFNet / DDColor Large 推論前に言語 AI（XPC）のメモリを必要に応じて退避する
+            ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 2_500 * 1024 * 1024)
+        }
         let totalSteps = (removeRedStamp ? 1 : 0) + (hasDetail ? 1 : 0) + (hasTone ? 1 : 0) + (hasColor ? 1 : 0)
         var currentStep = 0
         let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true

@@ -2449,6 +2449,16 @@ struct ContentView: View {
                                     .appSystemFont(size: 10, weight: .medium)
                                     .foregroundColor(.brightBlue)
                             }
+                        } else if vm.hasCardMountForOCR {
+                            Button {
+                                vm.extractTextsFromOriginalCardMount()
+                            } label: {
+                                Label(String(localized: "Re-read OCR"), systemImage: "text.viewfinder")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help(String(localized: "ocr_reread_button_help"))
                         }
                     }
 
@@ -2508,6 +2518,16 @@ struct ContentView: View {
                         }
                         .padding(.top, 2)
                     }
+
+                    // オンデマンド言語 AI アーカイブ構造化（Pass 1）＆ 日本語訳ドラフト（Pass 2）
+                    ArchivalOCRLLMSection(
+                        vm: vm,
+                        onOpenAIModelsSettings: {
+                            settings.selectedSettingsTab = .aiModels
+                            openSettings()
+                        }
+                    )
+                    .padding(.top, 6)
                 }
 
                 Divider().opacity(0.3)
@@ -3886,5 +3906,371 @@ private struct StudioProgressCardView: View {
                 .stroke(accent.opacity(0.45), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(isCompact ? 0.45 : 0.6), radius: isCompact ? 16 : 24, x: 0, y: isCompact ? 6 : 10)
+    }
+}
+
+// MARK: - On-Device Archival OCR LLM Inspector Section (Pass 1 / Pass 2)
+
+private struct ArchivalOCRLLMSection: View {
+    @ObservedObject var vm: ViewStereoViewModel
+    @ObservedObject private var llmService = ViewStereoLLMService.shared
+    let onOpenAIModelsSettings: () -> Void
+
+    @State private var showEvidenceNotes: Bool = false
+
+    private var ocrInput: ArchivalOCRInput {
+        vm.currentArchivalOCRInput()
+    }
+
+    private var strategyBadge: (text: String, color: Color)? {
+        if vm.hasManualArchivalOverride {
+            return (String(localized: "Manual Confirmed"), .palestineGreen)
+        }
+        guard let raw = vm.currentArchivalLLMCache?.strategyRaw else { return nil }
+        switch raw {
+        case StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+             StudioArchivalExtractionResult.StrategyUsed.constrainedRetry.rawValue:
+            return (String(localized: "AI Auto"), .brightAmber)
+        case StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue:
+            return (String(localized: "Rule-Based"), .secondary)
+        case StudioArchivalExtractionResult.StrategyUsed.rawOCRPreservedOnFailure.rawValue:
+            return (String(localized: "Raw OCR Preserved"), .palestineRed)
+        default:
+            return nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.brightAmber)
+                Text(String(localized: "AI Archival Structuring (OCR)"))
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .foregroundColor(.primary)
+                Spacer()
+                if let badge = strategyBadge {
+                    Text(badge.text)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(badge.color.opacity(0.18), in: Capsule())
+                        .foregroundColor(badge.color)
+                }
+            }
+
+            HStack(spacing: 6) {
+                let pass1Disabled = !vm.hasLoadedImages || ocrInput.isEmpty || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation
+                Button {
+                    vm.runArchivalLLMExtraction(forceRefresh: false)
+                } label: {
+                    HStack(spacing: 4) {
+                        if vm.isRunningArchivalLLM {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "wand.and.stars")
+                        }
+                        Text(String(localized: "Extract AI Metadata (Pass 1)"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.brightAmber)
+                .controlSize(.small)
+                .disabled(pass1Disabled)
+                .opacity(pass1Disabled ? 0.5 : 1.0)
+
+                if ocrInput.isEmpty && vm.hasCardMountForOCR && !vm.isRunningCardOCR {
+                    Button {
+                        vm.extractTextsFromOriginalCardMount()
+                    } label: {
+                        Label(String(localized: "Re-read OCR"), systemImage: "text.viewfinder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if vm.currentArchivalLLMCache != nil && !vm.isRunningArchivalLLM {
+                    Button(String(localized: "Re-extract")) {
+                        vm.runArchivalLLMExtraction(forceRefresh: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(ocrInput.isEmpty || vm.isRunningArchivalTranslation)
+                }
+            }
+
+            if let banner = llmService.statusBannerMessage {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(banner)
+                        .font(.system(size: 10))
+                        .foregroundColor(.brightAmber)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(String(localized: "Cancel")) {
+                        llmService.cancelCurrentOperation()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.brightAmber.opacity(0.10)))
+            }
+
+            if let warn = vm.archivalLLMWarningMessage, !warn.isEmpty {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.brightAmber)
+                        .padding(.top, 1)
+                    Text(warn)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !llmService.isOSSupported || !llmService.isModelInstalled {
+                HStack(spacing: 6) {
+                    Text(llmService.isOSSupported
+                         ? String(localized: "llm_rule_based_fallback_model_missing")
+                         : String(localized: "llm_macos27_required_notice"))
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if llmService.isOSSupported {
+                        Button(String(localized: "llm_install_in_settings_button")) {
+                            onOpenAIModelsSettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 10, weight: .semibold))
+                    }
+                }
+            }
+
+            if vm.isCurrentArchivalCacheStale {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10))
+                        .foregroundColor(.brightAmber)
+                        .padding(.top, 1)
+                    Text(String(localized: "llm_stale_cache_mismatch_notice"))
+                        .font(.system(size: 10))
+                        .foregroundColor(.brightAmber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let meta = vm.displayedArchivalMetadata {
+                metadataPreviewCard(meta: meta)
+            }
+
+            // Pass 2: オンデマンド日本語訳ドラフト生成（空・ノイズ入力ガード付き）
+            if llmService.isOSSupported && llmService.isModelInstalled {
+                let pass2Check = vm.pass2TranslationValidation
+                Button {
+                    vm.runArchivalTranslationPass2()
+                } label: {
+                    HStack(spacing: 4) {
+                        if vm.isRunningArchivalTranslation {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "character.book.closed")
+                        }
+                        Text(String(localized: "Generate Japanese Draft (Pass 2)"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!pass2Check.isValid || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation)
+                .help(pass2Check.isValid
+                      ? String(localized: "llm_pass2_ready_tooltip")
+                      : ViewStereoViewModel.pass2RejectionTooltip(for: pass2Check.reason))
+            }
+
+            if !vm.activeArchivalTranslationJa.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(localized: "AI Translation Draft (Editable)"))
+                        .appSystemFont(size: 10, weight: .semibold)
+                        .foregroundColor(.brightAmber)
+
+                    if !vm.archivalTranslationScriptWarnings.isEmpty {
+                        HStack(alignment: .top, spacing: 4) {
+                            Image(systemName: "exclamationmark.octagon.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.palestineRed)
+                            Text("\(String(localized: "llm_unexpected_script_warning_prefix")) \(vm.archivalTranslationScriptWarnings.joined(separator: ", "))")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(.palestineRed)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    TextField(
+                        LocalizedStringKey("AI Translation Draft (Editable)"),
+                        text: $vm.activeArchivalTranslationJa,
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .lineLimit(2...5)
+                }
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.brightAmber.opacity(0.05)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.brightAmber.opacity(0.22), lineWidth: 0.75)
+        )
+    }
+
+    @ViewBuilder
+    private func metadataPreviewCard(meta: VersoArchivalMetadata) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let titleOrigDisplay = formattedTitleOriginal(meta) {
+                metadataRow(label: String(localized: "Original Title"), value: titleOrigDisplay, highlight: true)
+            }
+            if let titleJa = meta.titleJa, !titleJa.isEmpty {
+                metadataRow(label: String(localized: "Title (JA)"), value: titleJa)
+            }
+            if let loc = formatLocation(meta) {
+                metadataRow(label: String(localized: "Location"), value: loc)
+            }
+            if let pub = meta.publisher?.name, !pub.isEmpty {
+                metadataRow(label: String(localized: "Publisher"), value: pub)
+            }
+            if let dateText = formatDateRange(meta.dateRange) {
+                metadataRow(label: String(localized: "Est. Date"), value: dateText)
+            }
+            if let summary = meta.captionSummaryJa, !summary.isEmpty {
+                metadataRow(label: String(localized: "Summary"), value: summary)
+            }
+            if !meta.subjects.isEmpty {
+                metadataRow(label: String(localized: "Tags"), value: meta.subjects.joined(separator: ", "))
+            }
+
+            if hasEvidenceOrCorrections(meta) || vm.displayedArchivalSourceInputText != nil {
+                evidenceDisclosureGroup(meta: meta)
+            }
+
+            HStack(spacing: 6) {
+                Button {
+                    vm.applyArchivalMetadataToManualSettings()
+                } label: {
+                    Label(String(localized: "Apply to Manual Settings"), systemImage: "checkmark.seal.fill")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                if vm.hasManualArchivalOverride {
+                    Button(String(localized: "Reset Manual")) {
+                        vm.clearManualArchivalOverride()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    @ViewBuilder
+    private func evidenceDisclosureGroup(meta: VersoArchivalMetadata) -> some View {
+        DisclosureGroup(String(localized: "Evidence & OCR Notes"), isExpanded: $showEvidenceNotes) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let s = meta.evidence.titleSpan {
+                    Text("title: \(s)").font(.system(size: 9.5, design: .monospaced)).foregroundColor(.secondary)
+                }
+                if let s = meta.evidence.publisherSpan {
+                    Text("publisher: \(s)").font(.system(size: 9.5, design: .monospaced)).foregroundColor(.secondary)
+                }
+                if let s = meta.evidence.dateSpan {
+                    Text("date: \(s)").font(.system(size: 9.5, design: .monospaced)).foregroundColor(.secondary)
+                }
+                if let s = meta.evidence.locationSpan {
+                    Text("location: \(s)").font(.system(size: 9.5, design: .monospaced)).foregroundColor(.secondary)
+                }
+                ForEach(meta.ocrCorrections, id: \.self) { note in
+                    Text("• \(note)").font(.system(size: 9.5)).foregroundColor(.secondary)
+                }
+                if let rawInputText = vm.displayedArchivalSourceInputText {
+                    Divider().opacity(0.3).padding(.vertical, 2)
+                    Text(String(localized: "Input OCR Raw Text (Reference)"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Text(rawInputText)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .font(.system(size: 10, weight: .medium))
+    }
+
+    private func formattedTitleOriginal(_ meta: VersoArchivalMetadata) -> String? {
+        guard let titleOrig = meta.titleOriginal, !titleOrig.isEmpty else { return nil }
+        switch meta.titleOriginalSource {
+        case "deterministic_front_caption":
+            return "\(titleOrig) [\(String(localized: "llm_title_source_caption_fallback"))]"
+        case "deterministic_front_caption_override":
+            return "\(titleOrig) [\(String(localized: "llm_title_source_margin_override"))]"
+        default:
+            return titleOrig
+        }
+    }
+
+    @ViewBuilder
+    private func metadataRow(label: String, value: String, highlight: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.system(size: 11, weight: highlight ? .semibold : .regular))
+                .foregroundColor(highlight ? .primary : .primary.opacity(0.9))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func formatLocation(_ meta: VersoArchivalMetadata) -> String? {
+        let loc = meta.locationOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let iso = meta.countryISO?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !loc.isEmpty && !iso.isEmpty { return "\(loc) (\(iso))" }
+        if !loc.isEmpty { return loc }
+        if !iso.isEmpty { return iso }
+        return nil
+    }
+
+    private func formatDateRange(_ dr: VersoArchivalMetadata.DateRange?) -> String? {
+        guard let dr else { return nil }
+        let circaMark = dr.circa ? " (\(String(localized: "llm_circa_prefix")))" : ""
+        if let s = dr.startYear, let e = dr.endYear, e != s {
+            return "\(s)–\(e)\(circaMark)"
+        }
+        if let s = dr.startYear {
+            return "\(s)\(circaMark)"
+        }
+        if let e = dr.endYear {
+            return "\(e)\(circaMark)"
+        }
+        return nil
+    }
+
+    private func hasEvidenceOrCorrections(_ meta: VersoArchivalMetadata) -> Bool {
+        meta.evidence.titleSpan != nil
+            || meta.evidence.publisherSpan != nil
+            || meta.evidence.dateSpan != nil
+            || meta.evidence.locationSpan != nil
+            || !meta.ocrCorrections.isEmpty
     }
 }
