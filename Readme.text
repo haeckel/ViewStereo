@@ -4,6 +4,34 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.5.3 リリースノート / Release Notes (2026.12.28)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.5.3 新機能・改善点 / New Features & Improvements】
+==================================================
+- RAFT AI 空間カラーマッチング:
+  - カラーマッチング方式に「RAFT AI（空間変動・高精度）」を追加（従来の「高速ヒストグラム」と選択式・補正強度スライダー／対称モード付き）。同梱の RAFT-Large（768×768 Core ML、BSD-3-Clause）による密オプティカルフローで左右の対応点を抽出し、片側だけのカビやシミを除外しながら露光差・退色・日焼けムラを空間的に統一します（単眼 2D→3D モードではスキップ）。
+- 視差量調整（立体感・リベースライン）:
+  - ステレオウィンドウ面を固定したまま実写ステレオの視差量を 50%〜150% で調整するスライダーを追加。100% 時は完全バイパスでオリジナル無劣化を維持し、設定はプレビューキャッシュ・一括処理・保存に連動します。
+- 16-bit 深度マップ / RGB+D 書き出し:
+  - RAFT フローを共有した高密度視差解析により、書き出し形式に「深度マップ (16-bit PNG)」「RGB+D (16-bit 左右結合 PNG)」を追加。
+- アーカイブメタデータ (IPTC) 埋め込み:
+  - 「書き出し時にアーカイブメタデータ (IPTC) を埋め込む」設定を追加し、全書き出し経路で IPTC/EXIF メタデータを付与できるようにしました。
+
+--------------------------------------------------
+[v0.5.3 New Features & Highlights]
+- RAFT AI Spatial Color Matching:
+  - Adds "RAFT AI (Spatial)" as a Color Match Method alongside "Fast Histogram" (with Strength slider and Symmetric mode). The bundled RAFT-Large (768×768 Core ML, BSD-3-Clause) dense optical flow matches spatially varying fading and exposure across stereo pairs while ignoring unilateral stains or damage (skipped in single-eye 2D→3D mode).
+- Depth Scale (Re-baseline):
+  - New slider adjusting real stereo parallax range (50%–150%) while keeping the stereo window plane fixed; 100% bypasses warping completely. Integrated with preview cache, batch processing and saving.
+- 16-bit Depth Map / RGB+D Export:
+  - Dense disparity analysis using the shared RAFT flow adds "Depth Map (16-bit PNG)" and "RGB+D (16-bit SBS PNG)" export formats.
+- Archival Metadata (IPTC) Embedding:
+  - New "Embed Archival Metadata (IPTC) on Export" option writes IPTC/EXIF metadata across all export paths.
+
+==================================================
+
 ViewStereo v0.5.2 リリースノート / Release Notes (2026.12.27)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 

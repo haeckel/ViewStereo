@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.5.2)</title>
+<title>ViewStereo クイックリファレンス (v0.5.3)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.5.2</span>
+        <span class="ver-pill">v0.5.3</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -760,6 +760,36 @@
           </tbody>
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
+      </div>
+    </section>
+
+    <!-- 5b0. v0.5.3 -->
+    <section id="recent053" data-section>
+      <h2><span class="sec-tag">v0.5.3</span> RAFT AI 空間カラーマッチング・視差量調整（リベースライン）・16-bit 深度/RGB+D 書き出し・IPTC アーカイブメタデータ</h2>
+      <div class="card" data-searchable>
+        <table>
+          <thead>
+            <tr><th>機能</th><th>概要・操作ポイント</th></tr>
+          </thead>
+          <tbody>
+            <tr data-searchable>
+              <td><strong>RAFT AI 空間カラーマッチング</strong></td>
+              <td>カラーマッチング方式に「RAFT AI（空間変動・高精度）」を追加（従来の「高速ヒストグラム」と選択式・補正強度スライダー／対称モード付き）。同梱の RAFT-Large（768×768 Core ML、BSD-3-Clause）による密オプティカルフローで左右の対応点を抽出し、片側だけのカビやシミを除外しながら露光差・退色・日焼けムラを空間的に統一します（単眼 2D→3D モードではスキップ）。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>視差量調整（立体感・リベースライン）</strong></td>
+              <td>ステレオウィンドウ面を固定したまま実写ステレオの視差量を 50%〜150% で調整するスライダーを追加。100% 時は完全バイパスでオリジナル無劣化を維持し、設定はプレビューキャッシュ・一括処理・保存に連動します。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>16-bit 深度マップ / RGB+D 書き出し</strong></td>
+              <td>RAFT フローを共有した高密度視差解析により、書き出し形式に「深度マップ (16-bit PNG)」「RGB+D (16-bit 左右結合 PNG)」を追加。</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>アーカイブメタデータ (IPTC) 埋め込み</strong></td>
+              <td>「書き出し時にアーカイブメタデータ (IPTC) を埋め込む」設定を追加し、全書き出し経路で IPTC/EXIF メタデータを付与できるようにしました。</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 

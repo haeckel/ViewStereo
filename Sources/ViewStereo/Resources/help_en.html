@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.5.2)</title>
+<title>ViewStereo Quick Reference (v0.5.3)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.5.2</span>
+        <span class="ver-pill">v0.5.3</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -705,6 +705,36 @@
           </tbody>
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
+      </div>
+    </section>
+
+    <!-- 5b0. v0.5.3 -->
+    <section id="recent053" data-section>
+      <h2><span class="sec-tag">v0.5.3</span> RAFT AI Spatial Color Matching, Depth Scale (Re-baseline), 16-bit Depth/RGB+D Export &amp; IPTC Archival Metadata</h2>
+      <div class="card" data-searchable>
+        <table>
+          <thead>
+            <tr><th>Feature</th><th>Overview &amp; Usage</th></tr>
+          </thead>
+          <tbody>
+            <tr data-searchable>
+              <td><strong>RAFT AI Spatial Color Matching</strong></td>
+              <td>Adds "RAFT AI (Spatial)" as a Color Match Method alongside "Fast Histogram" (with Strength slider and Symmetric mode). The bundled RAFT-Large (768×768 Core ML, BSD-3-Clause) dense optical flow matches spatially varying fading and exposure across stereo pairs while ignoring unilateral stains or damage (skipped in single-eye 2D→3D mode).</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Depth Scale (Re-baseline)</strong></td>
+              <td>New slider adjusting real stereo parallax range (50%–150%) while keeping the stereo window plane fixed; 100% bypasses warping completely. Integrated with preview cache, batch processing and saving.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>16-bit Depth Map / RGB+D Export</strong></td>
+              <td>Dense disparity analysis using the shared RAFT flow adds "Depth Map (16-bit PNG)" and "RGB+D (16-bit SBS PNG)" export formats.</td>
+            </tr>
+            <tr data-searchable>
+              <td><strong>Archival Metadata (IPTC) Embedding</strong></td>
+              <td>New "Embed Archival Metadata (IPTC) on Export" option writes IPTC/EXIF metadata across all export paths.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 

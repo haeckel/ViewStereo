@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.5.2-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.5.3-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -11,11 +11,17 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 4-region front-face Vision OCR, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**182 MiB / 191 MB**, ~**246 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 4-region front-face Vision OCR, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**191 MiB / 201 MB**, ~**256 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
 ## 🚀 Key Features
+
+### 🌈 v0.5.3 New: RAFT AI Spatial Color Matching, Depth Scale (Re-baseline), 16-bit Depth/RGB+D Export & IPTC Archival Metadata
+- **RAFT AI 空間カラーマッチング**: カラーマッチング方式に「RAFT AI（空間変動・高精度）」を追加（従来の「高速ヒストグラム」と選択式・補正強度スライダー／対称モード付き）。同梱の RAFT-Large（768×768 Core ML、BSD-3-Clause）による密オプティカルフローで左右の対応点を抽出し、片側だけのカビやシミを除外しながら露光差・退色・日焼けムラを空間的に統一します（単眼 2D→3D モードではスキップ）。
+- **視差量調整（立体感・リベースライン）**: ステレオウィンドウ面を固定したまま実写ステレオの視差量を 50%〜150% で調整するスライダーを追加。100% 時は完全バイパスでオリジナル無劣化を維持し、設定はプレビューキャッシュ・一括処理・保存に連動します。
+- **16-bit 深度マップ / RGB+D 書き出し**: RAFT フローを共有した高密度視差解析により、書き出し形式に「深度マップ (16-bit PNG)」「RGB+D (16-bit 左右結合 PNG)」を追加。
+- **アーカイブメタデータ (IPTC) 埋め込み**: 「書き出し時にアーカイブメタデータ (IPTC) を埋め込む」設定を追加し、全書き出し経路で IPTC/EXIF メタデータを付与できるようにしました。
 
 ### 🧠 v0.5.2 New: On-Device Language AI Archival OCR Structuring (Gemma 4 E2B ANE XPC) & Overhauled 4-Region Vision OCR
 - **ローカル言語 AI（Gemma 4 E2B Core AI 4K–32K）によるアーカイブ OCR 構造化＆日本語訳ドラフト**:
