@@ -48,6 +48,11 @@ enum StereoAlignmentEngine {
         let preColorWarpedR: [UInt8]
         let preColorPrevL: [UInt8]
         let preColorPrevR: [UInt8]
+        let preBaselineWarpedL: [UInt8]
+        let preBaselineWarpedR: [UInt8]
+        let preBaselinePrevL: [UInt8]
+        let preBaselinePrevR: [UInt8]
+        let appliedBaselineScale: Double
         let raftFlowForColor: StudioRAFTFlowResult?
         let raftDisparityAnalysis: StudioRAFTDisparityAnalysis?
         let colorCorrectionModel: StereoColorCorrectionModel?
@@ -281,6 +286,7 @@ enum StereoAlignmentEngine {
         colorMode: StereoAutoColorMode,
         colorEngine: StereoAutoColorEngine = .raftSpatial,
         colorStrength: Double = 1.0,
+        baselineScale: Double = 1.0,
         releaseRAFTAfterInference: Bool = false,
         removeNoise: Bool,
         preserveArch: Bool,
@@ -726,7 +732,7 @@ enum StereoAlignmentEngine {
         }
 
         // 7.5 RAFT 密視差レンジ解析（Step 7 で取得済みフローを 0ms 追加推論で流用、二重フルワープなし）
-        let raftDisparityAnalysis: StudioRAFTDisparityAnalysis? = raftFlowForColor.map { flow in
+        var raftDisparityAnalysis: StudioRAFTDisparityAnalysis? = raftFlowForColor.map { flow in
             StudioRAFTDisparityAnalyzer.analyze(
                 flow: flow,
                 cardMask: warpedCardMask,
@@ -751,6 +757,60 @@ enum StereoAlignmentEngine {
             warpedR = cleaned.right
         }
 
+        // 8.2 実写ステレオ視差量調整（Re-baselining: scale == 1.0 時は完全バイパス・アーチマスク非ワープで黒フリンジゼロ）
+        let preBaselineWarpedL = warpedL
+        let preBaselineWarpedR = warpedR
+        var appliedBaselineScale = 1.0
+        let clampedBaseline = min(1.50, max(0.50, baselineScale))
+        if abs(clampedBaseline - 1.0) >= 1e-4 {
+            if raftFlowForColor == nil, let dir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() {
+                ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+                if let flow = try? StudioRAFTFlowEngine.shared.estimateFlow(
+                    leftRGB: preColorWarpedL,
+                    rightRGB: preColorWarpedR,
+                    width: cw,
+                    height: ch,
+                    modelsDirectory: dir,
+                    options: StudioRAFTFlowOptions(
+                        iterations: 12,
+                        computeUnits: .all,
+                        bidirectional: true,
+                        releaseAfterInference: releaseRAFTAfterInference
+                    )
+                ) {
+                    raftFlowForColor = flow
+                    raftDisparityAnalysis = StudioRAFTDisparityAnalyzer.analyze(
+                        flow: flow,
+                        cardMask: warpedCardMask,
+                        cardMaskWidth: cw,
+                        cardMaskHeight: ch,
+                        isSwapped: willAutoSwap,
+                        shiftDeltaX: 0.0
+                    )
+                }
+            }
+            if let flow = raftFlowForColor {
+                let reb = StudioRAFTRebaseliner.rebaseline(
+                    leftRGB: warpedL,
+                    rightRGB: warpedR,
+                    width: cw,
+                    height: ch,
+                    flow: flow,
+                    scale: clampedBaseline,
+                    isSwapped: willAutoSwap,
+                    shiftDeltaX: 0.0,
+                    cardMask: warpedCardMask
+                )
+                if !reb.wasBypassed {
+                    warpedL = reb.leftRGB
+                    warpedR = reb.rightRGB
+                    appliedBaselineScale = reb.appliedScale
+                } else if let reason = reb.bypassReason {
+                    NSLog("[StereoAlignmentEngine] RAFT Re-baselining bypassed: %@", reason)
+                }
+            }
+        }
+
         // 8.5 Keep Arch 時は左右交差マスクが存在する場合、黒塗りは表示・書き出し側へ委譲し、ここでは境界色パディング済み画像を維持する（黒フリンジ防止）
         if preserveArch && warpedCardMask == nil {
             let archParams = StereoCardSegmenter.shared.currentArchParams
@@ -771,17 +831,21 @@ enum StereoAlignmentEngine {
         var farPct = cw > 0 ? (windowDecision.farShiftedParallax / Double(cw) * 100.0) : 0.0
         var dispRangePct = cw > 0 ? ((windowDecision.farShiftedParallax - windowDecision.minShiftedParallax) / Double(cw) * 100.0) : 0.0
         if let raftDisp = raftDisparityAnalysis, raftDisp.isReliable {
-            nearPct = raftDisp.nearPercent
-            farPct = raftDisp.farPercent
-            dispRangePct = raftDisp.totalRangePercent
-            let exceedsComfort = raftDisp.farParallaxPx > 0.04 * Double(cw) + 0.5
+            nearPct = raftDisp.nearPercent * appliedBaselineScale
+            farPct = raftDisp.farPercent * appliedBaselineScale
+            dispRangePct = raftDisp.totalRangePercent * appliedBaselineScale
+            let exceedsComfort = (raftDisp.farParallaxPx * appliedBaselineScale) > 0.04 * Double(cw) + 0.5
             finalWindowDecision = StereoWindowDecision(
                 optimalShiftX: windowDecision.optimalShiftX,
-                minShiftedParallax: raftDisp.nearParallaxPx,
-                farShiftedParallax: raftDisp.farParallaxPx,
+                minShiftedParallax: raftDisp.nearParallaxPx * appliedBaselineScale,
+                farShiftedParallax: raftDisp.farParallaxPx * appliedBaselineScale,
                 hasWindowViolationRisk: raftDisp.hasWindowViolationRisk,
                 requiresFloatingWindow: raftDisp.hasWindowViolationRisk || exceedsComfort
             )
+        } else if abs(appliedBaselineScale - 1.0) >= 1e-4 {
+            nearPct *= appliedBaselineScale
+            farPct *= appliedBaselineScale
+            dispRangePct *= appliedBaselineScale
         }
         let (prevL, prevCW, prevCH) = StereoImageComposer.downsampleForPreview(
             warpedL,
@@ -807,6 +871,19 @@ enum StereoAlignmentEngine {
             height: ch,
             maxDim: ViewStereoViewModel.previewMaxDimension
         )
+        let preBaselinePrevL: [UInt8]
+        let preBaselinePrevR: [UInt8]
+        if abs(appliedBaselineScale - 1.0) < 1e-4 {
+            preBaselinePrevL = prevL
+            preBaselinePrevR = prevR
+        } else {
+            preBaselinePrevL = StereoImageComposer.downsampleForPreview(
+                preBaselineWarpedL, width: cw, height: ch, maxDim: ViewStereoViewModel.previewMaxDimension
+            ).0
+            preBaselinePrevR = StereoImageComposer.downsampleForPreview(
+                preBaselineWarpedR, width: cw, height: ch, maxDim: ViewStereoViewModel.previewMaxDimension
+            ).0
+        }
         let prevCardMask = warpedCardMask.map {
             StereoImageComposer.downsampleMaskForPreview($0, srcW: cw, srcH: ch, dstW: prevCW, dstH: prevCH)
         }
@@ -887,6 +964,11 @@ enum StereoAlignmentEngine {
             preColorWarpedR: preColorWarpedR,
             preColorPrevL: preColorPrevL,
             preColorPrevR: preColorPrevR,
+            preBaselineWarpedL: preBaselineWarpedL,
+            preBaselineWarpedR: preBaselineWarpedR,
+            preBaselinePrevL: preBaselinePrevL,
+            preBaselinePrevR: preBaselinePrevR,
+            appliedBaselineScale: appliedBaselineScale,
             raftFlowForColor: raftFlowForColor,
             raftDisparityAnalysis: raftDisparityAnalysis,
             colorCorrectionModel: colorCorrectionModel,

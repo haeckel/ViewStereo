@@ -523,7 +523,7 @@
 "tab_export_short" = "出力";
 "Toggle Export Panel" = "書き出し・出力パネルを表示";
 "EXPORT & BATCH OUTPUT" = "書き出し・一括出力";
-"mode_desc_stereo_restore" = "ステレオカード・SBS・L/Rペアを自動復元します（通常の2D写真が混在している場合も自動で2D→3D変換します）。";
+"mode_desc_stereo_restore" = "ステレオカード・SBS・L/Rペア・MPO・空間写真などを自動復元・整準します。";
 "mode_desc_2d_to_3d" = "ステレオ検証や分割を行わず、フォルダ内の 2D 写真・動画を AI 深度推定で 3D 変換します。";
 "Open Stereo Folder..." = "Stereo復元フォルダを開く...";
 "Open 2D → 3D Folder..." = "2D → 3D フォルダを開く...";
@@ -867,3 +867,6 @@
 "Auto color match is skipped in single-eye 2D→3D mode." = "単眼 2D→3D モードでは左右自動カラーマッチングはスキップされます。";
 "Depth Map (16-bit PNG)" = "深度マップ (16-bit PNG)";
 "RGB+D (16-bit SBS PNG)" = "RGB+D (16-bit 左右結合 PNG)";
+"Stereo Depth Scale" = "視差量調整（立体感）";
+"Reset stereo depth scale to 100%" = "視差量調整を 100%（オリジナル）に戻す";
+"Stereo Depth Scale Help" = "ステレオウィンドウ面を固定したまま実写ステレオの視差量（50%〜150%）を調整します。100% 時は完全バイパスでオリジナル無劣化を維持します。";

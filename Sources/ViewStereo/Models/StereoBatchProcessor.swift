@@ -154,6 +154,7 @@ enum StereoBatchProcessor {
         let colorMode: StereoAutoColorMode
         let colorEngine: StereoAutoColorEngine
         let colorStrength: Double
+        let baselineScale: Double
         let removeNoise: Bool
         let frameStyle: StereoFrameStyle
         let exportLayout: StereoExportLayout
@@ -512,12 +513,14 @@ enum StereoBatchProcessor {
         let itemColorMode = batchItemSetting.flatMap { StereoAutoColorMode(rawValue: $0.autoColorModeRaw) } ?? config.colorMode
         let itemColorEngine = batchItemSetting?.autoColorEngineRaw.flatMap { StereoAutoColorEngine(rawValue: $0) } ?? config.colorEngine
         let itemColorStrength = batchItemSetting?.autoColorStrength ?? config.colorStrength
+        let itemBaselineScale = batchItemSetting?.resolvedStereoBaselineScale ?? config.baselineScale
         let res = StereoAlignmentEngine.executeAlignmentPipeline(
             lRGB: lRGB, rRGB: rRGB, width: w, height: h,
             useMask: config.useMask, useSaliency: config.useSaliency, keepAR: config.keepAR,
             colorMode: itemColorMode,
             colorEngine: itemColorEngine,
             colorStrength: itemColorStrength,
+            baselineScale: itemBaselineScale,
             releaseRAFTAfterInference: false,
             removeNoise: config.removeNoise,
             preserveArch: preservedArch,

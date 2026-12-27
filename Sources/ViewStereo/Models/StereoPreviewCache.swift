@@ -112,7 +112,8 @@ enum StereoPreviewCache {
         removeNoise: Bool,
         reconstructionKey: String,
         maskGuideOverride: FolderMaskGuideOverride?,
-        cardDewarpParams: CardDewarpParams? = nil
+        cardDewarpParams: CardDewarpParams? = nil,
+        baselineScale: Double = 1.0
     ) -> String {
         let maskSig: String
         if let ov = maskGuideOverride {
@@ -126,11 +127,15 @@ enum StereoPreviewCache {
             maskSig = "none"
         }
         let colorSig = String(format: "%@|%@|%.2f", colorModeRaw, colorEngineRaw, min(max(colorStrength, 0.0), 1.0))
-        let base = "\(cardModeRaw)|\(useCoreML)|\(colorSig)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
+        var sig = "\(cardModeRaw)|\(useCoreML)|\(colorSig)|\(keepAR)|\(useMask)|\(useSaliency)|\(removeNoise)|\(reconstructionKey)|\(maskSig)"
         if let dewarpFrag = cardDewarpParams?.recipeSignatureFragment {
-            return "\(base)|\(dewarpFrag)"
+            sig += "|\(dewarpFrag)"
         }
-        return base
+        let clampedBase = min(max(baselineScale, 0.50), 1.50)
+        if abs(clampedBase - 1.0) >= 1e-4 {
+            sig += String(format: "|base:%.2f", clampedBase)
+        }
+        return sig
     }
 
     struct CachedEntry: Sendable {

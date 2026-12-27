@@ -193,4 +193,122 @@ final class StereoRAFTDisparityAndDepthTests: XCTestCase {
         XCTAssertEqual(resolved?.depthValues.count, w * h)
         XCTAssertEqual(resolved?.depthValues[100] ?? 0, 0.72, accuracy: 1e-4)
     }
+
+    // MARK: - Step 3 Re-baselining Integration Tests
+
+    @MainActor
+    func testRebaseliningPreviewCacheSignatureBackwardCompatibilityAndLegacyJSONDecode() throws {
+        let vm = ViewStereoViewModel()
+        vm.stereoCardMode = .cropInner
+        vm.useCoreMLCardSegmentation = false
+        vm.autoColorMode = .left
+        vm.itemAutoColorEngineOverride = .raftSpatial
+        vm.autoColorStrength = 1.0
+        vm.keepOriginalAspectRatio = true
+        vm.usePersonMotionMask = true
+        vm.useAttentionSaliency = true
+        vm.removeUnilateralNoise = true
+        vm.stereoReconstructionMode = .trueStereo
+        vm.currentMaskGuideOverride = nil
+        vm.cardDewarpParams = CardDewarpParams()
+        vm.stereoBaselineScale = 1.0
+
+        let sigDefault = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertEqual(
+            sigDefault,
+            "Crop Inner|false|Match to Left|RAFT Spatial|1.00|true|true|true|true|trueStereo|none",
+            "s=1.0 must preserve exact legacy recipe signature without |base: suffix"
+        )
+
+        vm.stereoBaselineScale = 0.75
+        let sigScaled = vm.currentPreviewCacheRecipeSignature()
+        XCTAssertEqual(sigScaled, "\(sigDefault)|base:0.75")
+
+        // 旧 FolderItemSettings JSON (stereoBaselineScale キーなし) デコード互換
+        let legacyJSON = """
+        {
+          "updatedAt": "2026-11-15T09:30:00Z",
+          "stereoCardModeRaw": "Crop Inner",
+          "useCoreMLCardSegmentation": true,
+          "frameStyleRaw": "None",
+          "autoAlignOnLoad": true,
+          "autoColorModeRaw": "Symmetric",
+          "keepOriginalAspectRatio": true,
+          "usePersonMotionMask": true,
+          "useAttentionSaliency": true,
+          "removeUnilateralNoise": true,
+          "isSwapped": false,
+          "windowShiftX": 0.0,
+          "cardMountPresetRaw": "Auto Sample Color",
+          "cardSizeSpecRaw": "Standard",
+          "cardPrintCutStyleRaw": "Auto",
+          "cardCenterGapStyleRaw": "Auto",
+          "cardTextModeRaw": "OCR Auto",
+          "cardBottomCaption": "",
+          "cardTopCenterText": "",
+          "cardLeftMarginText": "",
+          "cardRightMarginText": "",
+          "cardUseFilenameAsCaption": false,
+          "isRestorationEnabled": false,
+          "restorationPrintToneRaw": "Original",
+          "restorationAutoLevel": 0.0,
+          "restorationLocalContrast": 0.0,
+          "restorationDeblurStrength": 0.0,
+          "restorationTextureProtection": 0.7,
+          "restorationColorizationModeRaw": "Off",
+          "restorationColorStrength": 0.7,
+          "restorationPaperWarmth": 30.0,
+          "virtualDepthBasePercent": 3.0,
+          "depthGamma": 1.0,
+          "exportLayoutRaw": "Side-by-Side (Parallel)",
+          "exportImageFormatRaw": "JPEG"
+        }
+        """
+        let decoded = try StereoSidecarCodec.makeDecoder().decode(FolderItemSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decoded.stereoBaselineScale)
+        XCTAssertEqual(decoded.resolvedStereoBaselineScale, 1.0, accuracy: 1e-6)
+
+        var withScale = decoded
+        withScale.stereoBaselineScale = 0.65
+        let docV2 = ViewStereoSidecarDocumentV2(appVersion: "0.5.3", updatedAt: Date(), sourceFilename: "c.jpg", settings: withScale)
+        let encoded = try StereoSidecarCodec.encodeV2(docV2)
+        let roundtripped = StereoSidecarCodec.decode(from: encoded)?.toFolderItemSettings()
+        XCTAssertEqual(roundtripped?.resolvedStereoBaselineScale ?? 0, 0.65, accuracy: 1e-6)
+    }
+
+    @MainActor
+    func testSingleEyeDepthForcesBaselineBypassAndTrueStereoOnDemandRebaseline() async {
+        let w = 192, h = 192
+        let sample = makeSyntheticFlowAndRGB(width: w, height: h, isPseudoscopicPhysical: false)
+
+        // 1. 単眼 2D->3D サルベージ時は stereoBaselineScale = 0.65 でも強制 1.0 バイパス
+        let vm = ViewStereoViewModel()
+        vm.autoColorMode = .off
+        vm.stereoBaselineScale = 0.65
+        vm.configureAlignedStateForColorTesting(
+            leftRGB: sample.leftRGB, rightRGB: sample.rightRGB,
+            width: w, height: h, reconstructionMode: .singleEyeDepth(.left), lastColorMode: .off
+        )
+        let okSingle = await vm.ensureFullResAlignedSynced()
+        XCTAssertTrue(okSingle)
+        XCTAssertEqual(vm.activeLeftRGB, sample.leftRGB)
+        XCTAssertEqual(vm.activeRightRGB, sample.rightRGB)
+
+        // 2. 実写ステレオでキャッシュ済みフロー＋s=0.65 → ensureFullResAlignedSynced で適用、s=1.0 戻しでビット完全一致復元
+        vm.configureAlignedStateForColorTesting(
+            leftRGB: sample.leftRGB, rightRGB: sample.rightRGB,
+            width: w, height: h, reconstructionMode: .trueStereo, lastColorMode: .off
+        )
+        vm.storeCachedRAFTFlow(sample.flow, refWidth: w, refHeight: h, refWindowShiftX: 0.0)
+        vm.stereoBaselineScale = 0.65
+        let okScaled = await vm.ensureFullResAlignedSynced()
+        XCTAssertTrue(okScaled)
+        XCTAssertNotEqual(vm.activeLeftRGB, sample.leftRGB, "s=0.65 should synthesize re-baselined left view")
+
+        vm.stereoBaselineScale = 1.0
+        let okBypass = await vm.ensureFullResAlignedSynced()
+        XCTAssertTrue(okBypass)
+        XCTAssertEqual(vm.activeLeftRGB, sample.leftRGB, "Returning to s=1.0 must restore bit-exact original leftRGB")
+        XCTAssertEqual(vm.activeRightRGB, sample.rightRGB, "Returning to s=1.0 must restore bit-exact original rightRGB")
+    }
 }

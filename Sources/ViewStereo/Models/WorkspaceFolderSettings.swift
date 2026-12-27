@@ -32,10 +32,12 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var useAttentionSaliency: Bool
     var removeUnilateralNoise: Bool
 
-    // ステレオウィンドウ・左右スワップ・ネガポジ反転
+    // ステレオウィンドウ・左右スワップ・ネガポジ反転・実写視差量調整
     var isSwapped: Bool
     var isNegativeInverted: Bool? = nil
     var windowShiftX: Double
+    /// 実写ステレオ視差量調整倍率 `0.50...1.50`（旧 JSON 互換のため Optional、`nil` 時は `1.0` バイパス）
+    var stereoBaselineScale: Double? = nil
 
     // カスタムガイドマスク（1クリックマスク補正で枠・アーチを確定した場合）
     var maskGuideOverride: FolderMaskGuideOverride?
@@ -99,6 +101,7 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && isSwapped == other.isSwapped
             && (isNegativeInverted ?? false) == (other.isNegativeInverted ?? false)
             && abs(windowShiftX - other.windowShiftX) < 1e-4
+            && abs(resolvedStereoBaselineScale - other.resolvedStereoBaselineScale) < 1e-4
             && maskGuideOverride == other.maskGuideOverride
             && ((cardDewarpParams?.isIdentity ?? true) ? nil : cardDewarpParams) == ((other.cardDewarpParams?.isIdentity ?? true) ? nil : other.cardDewarpParams)
             && cardMountPresetRaw == other.cardMountPresetRaw
@@ -175,6 +178,10 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
 
     var resolvedAutoColorStrength: Double {
         min(max(autoColorStrength ?? 1.0, 0.0), 1.0)
+    }
+
+    var resolvedStereoBaselineScale: Double {
+        min(max(stereoBaselineScale ?? 1.0, 0.50), 1.50)
     }
 }
 

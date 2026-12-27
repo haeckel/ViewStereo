@@ -512,7 +512,7 @@
 "tab_export_short" = "Export";
 "Toggle Export Panel" = "Show Export & Output Panel";
 "EXPORT & BATCH OUTPUT" = "EXPORT & BATCH OUTPUT";
-"mode_desc_stereo_restore" = "Restores stereoview cards, SBS, and L/R pairs (automatically detects and converts mixed 2D photos to 3D).";
+"mode_desc_stereo_restore" = "Automatically restores and aligns stereoview cards, SBS, L/R pairs, MPO, and Spatial Photos.";
 "mode_desc_2d_to_3d" = "Skips stereo verification & splitting; converts 2D photos and videos in the folder to 3D using AI depth.";
 "Open Stereo Folder..." = "Open Stereo Restore Folder...";
 "Open 2D → 3D Folder..." = "Open 2D → 3D Folder...";
@@ -861,3 +861,6 @@
 "Auto color match is skipped in single-eye 2D→3D mode." = "Auto color match is skipped in single-eye 2D→3D mode.";
 "Depth Map (16-bit PNG)" = "Depth Map (16-bit PNG)";
 "RGB+D (16-bit SBS PNG)" = "RGB+D (16-bit SBS PNG)";
+"Stereo Depth Scale" = "Depth Scale (Re-baseline)";
+"Reset stereo depth scale to 100%" = "Reset stereo depth scale to 100% (original)";
+"Stereo Depth Scale Help" = "Adjusts real stereo parallax range (50%–150%) while keeping the stereo window plane fixed. 100% bypasses warping completely.";

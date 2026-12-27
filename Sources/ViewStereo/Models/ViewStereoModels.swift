@@ -901,6 +901,15 @@ final class ViewStereoViewModel: ObservableObject {
             UserDefaults.standard.set(clamped, forKey: "VS.autoColorStrength")
         }
     }
+    /// 実写ステレオ視差量調整倍率（0.50...1.50、既定 1.00 = 完全バイパスでオリジナル無劣化）
+    @Published var stereoBaselineScale: Double = 1.0 {
+        didSet {
+            let clamped = min(max(stereoBaselineScale, 0.50), 1.50)
+            if abs(clamped - stereoBaselineScale) > 1e-9 {
+                stereoBaselineScale = clamped
+            }
+        }
+    }
     /// アイテム個別のカラーマッチング方式オーバーライド（未設定時は設定ウィンドウ「全般」タブの既定に従う）
     var itemAutoColorEngineOverride: StereoAutoColorEngine? = nil
     var effectiveAutoColorEngine: StereoAutoColorEngine {
@@ -1030,7 +1039,8 @@ final class ViewStereoViewModel: ObservableObject {
             removeNoise: effectiveRemoveUnilateralNoise,
             reconstructionKey: stereoReconstructionMode.storageKey,
             maskGuideOverride: currentMaskGuideOverride,
-            cardDewarpParams: cardDewarpParams.normalizedForPersistence
+            cardDewarpParams: cardDewarpParams.normalizedForPersistence,
+            baselineScale: stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
         )
     }
 
@@ -1114,6 +1124,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let itemSetting = settingsSnapshot[relKey]
                 let itemColorEngine = itemSetting?.autoColorEngineRaw.flatMap { StereoAutoColorEngine(rawValue: $0) } ?? defaultColorEngine
                 let itemColorStrength = itemSetting?.autoColorStrength ?? defaultColorStrength
+                let itemBaselineScale = itemSetting?.resolvedStereoBaselineScale ?? 1.0
                 let expectedSig = StereoPreviewCache.makeRecipeSignature(
                     cardModeRaw: cardMode.rawValue,
                     useCoreML: useCoreML,
@@ -1126,7 +1137,8 @@ final class ViewStereoViewModel: ObservableObject {
                     removeNoise: removeNoise,
                     reconstructionKey: reconKey,
                     maskGuideOverride: itemSetting?.maskGuideOverride,
-                    cardDewarpParams: itemSetting?.cardDewarpParams
+                    cardDewarpParams: itemSetting?.cardDewarpParams,
+                    baselineScale: itemBaselineScale
                 )
                 if !forceRebuild,
                    let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
@@ -1163,6 +1175,7 @@ final class ViewStereoViewModel: ObservableObject {
                         colorMode: colorMode,
                         colorEngine: itemColorEngine,
                         colorStrength: itemColorStrength,
+                        baselineScale: itemBaselineScale,
                         releaseRAFTAfterInference: false,
                         removeNoise: removeNoise,
                         preserveArch: loaded.preservedArch,
@@ -1529,6 +1542,10 @@ final class ViewStereoViewModel: ObservableObject {
 
         windowShiftX = 0.0
         autoOptimalShiftX = 0.0
+        stereoBaselineScale = 1.0
+        baseNearParallaxPercent = 0.0
+        baseFarParallaxPercent = 0.0
+        baseMaxDisparityPercent = 0.0
         hasWindowViolationRisk = false
         requiresFloatingWindow = false
         maxDisparityPercent = 0.0
@@ -1723,6 +1740,10 @@ final class ViewStereoViewModel: ObservableObject {
     private var lastFullResColorMode: StereoAutoColorMode = .symmetric
     private var lastFullResColorEngine: StereoAutoColorEngine = .raftSpatial
     private var lastFullResColorStrength: Double = 1.0
+    private var lastFullResBaselineScale: Double = 1.0
+    private var baseNearParallaxPercent: Double = 0.0
+    private var baseFarParallaxPercent: Double = 0.0
+    private var baseMaxDisparityPercent: Double = 0.0
     private var hasPreservedArch: Bool = false
 
     /// 現在編集中の 1 枚に対する共通 RAFT 双方向フローキャッシュ（色合わせ・視差解析・16-bit 深度/RGB+D・Re-baselining 共用）
@@ -1734,7 +1755,7 @@ final class ViewStereoViewModel: ObservableObject {
         let sourceGeneration: Int
     }
 
-    // 共通 RAFT フロー＆色合わせキャッシュ（現在編集中の 1 枚のみ保持し、画像切替・単眼2D→3D切替時に即解放）
+    // 共通 RAFT フロー＆色合わせ・Re-baselining キャッシュ（現在編集中の 1 枚のみ保持し、画像切替・単眼2D→3D切替時に即解放）
     private(set) var cachedRAFTFlow: CachedStereoRAFTFlow? = nil
     private(set) var latestRAFTDisparityAnalysis: StudioRAFTDisparityAnalysis? = nil
     private var raftFlowGeneration: Int = 0
@@ -1745,6 +1766,12 @@ final class ViewStereoViewModel: ObservableObject {
     private(set) var alignedPreColorRightRGB: [UInt8]? = nil
     private(set) var previewPreColorLeftRGB: [UInt8]? = nil
     private(set) var previewPreColorRightRGB: [UInt8]? = nil
+    private(set) var alignedPreBaselineLeftRGB: [UInt8]? = nil
+    private(set) var alignedPreBaselineRightRGB: [UInt8]? = nil
+    private(set) var previewPreBaselineLeftRGB: [UInt8]? = nil
+    private(set) var previewPreBaselineRightRGB: [UInt8]? = nil
+    private var cachedPreviewRebaselineField: StudioRAFTRebaselineField? = nil
+    private var isFetchingOnDemandFlowForRebaseline: Bool = false
 
     func storeCachedRAFTFlow(
         _ flow: StudioRAFTFlowResult?,
@@ -1761,9 +1788,11 @@ final class ViewStereoViewModel: ObservableObject {
                 refWindowShiftX: refWindowShiftX,
                 sourceGeneration: raftFlowGeneration
             )
+            cachedPreviewRebaselineField = nil
         } else {
             cachedRAFTFlow = nil
             latestRAFTDisparityAnalysis = nil
+            cachedPreviewRebaselineField = nil
         }
     }
 
@@ -1777,6 +1806,19 @@ final class ViewStereoViewModel: ObservableObject {
         alignedPreColorRightRGB = nil
         previewPreColorLeftRGB = nil
         previewPreColorRightRGB = nil
+        alignedPreBaselineLeftRGB = nil
+        alignedPreBaselineRightRGB = nil
+        previewPreBaselineLeftRGB = nil
+        previewPreBaselineRightRGB = nil
+        cachedPreviewRebaselineField = nil
+        lastFullResBaselineScale = 1.0
+    }
+
+    private func applyDisplayedParallaxMetricsFromBase() {
+        let effScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
+        nearParallaxPercent = baseNearParallaxPercent * effScale
+        farParallaxPercent = baseFarParallaxPercent * effScale
+        maxDisparityPercent = baseMaxDisparityPercent * effScale
     }
 
     /// キャッシュ済み共通 RAFT フローから現在の `isSwapped` / `windowShiftX` に対応する精密視差レンジを再評価し、
@@ -1799,12 +1841,118 @@ final class ViewStereoViewModel: ObservableObject {
         )
         latestRAFTDisparityAnalysis = analysis
         guard analysis.isReliable else { return false }
-        nearParallaxPercent = analysis.nearPercent
-        farParallaxPercent = analysis.farPercent
-        maxDisparityPercent = analysis.totalRangePercent
+        baseNearParallaxPercent = analysis.nearPercent
+        baseFarParallaxPercent = analysis.farPercent
+        baseMaxDisparityPercent = analysis.totalRangePercent
+        applyDisplayedParallaxMetricsFromBase()
         hasWindowViolationRisk = analysis.hasWindowViolationRisk
-        requiresFloatingWindow = analysis.hasWindowViolationRisk || (analysis.farParallaxPx > 0.04 * Double(croppedWidth) + 0.5)
+        let effScale = stereoBaselineScale
+        requiresFloatingWindow = analysis.hasWindowViolationRisk || ((analysis.farParallaxPx * effScale) > 0.04 * Double(croppedWidth) + 0.5)
         return true
+    }
+
+    /// 実写ステレオ視差量スライダー変更時にキャッシュ済みプレビュー視差フィールドで Metal 3 パス即時追従（目標 < 15ms/frame）
+    func reapplyBaselineScaleToPreview() {
+        guard isAligned, !isProcessing else { return }
+        if stereoReconstructionMode.isDepthSynthesized {
+            return
+        }
+        let scale = min(1.50, max(0.50, stereoBaselineScale))
+        applyDisplayedParallaxMetricsFromBase()
+
+        guard let preL = previewPreBaselineLeftRGB ?? previewAlignedLeftRGB,
+              let preR = previewPreBaselineRightRGB ?? previewAlignedRightRGB,
+              previewCroppedWidth >= 16, previewCroppedHeight >= 16 else {
+            return
+        }
+        if previewPreBaselineLeftRGB == nil {
+            previewPreBaselineLeftRGB = preL
+            previewPreBaselineRightRGB = preR
+        }
+
+        // s == 1.0: 完全バイパスでオリジナル無劣化を即復元
+        if abs(scale - 1.0) < 1e-4 {
+            previewAlignedLeftRGB = preL
+            previewAlignedRightRGB = preR
+            renderDisplayPreview()
+            return
+        }
+
+        guard let cached = cachedRAFTFlow else {
+            // 色合わせ OFF / Fast Histogram / プレビューキャッシュ直後等は 1 回だけオンデマンド推論してキャッシュ
+            guard !isFetchingOnDemandFlowForRebaseline else { return }
+            isFetchingOnDemandFlowForRebaseline = true
+            let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isFetchingOnDemandFlowForRebaseline = false }
+                if self.isLoadedFromPreviewCache {
+                    _ = await self.ensureFullResAlignedSynced()
+                } else {
+                    _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                }
+                if self.cachedRAFTFlow != nil {
+                    self.reapplyBaselineScaleToPreview()
+                }
+            }
+            return
+        }
+
+        let pw = previewCroppedWidth
+        let ph = previewCroppedHeight
+        let dtx = windowShiftX - cached.refWindowShiftX
+        let swapped = isSwapped
+
+        let field: StudioRAFTRebaselineField
+        if let existing = cachedPreviewRebaselineField,
+           existing.width == pw, existing.height == ph,
+           existing.isSwapped == swapped,
+           abs(existing.shiftDeltaX - dtx) <= 1e-4 {
+            field = existing
+        } else {
+            let built = StudioRAFTRebaseliner.prepareField(
+                flow: cached.flow,
+                width: pw,
+                height: ph,
+                isSwapped: swapped,
+                shiftDeltaX: dtx,
+                cardMask: previewAlignedCardMask
+            )
+            cachedPreviewRebaselineField = built
+            field = built
+        }
+
+        let res = StudioRAFTRebaseliner.synthesize(
+            leftRGB: preL,
+            rightRGB: preR,
+            field: field,
+            scale: scale
+        )
+        if !res.wasBypassed {
+            previewAlignedLeftRGB = res.leftRGB
+            previewAlignedRightRGB = res.rightRGB
+        } else {
+            previewAlignedLeftRGB = preL
+            previewAlignedRightRGB = preR
+            if let reason = res.bypassReason {
+                NSLog("[ViewStereo] Preview Re-baselining bypassed: %@", reason)
+            }
+        }
+        renderDisplayPreview()
+    }
+
+    /// 視差量スライダー確定時にプレビュー反映＋フォルダ設定へ保存・プレビューキャッシュ無効化
+    func commitBaselineScaleAndSave() {
+        reapplyBaselineScaleToPreview()
+        guard hasLoadedImages, !isProcessing, isAligned, !stereoReconstructionMode.isDepthSynthesized else { return }
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings(silent: true)
+        if let url = leftURL,
+           let root = currentFolderRootURL(),
+           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) {
+            browserStore.adjustedItemKeys.insert(relKey)
+        }
+        invalidatePreviewCacheForCurrentItem()
     }
 
     /// 共通 1 枚 RAFT フローキャッシュを返す（未キャッシュ時は現在の物理整準済み L/R ペアから 1 回だけオンデマンド推論してキャッシュ）。
@@ -1875,6 +2023,12 @@ final class ViewStereoViewModel: ObservableObject {
         self.latestRAFTDisparityAnalysis = nil
         self.cachedColorCorrectionModel = nil
         self.cachedColorCorrectionRefShiftX = 0.0
+        self.alignedPreBaselineLeftRGB = nil
+        self.alignedPreBaselineRightRGB = nil
+        self.previewPreBaselineLeftRGB = nil
+        self.previewPreBaselineRightRGB = nil
+        self.cachedPreviewRebaselineField = nil
+        self.lastFullResBaselineScale = 1.0
         if reconstructionMode.isDepthSynthesized {
             self.cachedSynthFullLeftRGB = leftRGB
             self.cachedSynthFullRightRGB = rightRGB
@@ -2464,6 +2618,7 @@ final class ViewStereoViewModel: ObservableObject {
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
+        stereoBaselineScale = 1.0
         cardDewarpParams = CardDewarpParams()
         print("[DewarpPersist] reset(reason=loadSingleSBSImage:\(url.lastPathComponent))")
         clearRecipeUndoHistory()
@@ -2806,6 +2961,7 @@ final class ViewStereoViewModel: ObservableObject {
         isAligned = false
         windowShiftX = 0
         autoOptimalShiftX = 0
+        stereoBaselineScale = 1.0
         cardDewarpParams = CardDewarpParams()
         print("[DewarpPersist] reset(reason=loadSeparateImages:\(left.lastPathComponent))")
         clearRecipeUndoHistory()
@@ -2999,6 +3155,7 @@ final class ViewStereoViewModel: ObservableObject {
         let colorMode: StereoAutoColorMode = stereoReconstructionMode.isSingleEyeDepth ? .off : autoColorMode
         let colorEngine = effectiveAutoColorEngine
         let colorStrength = autoColorStrength
+        let baselineScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         let removeNoise = effectiveRemoveUnilateralNoise
         let preserveArch = hasPreservedArch
@@ -3024,6 +3181,7 @@ final class ViewStereoViewModel: ObservableObject {
                     colorMode: colorMode,
                     colorEngine: colorEngine,
                     colorStrength: colorStrength,
+                    baselineScale: baselineScale,
                     releaseRAFTAfterInference: releaseRAFT,
                     removeNoise: removeNoise,
                     preserveArch: preserveArch,
@@ -3097,6 +3255,7 @@ final class ViewStereoViewModel: ObservableObject {
         let colorMode: StereoAutoColorMode = stereoReconstructionMode.isSingleEyeDepth ? .off : autoColorMode
         let colorEngine = effectiveAutoColorEngine
         let colorStrength = autoColorStrength
+        let baselineScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         let removeNoise = effectiveRemoveUnilateralNoise
         let renderer = metalRenderer
@@ -3137,6 +3296,7 @@ final class ViewStereoViewModel: ObservableObject {
                 colorMode: colorMode,
                 colorEngine: colorEngine,
                 colorStrength: colorStrength,
+                baselineScale: baselineScale,
                 releaseRAFTAfterInference: releaseRAFT,
                 removeNoise: removeNoise,
                 preserveArch: crop.preservedArch,
@@ -3236,6 +3396,8 @@ final class ViewStereoViewModel: ObservableObject {
         alignedCardMask = out.warpedCardMask
         alignedPreColorLeftRGB = out.preColorWarpedL
         alignedPreColorRightRGB = out.preColorWarpedR
+        alignedPreBaselineLeftRGB = out.preBaselineWarpedL
+        alignedPreBaselineRightRGB = out.preBaselineWarpedR
         croppedWidth = out.cw
         croppedHeight = out.ch
         previewAlignedLeftRGB = out.prevWarpedL
@@ -3243,6 +3405,8 @@ final class ViewStereoViewModel: ObservableObject {
         previewAlignedCardMask = out.prevWarpedCardMask
         previewPreColorLeftRGB = out.preColorPrevL
         previewPreColorRightRGB = out.preColorPrevR
+        previewPreBaselineLeftRGB = out.preBaselinePrevL
+        previewPreBaselineRightRGB = out.preBaselinePrevR
         previewCroppedWidth = out.prevCW
         previewCroppedHeight = out.prevCH
         storeCachedRAFTFlow(out.raftFlowForColor, refWidth: out.cw, refHeight: out.ch, refWindowShiftX: out.colorCorrectionRefShiftX)
@@ -3252,6 +3416,7 @@ final class ViewStereoViewModel: ObservableObject {
         lastFullResColorMode = (preservedSingleEyeSide != nil) ? .off : autoColorMode
         lastFullResColorEngine = effectiveAutoColorEngine
         lastFullResColorStrength = autoColorStrength
+        lastFullResBaselineScale = out.appliedBaselineScale
         rectifiedPreviewLeftRGB = out.rectPrevL
         rectifiedPreviewRightRGB = out.rectPrevR
         rectifiedPreviewAlphaL = out.rectPrevAlphaL
@@ -3293,6 +3458,10 @@ final class ViewStereoViewModel: ObservableObject {
         lastFullResRemoveNoise = effectiveRemoveUnilateralNoise
         hasWindowViolationRisk = out.windowDecision.hasWindowViolationRisk
         requiresFloatingWindow = out.windowDecision.requiresFloatingWindow
+        let appliedDiv = max(0.50, out.appliedBaselineScale)
+        baseMaxDisparityPercent = out.dispRangePct / appliedDiv
+        baseNearParallaxPercent = out.nearPct / appliedDiv
+        baseFarParallaxPercent = out.farPct / appliedDiv
         maxDisparityPercent = out.dispRangePct
         nearParallaxPercent = out.nearPct
         farParallaxPercent = out.farPct
@@ -4074,6 +4243,8 @@ final class ViewStereoViewModel: ObservableObject {
         let colorMode: StereoAutoColorMode = stereoReconstructionMode.isSingleEyeDepth ? .off : autoColorMode
         let colorEngine = effectiveAutoColorEngine
         let colorStrength = autoColorStrength
+        let baselineScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
+        let cachedFlowSnapshot = cachedRAFTFlow
         let cachedColorModel = cachedColorCorrectionModel
         let cachedColorRefTx = cachedColorCorrectionRefShiftX
         let removeNoise = effectiveRemoveUnilateralNoise
@@ -4098,7 +4269,7 @@ final class ViewStereoViewModel: ObservableObject {
         }
 
         Task {
-            let output = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], [UInt8], [UInt8], [UInt8]?, Int, Int, Int, Int, Bool, Bool, Double, Double, Double, NSImage?)? in
+            let output = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], [UInt8], [UInt8], [UInt8], [UInt8], [UInt8]?, Int, Int, Int, Int, Bool, Bool, Double, Double, Double, NSImage?)? in
                 let shiftL = HomographyGeometry.translation(dx: -0.5 * tx, dy: 0) * rectRes.homographyLeftPixel
                 let shiftR = HomographyGeometry.translation(dx: +0.5 * tx, dy: 0) * rectRes.homographyRightPixel
                 let corners = [SIMD2(0.0, 0.0), SIMD2(Double(w), 0.0), SIMD2(Double(w), Double(h)), SIMD2(0.0, Double(h))]
@@ -4257,6 +4428,26 @@ final class ViewStereoViewModel: ObservableObject {
                     warpedPR = cleaned.right
                 }
 
+                let preBaselinePL = warpedPL
+                let preBaselinePR = warpedPR
+                if abs(baselineScale - 1.0) >= 1e-4, let cachedFlow = cachedFlowSnapshot {
+                    let reb = StudioRAFTRebaseliner.rebaseline(
+                        leftRGB: preBaselinePL,
+                        rightRGB: preBaselinePR,
+                        width: prevCW,
+                        height: prevCH,
+                        flow: cachedFlow.flow,
+                        scale: baselineScale,
+                        isSwapped: swapped,
+                        shiftDeltaX: tx - cachedFlow.refWindowShiftX,
+                        cardMask: prevCardMask
+                    )
+                    if !reb.wasBypassed {
+                        warpedPL = reb.leftRGB
+                        warpedPR = reb.rightRGB
+                    }
+                }
+
                 if preserveArch && prevCardMask == nil {
                     let archParams = StereoCardSegmenter.shared.currentArchParams
                     StereoCardSegmenter.applyArchMaskPair(&warpedPL, &warpedPR, width: prevCW, height: prevCH, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
@@ -4315,15 +4506,17 @@ final class ViewStereoViewModel: ObservableObject {
                     cardConfig: cardCfg, mountContext: mountCtx, mountHint: mountHint,
                     cardAlphaMask: tMask
                 )
-                return (warpedPL, warpedPR, preColorPL, preColorPR, prevCardMask, prevCW, prevCH, fullCW, fullCH, erg.hasWindowViolationRisk, erg.requiresFloatingWindow, erg.dispRangePct, erg.nearPct, erg.farPct, previewImg)
+                return (warpedPL, warpedPR, preColorPL, preColorPR, preBaselinePL, preBaselinePR, prevCardMask, prevCW, prevCH, fullCW, fullCH, erg.hasWindowViolationRisk, erg.requiresFloatingWindow, erg.dispRangePct, erg.nearPct, erg.farPct, previewImg)
             }.value
 
             isPreviewWarping = false
-            if let (warpedPL, warpedPR, preColorPL, preColorPR, prevCardMask, prevCW, prevCH, fullCW, fullCH, wvRisk, fwReq, dispPct, nearPct, farPct, previewImg) = output {
+            if let (warpedPL, warpedPR, preColorPL, preColorPR, preBaselinePL, preBaselinePR, prevCardMask, prevCW, prevCH, fullCW, fullCH, wvRisk, fwReq, dispPct, nearPct, farPct, previewImg) = output {
                 previewAlignedLeftRGB = warpedPL
                 previewAlignedRightRGB = warpedPR
                 previewPreColorLeftRGB = preColorPL
                 previewPreColorRightRGB = preColorPR
+                previewPreBaselineLeftRGB = preBaselinePL
+                previewPreBaselineRightRGB = preBaselinePR
                 previewAlignedCardMask = prevCardMask
                 previewCroppedWidth = prevCW
                 previewCroppedHeight = prevCH
@@ -4332,9 +4525,10 @@ final class ViewStereoViewModel: ObservableObject {
                 if !refreshRAFTDisparityMetricsIfAvailable(), !samples.isEmpty {
                     hasWindowViolationRisk = wvRisk
                     requiresFloatingWindow = fwReq
-                    maxDisparityPercent = dispPct
-                    nearParallaxPercent = nearPct
-                    farParallaxPercent = farPct
+                    baseMaxDisparityPercent = dispPct
+                    baseNearParallaxPercent = nearPct
+                    baseFarParallaxPercent = farPct
+                    applyDisplayedParallaxMetricsFromBase()
                 }
                 if let previewImg {
                     displayImage = previewImg
@@ -4438,6 +4632,8 @@ final class ViewStereoViewModel: ObservableObject {
             )
             previewAlignedLeftRGB = applied.left
             previewAlignedRightRGB = applied.right
+            previewPreBaselineLeftRGB = applied.left
+            previewPreBaselineRightRGB = applied.right
         } else {
             let fb = StereoRAFTColorMatcher.applyHistogramFallback(
                 leftRGB: preL,
@@ -4449,8 +4645,14 @@ final class ViewStereoViewModel: ObservableObject {
             )
             previewAlignedLeftRGB = fb.left
             previewAlignedRightRGB = fb.right
+            previewPreBaselineLeftRGB = fb.left
+            previewPreBaselineRightRGB = fb.right
         }
-        renderDisplayPreview()
+        if abs(stereoBaselineScale - 1.0) >= 1e-4 {
+            reapplyBaselineScaleToPreview()
+        } else {
+            renderDisplayPreview()
+        }
     }
 
     /// 基準眼モード切替（Off / Symmetric / Left / Right）時にキャッシュ済み RAFT フローから再推論なしで即時再フィット（~15ms）
@@ -4546,6 +4748,7 @@ final class ViewStereoViewModel: ObservableObject {
         let effectiveColorMode: StereoAutoColorMode = stereoReconstructionMode.isSingleEyeDepth ? .off : autoColorMode
         let colorEngine = effectiveAutoColorEngine
         let colorStrength = autoColorStrength
+        let baselineScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
 
         if isLoadedFromPreviewCache, let url = leftURL, let renderer = metalRenderer {
@@ -4578,6 +4781,7 @@ final class ViewStereoViewModel: ObservableObject {
                     colorMode: colorMode,
                     colorEngine: colorEngine,
                     colorStrength: colorStrength,
+                    baselineScale: baselineScale,
                     releaseRAFTAfterInference: releaseRAFT,
                     removeNoise: removeNoise,
                     preserveArch: loaded.preservedArch,
@@ -4618,6 +4822,8 @@ final class ViewStereoViewModel: ObservableObject {
                 alignedCardMask = hydrated.out.warpedCardMask
                 alignedPreColorLeftRGB = hydrated.out.preColorWarpedL
                 alignedPreColorRightRGB = hydrated.out.preColorWarpedR
+                alignedPreBaselineLeftRGB = hydrated.out.preBaselineWarpedL
+                alignedPreBaselineRightRGB = hydrated.out.preBaselineWarpedR
                 croppedWidth = hydrated.out.cw
                 croppedHeight = hydrated.out.ch
                 previewAlignedLeftRGB = hydrated.out.prevWarpedL
@@ -4625,6 +4831,8 @@ final class ViewStereoViewModel: ObservableObject {
                 previewAlignedCardMask = hydrated.out.prevWarpedCardMask
                 previewPreColorLeftRGB = hydrated.out.preColorPrevL
                 previewPreColorRightRGB = hydrated.out.preColorPrevR
+                previewPreBaselineLeftRGB = hydrated.out.preBaselinePrevL
+                previewPreBaselineRightRGB = hydrated.out.preBaselinePrevR
                 previewCroppedWidth = hydrated.out.prevCW
                 previewCroppedHeight = hydrated.out.prevCH
                 storeCachedRAFTFlow(hydrated.out.raftFlowForColor, refWidth: hydrated.out.cw, refHeight: hydrated.out.ch, refWindowShiftX: hydrated.out.colorCorrectionRefShiftX)
@@ -4634,6 +4842,7 @@ final class ViewStereoViewModel: ObservableObject {
                 lastFullResColorMode = colorMode
                 lastFullResColorEngine = colorEngine
                 lastFullResColorStrength = colorStrength
+                lastFullResBaselineScale = hydrated.out.appliedBaselineScale
                 rectifiedPreviewLeftRGB = hydrated.out.rectPrevL
                 rectifiedPreviewRightRGB = hydrated.out.rectPrevR
                 rectifiedPreviewAlphaL = hydrated.out.rectPrevAlphaL
@@ -4700,9 +4909,12 @@ final class ViewStereoViewModel: ObservableObject {
                 || lastFullResColorEngine != colorEngine
                 || abs(lastFullResColorStrength - colorStrength) > 1e-4
         }()
+        let needsBaselineSync: Bool = (!stereoReconstructionMode.isDepthSynthesized)
+            && (abs(lastFullResBaselineScale - baselineScale) > 1e-4)
         if abs(windowShiftX - lastFullResShiftX) <= 1e-4,
            lastFullResRemoveNoise == removeNoise,
            !needsColorSync,
+           !needsBaselineSync,
            alignedLeftRGB != nil,
            alignedRightRGB != nil {
             return true
@@ -4749,13 +4961,13 @@ final class ViewStereoViewModel: ObservableObject {
             return true
         }
 
-        // ジオメトリ再ワープ不要で色補正のオンデマンド Estimate / Apply のみ必要な経路
-        // （プレビューキャッシュ直後・Strength 変更・基準眼切替後の直接書き出し等）
+        // ジオメトリ再ワープ不要で色補正・Re-baselining のオンデマンド Estimate / Apply のみ必要な経路
+        // （プレビューキャッシュ直後・Strength / 基準眼 / 視差量スライダー変更後の直接書き出し等）
         if abs(windowShiftX - lastFullResShiftX) <= 1e-4,
            lastFullResRemoveNoise == removeNoise,
-           needsColorSync,
-           let baseL = alignedPreColorLeftRGB ?? alignedLeftRGB,
-           let baseR = alignedPreColorRightRGB ?? alignedRightRGB,
+           (needsColorSync || needsBaselineSync),
+           let baseL = alignedPreColorLeftRGB ?? alignedPreBaselineLeftRGB ?? alignedLeftRGB,
+           let baseR = alignedPreColorRightRGB ?? alignedPreBaselineRightRGB ?? alignedRightRGB,
            croppedWidth > 0, croppedHeight > 0 {
             let cw = croppedWidth
             let ch = croppedHeight
@@ -4764,88 +4976,133 @@ final class ViewStereoViewModel: ObservableObject {
             let existingModel = cachedColorCorrectionModel
             let refTx = cachedColorCorrectionRefShiftX
             let curTx = windowShiftX
-            let colorRes = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], StudioRAFTFlowResult?, StereoColorCorrectionModel?, Double) in
-                guard colorMode != .off else {
-                    return (baseL, baseR, existingFlow, existingModel, refTx)
-                }
-                if colorEngine == .raftSpatial {
-                    if let model = existingModel, model.mode == colorMode {
-                        let dtx = curTx - refTx
-                        let denomW = Double(max(1, cw))
-                        let applied = StereoRAFTColorMatcher.apply(
-                            model: model,
-                            leftRGB: baseL,
-                            rightRGB: baseR,
-                            width: cw,
-                            height: ch,
-                            strength: colorStrength,
-                            shiftOffsetNormLeft: -0.5 * dtx / denomW,
-                            shiftOffsetNormRight: +0.5 * dtx / denomW
-                        )
-                        return (applied.left, applied.right, existingFlow, model, refTx)
+            let swapped = isSwapped
+            let preBaseLForOnlyBaseline = alignedPreBaselineLeftRGB ?? alignedLeftRGB ?? baseL
+            let preBaseRForOnlyBaseline = alignedPreBaselineRightRGB ?? alignedRightRGB ?? baseR
+
+            if needsColorSync {
+                let colorRes = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], StudioRAFTFlowResult?, StereoColorCorrectionModel?, Double) in
+                    guard colorMode != .off else {
+                        return (baseL, baseR, existingFlow, existingModel, refTx)
                     }
-                    if let flow = existingFlow {
-                        if case .estimated(let model) = StereoRAFTColorMatcher.estimate(
-                            leftRGB: baseL,
-                            rightRGB: baseR,
-                            width: cw,
-                            height: ch,
-                            mode: colorMode,
-                            flow: flow,
-                            cardMask: mask
-                        ) {
+                    if colorEngine == .raftSpatial {
+                        if let model = existingModel, model.mode == colorMode {
+                            let dtx = curTx - refTx
+                            let denomW = Double(max(1, cw))
                             let applied = StereoRAFTColorMatcher.apply(
                                 model: model,
                                 leftRGB: baseL,
                                 rightRGB: baseR,
                                 width: cw,
                                 height: ch,
-                                strength: colorStrength
+                                strength: colorStrength,
+                                shiftOffsetNormLeft: -0.5 * dtx / denomW,
+                                shiftOffsetNormRight: +0.5 * dtx / denomW
                             )
-                            return (applied.left, applied.right, flow, model, curTx)
+                            return (applied.left, applied.right, existingFlow, model, refTx)
                         }
-                    }
-                    let outcome = StereoRAFTColorMatcher.estimateWithFlowAndApply(
-                        leftRGB: baseL,
-                        rightRGB: baseR,
-                        width: cw,
-                        height: ch,
-                        mode: colorMode,
-                        engine: .raftSpatial,
-                        strength: colorStrength,
-                        cardMask: mask,
-                        flowOptions: StudioRAFTFlowOptions(
-                            iterations: 12,
-                            computeUnits: .all,
-                            bidirectional: true,
-                            releaseAfterInference: releaseRAFT
+                        if let flow = existingFlow {
+                            if case .estimated(let model) = StereoRAFTColorMatcher.estimate(
+                                leftRGB: baseL,
+                                rightRGB: baseR,
+                                width: cw,
+                                height: ch,
+                                mode: colorMode,
+                                flow: flow,
+                                cardMask: mask
+                            ) {
+                                let applied = StereoRAFTColorMatcher.apply(
+                                    model: model,
+                                    leftRGB: baseL,
+                                    rightRGB: baseR,
+                                    width: cw,
+                                    height: ch,
+                                    strength: colorStrength
+                                )
+                                return (applied.left, applied.right, flow, model, curTx)
+                            }
+                        }
+                        let outcome = StereoRAFTColorMatcher.estimateWithFlowAndApply(
+                            leftRGB: baseL,
+                            rightRGB: baseR,
+                            width: cw,
+                            height: ch,
+                            mode: colorMode,
+                            engine: .raftSpatial,
+                            strength: colorStrength,
+                            cardMask: mask,
+                            flowOptions: StudioRAFTFlowOptions(
+                                iterations: 12,
+                                computeUnits: .all,
+                                bidirectional: true,
+                                releaseAfterInference: releaseRAFT
+                            )
                         )
-                    )
-                    return (outcome.left, outcome.right, outcome.flow, outcome.model, curTx)
-                } else {
-                    let fb = StereoRAFTColorMatcher.applyHistogramFallback(
-                        leftRGB: baseL,
-                        rightRGB: baseR,
-                        width: cw,
-                        height: ch,
-                        mode: colorMode,
-                        strength: colorStrength
-                    )
-                    return (fb.left, fb.right, existingFlow, existingModel, refTx)
+                        return (outcome.left, outcome.right, outcome.flow, outcome.model, curTx)
+                    } else {
+                        let fb = StereoRAFTColorMatcher.applyHistogramFallback(
+                            leftRGB: baseL,
+                            rightRGB: baseR,
+                            width: cw,
+                            height: ch,
+                            mode: colorMode,
+                            strength: colorStrength
+                        )
+                        return (fb.left, fb.right, existingFlow, existingModel, refTx)
+                    }
+                }.value
+                if alignedPreColorLeftRGB == nil {
+                    alignedPreColorLeftRGB = baseL
+                    alignedPreColorRightRGB = baseR
                 }
-            }.value
-            if alignedPreColorLeftRGB == nil {
-                alignedPreColorLeftRGB = baseL
-                alignedPreColorRightRGB = baseR
+                alignedPreBaselineLeftRGB = colorRes.0
+                alignedPreBaselineRightRGB = colorRes.1
+                alignedLeftRGB = colorRes.0
+                alignedRightRGB = colorRes.1
+                storeCachedRAFTFlow(colorRes.2, refWidth: cw, refHeight: ch, refWindowShiftX: colorRes.4)
+                cachedColorCorrectionModel = colorRes.3
+                cachedColorCorrectionRefShiftX = colorRes.4
+                lastFullResColorMode = colorMode
+                lastFullResColorEngine = colorEngine
+                lastFullResColorStrength = colorStrength
+                lastFullResBaselineScale = 1.0
+            } else if alignedPreBaselineLeftRGB == nil {
+                alignedPreBaselineLeftRGB = preBaseLForOnlyBaseline
+                alignedPreBaselineRightRGB = preBaseRForOnlyBaseline
             }
-            alignedLeftRGB = colorRes.0
-            alignedRightRGB = colorRes.1
-            storeCachedRAFTFlow(colorRes.2, refWidth: cw, refHeight: ch, refWindowShiftX: colorRes.4)
-            cachedColorCorrectionModel = colorRes.3
-            cachedColorCorrectionRefShiftX = colorRes.4
-            lastFullResColorMode = colorMode
-            lastFullResColorEngine = colorEngine
-            lastFullResColorStrength = colorStrength
+
+            let srcBaseL = alignedPreBaselineLeftRGB ?? alignedLeftRGB ?? baseL
+            let srcBaseR = alignedPreBaselineRightRGB ?? alignedRightRGB ?? baseR
+            if abs(baselineScale - 1.0) < 1e-4 {
+                alignedLeftRGB = srcBaseL
+                alignedRightRGB = srcBaseR
+                lastFullResBaselineScale = 1.0
+            } else {
+                let cachedFlow = await resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                if let flow = cachedFlow?.flow {
+                    let flowDeltaTx = curTx - (cachedFlow?.refWindowShiftX ?? curTx)
+                    let reb = await Task.detached(priority: .userInitiated) {
+                        StudioRAFTRebaseliner.rebaseline(
+                            leftRGB: srcBaseL,
+                            rightRGB: srcBaseR,
+                            width: cw,
+                            height: ch,
+                            flow: flow,
+                            scale: baselineScale,
+                            isSwapped: swapped,
+                            shiftDeltaX: flowDeltaTx,
+                            cardMask: mask
+                        )
+                    }.value
+                    alignedLeftRGB = reb.leftRGB
+                    alignedRightRGB = reb.rightRGB
+                    lastFullResBaselineScale = reb.appliedScale
+                } else {
+                    alignedLeftRGB = srcBaseL
+                    alignedRightRGB = srcBaseR
+                    lastFullResBaselineScale = 1.0
+                }
+            }
             return true
         }
 
@@ -4866,8 +5123,9 @@ final class ViewStereoViewModel: ObservableObject {
         let existingModel = cachedColorCorrectionModel
         let existingFlow = cachedRAFTFlowForColor
         let existingRefTx = cachedColorCorrectionRefShiftX
+        let swappedForFull = isSwapped
 
-        let res = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], [UInt8], [UInt8], [UInt8]?, Int, Int, StudioRAFTFlowResult?, StereoColorCorrectionModel?, Double)? in
+        let res = await Task.detached(priority: .userInitiated) { () -> ([UInt8], [UInt8], [UInt8], [UInt8], [UInt8], [UInt8], [UInt8]?, Int, Int, StudioRAFTFlowResult?, StereoColorCorrectionModel?, Double, Double)? in
             let shiftL = HomographyGeometry.translation(dx: -0.5 * tx, dy: 0) * rectRes.homographyLeftPixel
             let shiftR = HomographyGeometry.translation(dx: +0.5 * tx, dy: 0) * rectRes.homographyRightPixel
             let corners = [SIMD2(0.0, 0.0), SIMD2(Double(w), 0.0), SIMD2(Double(w), Double(h)), SIMD2(0.0, Double(h))]
@@ -4998,18 +5256,48 @@ final class ViewStereoViewModel: ObservableObject {
                 warpedL = cleaned.left
                 warpedR = cleaned.right
             }
+            let preBaselineL = warpedL
+            let preBaselineR = warpedR
+            var appliedBaseScale = 1.0
+            if abs(baselineScale - 1.0) >= 1e-4 {
+                if outFlow == nil, let dir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() {
+                    ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+                    if let estFlow = try? StudioRAFTFlowEngine.shared.estimateFlow(
+                        leftRGB: preColorL, rightRGB: preColorR, width: cw, height: ch,
+                        modelsDirectory: dir,
+                        options: StudioRAFTFlowOptions(iterations: 12, computeUnits: .all, bidirectional: true, releaseAfterInference: releaseRAFT)
+                    ) {
+                        outFlow = estFlow
+                        outRefTx = tx
+                    }
+                }
+                if let flow = outFlow {
+                    let reb = StudioRAFTRebaseliner.rebaseline(
+                        leftRGB: preBaselineL, rightRGB: preBaselineR, width: cw, height: ch,
+                        flow: flow, scale: baselineScale, isSwapped: swappedForFull,
+                        shiftDeltaX: tx - outRefTx, cardMask: syncedMask
+                    )
+                    if !reb.wasBypassed {
+                        warpedL = reb.leftRGB
+                        warpedR = reb.rightRGB
+                        appliedBaseScale = reb.appliedScale
+                    }
+                }
+            }
             if preserveArch && syncedMask == nil {
                 let archParams = StereoCardSegmenter.shared.currentArchParams
                 StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
             }
-            return (warpedL, warpedR, preColorL, preColorR, syncedMask, cw, ch, outFlow, outModel, outRefTx)
+            return (warpedL, warpedR, preColorL, preColorR, preBaselineL, preBaselineR, syncedMask, cw, ch, outFlow, outModel, outRefTx, appliedBaseScale)
         }.value
 
-        guard let (warpedL, warpedR, preColorL, preColorR, syncedMask, cw, ch, outFlow, outModel, outRefTx) = res else { return false }
+        guard let (warpedL, warpedR, preColorL, preColorR, preBaselineL, preBaselineR, syncedMask, cw, ch, outFlow, outModel, outRefTx, appliedBaseScale) = res else { return false }
         alignedLeftRGB = warpedL
         alignedRightRGB = warpedR
         alignedPreColorLeftRGB = preColorL
         alignedPreColorRightRGB = preColorR
+        alignedPreBaselineLeftRGB = preBaselineL
+        alignedPreBaselineRightRGB = preBaselineR
         alignedCardMask = syncedMask
         croppedWidth = cw
         croppedHeight = ch
@@ -5021,6 +5309,7 @@ final class ViewStereoViewModel: ObservableObject {
         lastFullResColorMode = colorMode
         lastFullResColorEngine = colorEngine
         lastFullResColorStrength = colorStrength
+        lastFullResBaselineScale = appliedBaseScale
         return true
     }
 
@@ -5448,6 +5737,7 @@ final class ViewStereoViewModel: ObservableObject {
             isSwapped: isSwapped,
             isNegativeInverted: isNegativeInverted,
             windowShiftX: windowShiftX,
+            stereoBaselineScale: abs(stereoBaselineScale - 1.0) > 1e-4 ? stereoBaselineScale : nil,
             maskGuideOverride: currentMaskGuideOverride,
             cardDewarpParams: {
                 guard !cardDewarpParams.isIdentity else { return nil }
@@ -5579,6 +5869,7 @@ final class ViewStereoViewModel: ObservableObject {
         isSwapped = snap.isSwapped
         isNegativeInverted = snap.isNegativeInverted ?? false
         windowShiftX = snap.windowShiftX
+        stereoBaselineScale = snap.resolvedStereoBaselineScale
         currentMaskGuideOverride = snap.maskGuideOverride
         cardDewarpParams = (snap.cardDewarpParams?.isIdentity == false) ? snap.cardDewarpParams! : CardDewarpParams()
 
@@ -5748,6 +6039,7 @@ final class ViewStereoViewModel: ObservableObject {
         pendingRestoredWindowShiftX = s.windowShiftX
         pendingRestoredIsSwapped = s.isSwapped
         pendingRestoredMaskGuideOverride = s.maskGuideOverride
+        stereoBaselineScale = s.resolvedStereoBaselineScale
         activeArchivalMetadataOverride = s.archivalMetadataOverride
         let cachedAI = archivalLLMMap[key]
         let rawTr = s.archivalTranslationJa ?? cachedAI?.translatedTextJa ?? ""
@@ -7657,6 +7949,7 @@ final class ViewStereoViewModel: ObservableObject {
             colorMode: autoColorMode,
             colorEngine: effectiveAutoColorEngine,
             colorStrength: autoColorStrength,
+            baselineScale: stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale,
             removeNoise: workspaceDefaultRemoveUnilateralNoise,
             frameStyle: frameStyle,
             exportLayout: exportLayout,

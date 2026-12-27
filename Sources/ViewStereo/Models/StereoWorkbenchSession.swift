@@ -729,7 +729,8 @@ final class StereoWorkbenchSession: ObservableObject {
             removeNoise: vm.effectiveRemoveUnilateralNoise,
             reconstructionKey: vm.stereoReconstructionMode.storageKey,
             maskGuideOverride: effectiveMaskOverride,
-            cardDewarpParams: persistedDewarp
+            cardDewarpParams: persistedDewarp,
+            baselineScale: vm.stereoBaselineScale
         )
 
         // 3. 現在アクティブな画像であれば、フル解像度マスクとアライメント・アナグリフをメインウィンドウに即時適用
@@ -796,6 +797,7 @@ final class StereoWorkbenchSession: ObservableObject {
             colorMode: vm.autoColorMode,
             colorEngine: vm.effectiveAutoColorEngine,
             colorStrength: vm.autoColorStrength,
+            baselineScale: vm.stereoBaselineScale,
             removeNoise: vm.effectiveRemoveUnilateralNoise,
             isSingleEyeDepth: vm.stereoReconstructionMode.isSingleEyeDepth,
             renderer: vm.metalRenderer,

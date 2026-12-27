@@ -2308,6 +2308,55 @@ struct ContentView: View {
                     } : nil
                 )
                 .padding(.top, 4)
+
+                if !vm.stereoReconstructionMode.isDepthSynthesized {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Stereo Depth Scale")
+                                .appSystemFont(size: 10.5, weight: .semibold)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(Int((vm.stereoBaselineScale * 100.0).rounded()))%")
+                                .appSystemFont(size: 10.5, weight: .medium, design: .monospaced)
+                                .foregroundColor(abs(vm.stereoBaselineScale - 1.0) > 0.005 ? .brightAmber : .primary)
+                            Button {
+                                vm.pushRecipeUndoSnapshot(actionName: String(localized: "Stereo Depth Scale"))
+                                vm.stereoBaselineScale = 1.0
+                                vm.commitBaselineScaleAndSave()
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundColor(abs(vm.stereoBaselineScale - 1.0) > 0.005 ? .brightAmber : .secondary.opacity(0.4))
+                            .disabled(!vm.isAligned || vm.isProcessing || abs(vm.stereoBaselineScale - 1.0) <= 0.005)
+                            .help(String(localized: "Reset stereo depth scale to 100%"))
+                        }
+
+                        Slider(
+                            value: $vm.stereoBaselineScale,
+                            in: 0.50...1.50,
+                            step: 0.05,
+                            onEditingChanged: { editing in
+                                if editing {
+                                    vm.beginRecipeSliderUndo(actionName: String(localized: "Stereo Depth Scale"))
+                                } else {
+                                    vm.endRecipeSliderUndo()
+                                    vm.commitBaselineScaleAndSave()
+                                }
+                            }
+                        )
+                        .controlSize(.small)
+                        .tint(.brightAmber)
+                        .padding(.trailing, 4)
+                        .disabled(!vm.isAligned || vm.isProcessing)
+                        .onChange(of: vm.stereoBaselineScale) { _, _ in
+                            vm.reapplyBaselineScaleToPreview()
+                        }
+                    }
+                    .padding(.top, 4)
+                    .help(String(localized: "Stereo Depth Scale Help"))
+                }
             }
         }
         .opacity(vm.isAligned ? 1.0 : 0.65)
@@ -3195,6 +3244,7 @@ struct ContentView: View {
                             )
                             .controlSize(.small)
                             .tint(.brightPink)
+                            .padding(.trailing, 4)
                             .onChange(of: vm.autoColorStrength) { _, _ in
                                 vm.reapplyColorStrengthToPreview()
                             }

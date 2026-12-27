@@ -36,6 +36,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
         let colorMode: StereoAutoColorMode
         let colorEngine: StereoAutoColorEngine
         let colorStrength: Double
+        let baselineScale: Double
         let removeNoise: Bool
         let isSingleEyeDepth: Bool
         let renderer: MetalWarpRenderer?
@@ -143,6 +144,7 @@ final class StereoWorkbenchSaveQueue: ObservableObject {
                 colorMode: job.colorMode,
                 colorEngine: job.colorEngine,
                 colorStrength: job.colorStrength,
+                baselineScale: job.baselineScale,
                 releaseRAFTAfterInference: ViewStereoSettings.shared.releaseAIModelsAfterGeneration,
                 removeNoise: job.removeNoise,
                 preserveArch: crop.preservedArch,
