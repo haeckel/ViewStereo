@@ -407,4 +407,282 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
         vm.leftURL = tempWorkspaceDir.appendingPathComponent("1s28369u.tif")
         XCTAssertTrue(vm.hasCardMountForOCR)
     }
+
+    // MARK: - Track 1: IPTC/EXIF Export Metadata Resolution & Real-File Round-Trip Tests
+
+    func testExportArchivalMetadataResolutionPriorityAndToggle() {
+        let manualMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Manual Confirmed Title",
+            titleJa: "手動確定タイトル",
+            locationOriginal: "Kyoto, Japan",
+            countryISO: "JP"
+        )
+        let aiMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "AI Cached Title",
+            titleJa: "AI 自動キャッシュタイトル",
+            locationOriginal: "Osaka, Japan",
+            countryISO: "JP"
+        )
+        let aiRecord = ArchivalLLMCacheRecord(
+            metadata: aiMeta,
+            rawSourceHash: "h1",
+            strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+            extractedAt: Date()
+        )
+
+        // 1. 最優先: items/ 手動確定 > auto/ AIキャッシュ > nil
+        let resolvedManual = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: true,
+            manualOverride: manualMeta,
+            cachedRecord: aiRecord
+        )
+        XCTAssertEqual(resolvedManual?.titleOriginal, "Manual Confirmed Title")
+
+        // 2. 次点: 手動確定なしなら auto/ AIキャッシュを採用
+        let resolvedAI = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: true,
+            manualOverride: nil,
+            cachedRecord: aiRecord
+        )
+        XCTAssertEqual(resolvedAI?.titleOriginal, "AI Cached Title")
+
+        // 3. どちらもない場合は nil
+        let resolvedNil = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: true,
+            manualOverride: nil,
+            cachedRecord: nil
+        )
+        XCTAssertNil(resolvedNil)
+
+        // 4. トグル OFF (embedEnabled == false) 時は常に nil
+        let resolvedDisabled = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: false,
+            manualOverride: manualMeta,
+            cachedRecord: aiRecord
+        )
+        XCTAssertNil(resolvedDisabled)
+    }
+
+    func testManualCardCaptionIsPreservedAndNeverOverwrittenByTitleJa() {
+        var cardCfg = StereoCardMountConfig()
+        cardCfg.topCenterText = "42"
+        cardCfg.bottomCaption = "Manual Archival Caption 1904"
+        cardCfg.leftMarginText = "Manual Credit Left"
+
+        let aiMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Kiyomizu Temple, Kyoto, Japan",
+            titleJa: "2B誤訳ドラフトタイトル",
+            captionSummaryJa: "要約文。",
+            locationOriginal: "Kyoto, Japan",
+            countryISO: "jp",
+            dateRange: .init(startYear: 1904, endYear: nil, circa: false, basis: "copyright"),
+            publisher: .init(name: "Underwood & Underwood", offices: [], patentOrCopyright: nil),
+            subjects: ["京都", " ", "!", "Kyoto", "kyoto", "清水寺"]
+        )
+
+        let baseProps: [CFString: Any] = [
+            kCGImagePropertyIPTCDictionary: [
+                kCGImagePropertyIPTCKeywords: ["ExistingTag", "Kyoto"]
+            ]
+        ]
+        let props = StereoImageIO.buildImageMetadataProperties(
+            baseProps: baseProps,
+            cardConfig: cardCfg,
+            archivalMetadata: aiMeta
+        )
+
+        let iptc = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any]
+        // 手動キャプションが titleJa 等で上書きされず完全保護されること
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCCaptionAbstract] as? String, "[42] Manual Archival Caption 1904")
+        // ObjectName は原文 titleOriginal が入り、titleJa で上書きされないこと
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
+        // 手動クレジットが優先されること
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCCredit] as? String, "Manual Credit Left")
+        // CountryISO は大文字 2 文字へ正規化されること
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String, "JP")
+        // 既存キーワード＋subjects がノイズ除外＆大文字小文字重複排除でマージされること
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCKeywords] as? [String], ["ExistingTag", "Kyoto", "京都", "清水寺"])
+        // 確定年は YYYY0101 で記録されること
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCDateCreated] as? String, "19040101")
+    }
+
+    func testBatchArchivalMetadataResolutionIsIsolatedPerItem() {
+        let metaA = VersoArchivalMetadata(schemaVersion: 1, titleOriginal: "Card A Confirmed", countryISO: "US")
+        let metaB = VersoArchivalMetadata(schemaVersion: 1, titleOriginal: "Card B Cached", countryISO: "JP")
+
+        let settingsA = makeSampleFolderItemSettings(caption: "A", override: metaA)
+        let folderSettings: [String: FolderItemSettings] = ["card_A.tif": settingsA]
+        let archivalLLM: [String: ArchivalLLMCacheRecord] = [
+            "card_A.tif": ArchivalLLMCacheRecord(
+                metadata: VersoArchivalMetadata(schemaVersion: 1, titleOriginal: "Card A Old AI"),
+                rawSourceHash: "ha",
+                strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+                extractedAt: Date()
+            ),
+            "card_B.tif": ArchivalLLMCacheRecord(
+                metadata: metaB,
+                rawSourceHash: "hb",
+                strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+                extractedAt: Date()
+            )
+        ]
+
+        let resolvedA = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            relKey: "card_A.tif",
+            embedEnabled: true,
+            folderSettings: folderSettings,
+            archivalLLM: archivalLLM
+        )
+        let resolvedB = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            relKey: "card_B.tif",
+            embedEnabled: true,
+            folderSettings: folderSettings,
+            archivalLLM: archivalLLM
+        )
+        let resolvedC = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            relKey: "card_C.tif",
+            embedEnabled: true,
+            folderSettings: folderSettings,
+            archivalLLM: archivalLLM
+        )
+
+        XCTAssertEqual(resolvedA?.titleOriginal, "Card A Confirmed")
+        XCTAssertEqual(resolvedB?.titleOriginal, "Card B Cached")
+        XCTAssertNil(resolvedC)
+    }
+
+    func testRealFileRoundTripExportForJPEGAndPNGAndMPOAndCircaGuard() throws {
+        let w = 32, h = 24
+        var rgbL = [UInt8](repeating: 0, count: w * h * 3)
+        var rgbR = [UInt8](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            rgbL[i * 3] = 180; rgbL[i * 3 + 1] = 140; rgbL[i * 3 + 2] = 110
+            rgbR[i * 3] = 175; rgbR[i * 3 + 1] = 138; rgbR[i * 3 + 2] = 108
+        }
+
+        let exactYearMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Kiyomizu Temple, Kyoto, Japan",
+            titleJa: "京都・清水寺",
+            captionSummaryJa: "1904年の清水寺の風景。",
+            locationOriginal: "Kyoto, Japan",
+            countryISO: "JP",
+            dateRange: .init(startYear: 1904, endYear: nil, circa: false, basis: "Copyright 1904"),
+            publisher: .init(name: "Underwood & Underwood", offices: ["New York"], patentOrCopyright: nil),
+            subjects: ["京都", "清水寺"]
+        )
+
+        let circaYearMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Galveston Flood, Commissary Dept.",
+            titleJa: "ガルベストン洪水",
+            captionSummaryJa: "1900年頃の災害記録。",
+            locationOriginal: "Galveston, Texas",
+            countryISO: "US",
+            dateRange: .init(startYear: 1900, endYear: nil, circa: true, basis: "estimated"),
+            publisher: .init(name: "Universal Photo Art Co.", offices: [], patentOrCopyright: nil),
+            subjects: ["Galveston", "Flood"]
+        )
+
+        // 1. JPEG (確定年あり): 全 IPTC フィールドと DateCreated (19040101) が読み戻せること
+        let jpgExactURL = tempWorkspaceDir.appendingPathComponent("roundtrip_exact.jpg")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: rgbL, right: rgbR, width: w, height: h,
+            style: .off, layout: .sbs, imageFormat: .jpeg, isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: exactYearMeta,
+            to: jpgExactURL
+        ))
+        let jpgSrc = try XCTUnwrap(CGImageSourceCreateWithURL(jpgExactURL as CFURL, nil))
+        let jpgProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(jpgSrc, 0, nil) as? [CFString: Any])
+        let jpgIPTC = try XCTUnwrap(jpgProps[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCCredit] as? String, "Underwood & Underwood")
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCSubLocation] as? String, "Kyoto, Japan")
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String, "JP")
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCKeywords] as? [String], ["京都", "清水寺"])
+        XCTAssertEqual(jpgIPTC[kCGImagePropertyIPTCDateCreated] as? String, "19040101")
+        XCTAssertTrue((jpgIPTC[kCGImagePropertyIPTCCaptionAbstract] as? String)?.contains("Kiyomizu Temple, Kyoto, Japan") == true)
+
+        // 2. JPEG (circa == true): DateCreated は記録されず、CaptionAbstract に "c. 1900" が入ること
+        let jpgCircaURL = tempWorkspaceDir.appendingPathComponent("roundtrip_circa.jpg")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: rgbL, right: rgbR, width: w, height: h,
+            style: .off, layout: .twoD, imageFormat: .jpeg, isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: circaYearMeta,
+            to: jpgCircaURL
+        ))
+        let circaSrc = try XCTUnwrap(CGImageSourceCreateWithURL(jpgCircaURL as CFURL, nil))
+        let circaProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(circaSrc, 0, nil) as? [CFString: Any])
+        let circaIPTC = try XCTUnwrap(circaProps[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        XCTAssertNil(circaIPTC[kCGImagePropertyIPTCDateCreated])
+        XCTAssertEqual(circaIPTC[kCGImagePropertyIPTCObjectName] as? String, "Galveston Flood, Commissary Dept.")
+        XCTAssertTrue((circaIPTC[kCGImagePropertyIPTCCaptionAbstract] as? String)?.contains("c. 1900") == true)
+
+        // 3. MPO (2フレーム): 代表左フレーム (index 0) に IPTC が保持され、2フレーム構造が壊れないこと
+        let mpoURL = tempWorkspaceDir.appendingPathComponent("roundtrip.mpo")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: rgbL, right: rgbR, width: w, height: h,
+            style: .off, layout: .mpo, imageFormat: .jpeg, isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: exactYearMeta,
+            to: mpoURL
+        ))
+        let mpoSrc = try XCTUnwrap(CGImageSourceCreateWithURL(mpoURL as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(mpoSrc), 2)
+        let mpoProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(mpoSrc, 0, nil) as? [CFString: Any])
+        let mpoIPTC0 = try XCTUnwrap(mpoProps0[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCCredit] as? String, "Underwood & Underwood")
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCSubLocation] as? String, "Kyoto, Japan")
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String, "JP")
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCKeywords] as? [String], ["京都", "清水寺"])
+        XCTAssertEqual(mpoIPTC0[kCGImagePropertyIPTCDateCreated] as? String, "19040101")
+
+        // 4. Separate L/R JPEG: 左右どちらのファイルにも IPTC が保持されること
+        let sepL = tempWorkspaceDir.appendingPathComponent("sep_L.jpg")
+        let sepR = tempWorkspaceDir.appendingPathComponent("sep_R.jpg")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSeparateLR(
+            left: rgbL, right: rgbR, width: w, height: h,
+            style: .off, imageFormat: .jpeg,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: exactYearMeta,
+            outL: sepL, outR: sepR
+        ))
+        for sepURL in [sepL, sepR] {
+            let s = try XCTUnwrap(CGImageSourceCreateWithURL(sepURL as CFURL, nil))
+            let p = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any])
+            let iptc = try XCTUnwrap(p[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+            XCTAssertEqual(iptc[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
+            XCTAssertEqual(iptc[kCGImagePropertyIPTCCredit] as? String, "Underwood & Underwood")
+        }
+
+        // 5. PNG 実ファイル書き戻し: macOS ImageIO では IPTC 主要キーと EXIF UserComment / DateTimeOriginal が保持される
+        // （一方、TIFF 辞書と IPTC DateCreated キー単体は PNG フォーマット制約により ImageIO が EXIF/PNG チャンク側へ変換・省略する）
+        let pngURL = tempWorkspaceDir.appendingPathComponent("roundtrip.png")
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: rgbL, right: rgbR, width: w, height: h,
+            style: .off, layout: .sbs, imageFormat: .png, isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: exactYearMeta,
+            to: pngURL
+        ))
+        let pngSrc = try XCTUnwrap(CGImageSourceCreateWithURL(pngURL as CFURL, nil))
+        let pngProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(pngSrc, 0, nil) as? [CFString: Any])
+        let pngIPTC = try XCTUnwrap(pngProps[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        let pngEXIF = try XCTUnwrap(pngProps[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        XCTAssertEqual(pngIPTC[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
+        XCTAssertEqual(pngIPTC[kCGImagePropertyIPTCCredit] as? String, "Underwood & Underwood")
+        XCTAssertEqual(pngIPTC[kCGImagePropertyIPTCSubLocation] as? String, "Kyoto, Japan")
+        XCTAssertEqual(pngIPTC[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String, "JP")
+        XCTAssertEqual(pngIPTC[kCGImagePropertyIPTCKeywords] as? [String], ["京都", "清水寺"])
+        XCTAssertTrue((pngIPTC[kCGImagePropertyIPTCCaptionAbstract] as? String)?.contains("Kiyomizu Temple, Kyoto, Japan") == true)
+        XCTAssertTrue((pngEXIF[kCGImagePropertyExifUserComment] as? String)?.contains("Underwood & Underwood") == true)
+        // PNG では ImageIO が IPTC DateCreated を EXIF DateTimeOriginal へブリッジ保持する
+        XCTAssertTrue((pngEXIF[kCGImagePropertyExifDateTimeOriginal] as? String)?.hasPrefix("1904:01:01") == true)
+    }
 }

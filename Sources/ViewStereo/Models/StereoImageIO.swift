@@ -197,7 +197,10 @@ enum StereoImageIO {
         return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
     }
 
-    /// OCR 抽出テキストおよび AI 構造化アーカイブメタデータ（任意）から書き出し画像用の EXIF / IPTC / TIFF メタデータ辞書を構築する
+    /// OCR 抽出テキストおよび AI 構造化アーカイブメタデータ（任意）から書き出し画像用の EXIF / IPTC / TIFF メタデータ辞書を構築する。
+    /// - 既存の手動台紙タイトル／キャプション（`cardConfig`）がある場合は上書きせず保護する。
+    /// - `IPTC ObjectName` には `titleOriginal`（原文）を主軸として格納し、`titleJa`（2B 訳揺れあり）で上書きしない。
+    /// - `IPTC DateCreated` は `circa == false` かつ単一確定年（`1840...1960`）の場合のみ `YYYY0101` で記録し、`circa == true` 時は記録せずキャプション補足（`c. YYYY`）に留める。
     static func buildImageMetadataProperties(
         baseProps: [CFString: Any] = [:],
         cardConfig: StereoCardMountConfig?,
@@ -216,11 +219,54 @@ enum StereoImageIO {
             cardCaption = !caption.isEmpty ? caption : topNum
         }
 
-        let aiTitle = [archivalMetadata?.titleJa, archivalMetadata?.titleOriginal]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " / ")
-        let fullCaption = !cardCaption.isEmpty ? cardCaption : aiTitle
+        let titleOrig = archivalMetadata?.titleOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let titleJa = archivalMetadata?.titleJa?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let summaryJa = archivalMetadata?.captionSummaryJa?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        // 日付情報: 確定単一年（circa == false かつ 1840...1960）のみ IPTC DateCreated (YYYY0101) を記録
+        var exactIPTCDateCreated: String? = nil
+        var dateNoteForCaption: String? = nil
+        if let dr = archivalMetadata?.dateRange {
+            let validRange = ArchivalOCRMetadataDecoder.validPhotoYearRange
+            let startValid = dr.startYear.flatMap { validRange.contains($0) ? $0 : nil }
+            let endValid = dr.endYear.flatMap { validRange.contains($0) ? $0 : nil }
+
+            if !dr.circa, let y = startValid, (endValid == nil || endValid == y) {
+                exactIPTCDateCreated = String(format: "%04d0101", y)
+            } else if let s = startValid, let e = endValid, s != e {
+                dateNoteForCaption = dr.circa ? "c. \(s)–\(e)" : "\(s)–\(e)"
+            } else if let y = startValid ?? endValid {
+                dateNoteForCaption = dr.circa ? "c. \(y)" : "\(y)"
+            }
+        }
+
+        // CaptionAbstract / ImageDescription: 既存手動キャプションがあれば上書きせずそのまま保護する
+        let fullCaption: String
+        if !cardCaption.isEmpty {
+            fullCaption = cardCaption
+        } else {
+            var aiCaptionParts: [String] = []
+            func appendUnique(_ piece: String) {
+                let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                let norm = trimmed.lowercased()
+                if !aiCaptionParts.contains(where: { $0.lowercased() == norm }) {
+                    aiCaptionParts.append(trimmed)
+                }
+            }
+            appendUnique(titleOrig)
+            appendUnique(summaryJa)
+            if titleJa != summaryJa {
+                appendUnique(titleJa)
+            }
+            if let dateNote = dateNoteForCaption {
+                appendUnique(dateNote)
+            }
+            fullCaption = aiCaptionParts.joined(separator: " / ")
+        }
+
+        // ObjectName: 原文 titleOriginal を主軸にし、2B の訳揺れがある titleJa で上書きしない
+        let objectName = !titleOrig.isEmpty ? titleOrig : ""
 
         let cardCredit = [leftMargin, rightMargin].filter { !$0.isEmpty }.joined(separator: " | ")
         let aiCredit = archivalMetadata?.publisher?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -229,48 +275,99 @@ enum StereoImageIO {
         var commentParts: [String] = []
         if !fullCaption.isEmpty { commentParts.append(fullCaption) }
         if !creditText.isEmpty { commentParts.append(creditText) }
-        if let summary = archivalMetadata?.captionSummaryJa?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            commentParts.append(summary)
+        if !summaryJa.isEmpty && !fullCaption.contains(summaryJa) {
+            commentParts.append(summaryJa)
+        }
+        if let dateNote = dateNoteForCaption, !fullCaption.contains(dateNote) {
+            commentParts.append(dateNote)
         }
         let userComment = commentParts.joined(separator: " — ")
 
-        let keywords = archivalMetadata?.subjects.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
-        let location = archivalMetadata?.locationOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let countryISO = archivalMetadata?.countryISO?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // Keywords: 既存キーワードがあれば保持しつつ、subjects をノイズ除外・重複排除してマージ
+        var iptc = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any] ?? [:]
+        var mergedKeywords: [String] = []
+        var seenKeywords = Set<String>()
+        func appendKeyword(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 2 else { return }
+            let hasSubstantiveChar = trimmed.unicodeScalars.contains {
+                CharacterSet.alphanumerics.contains($0)
+                    || (0x3040...0x30FF).contains($0.value)
+                    || (0x4E00...0x9FFF).contains($0.value)
+            }
+            guard hasSubstantiveChar else { return }
+            let key = trimmed.lowercased()
+            if seenKeywords.insert(key).inserted {
+                mergedKeywords.append(trimmed)
+            }
+        }
+        if let existingArr = iptc[kCGImagePropertyIPTCKeywords] as? [String] {
+            existingArr.forEach(appendKeyword)
+        } else if let existingSingle = iptc[kCGImagePropertyIPTCKeywords] as? String {
+            appendKeyword(existingSingle)
+        }
+        if let subjects = archivalMetadata?.subjects {
+            subjects.forEach(appendKeyword)
+        }
 
-        guard !userComment.isEmpty || !keywords.isEmpty || !location.isEmpty || !countryISO.isEmpty else {
+        let location = archivalMetadata?.locationOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawISO = archivalMetadata?.countryISO?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        let countryISO: String = {
+            let isTwoUpperASCII = rawISO.count == 2 && rawISO.unicodeScalars.allSatisfy { $0.value >= 65 && $0.value <= 90 }
+            return isTwoUpperASCII ? rawISO : ""
+        }()
+
+        let hasAnyPayload = !userComment.isEmpty
+            || !objectName.isEmpty
+            || !mergedKeywords.isEmpty
+            || !location.isEmpty
+            || !countryISO.isEmpty
+            || exactIPTCDateCreated != nil
+
+        guard hasAnyPayload else {
             return props
         }
 
         var tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-        if !fullCaption.isEmpty {
+        if !fullCaption.isEmpty, (tiff[kCGImagePropertyTIFFImageDescription] as? String)?.isEmpty ?? true {
             tiff[kCGImagePropertyTIFFImageDescription] = fullCaption
         }
         tiff[kCGImagePropertyTIFFSoftware] = "ViewStereo"
         props[kCGImagePropertyTIFFDictionary] = tiff
 
-        var iptc = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any] ?? [:]
-        if !fullCaption.isEmpty {
+        if !objectName.isEmpty, (iptc[kCGImagePropertyIPTCObjectName] as? String)?.isEmpty ?? true {
+            iptc[kCGImagePropertyIPTCObjectName] = objectName
+        }
+        if !fullCaption.isEmpty, (iptc[kCGImagePropertyIPTCCaptionAbstract] as? String)?.isEmpty ?? true {
             iptc[kCGImagePropertyIPTCCaptionAbstract] = fullCaption
         }
         if !creditText.isEmpty {
-            iptc[kCGImagePropertyIPTCCredit] = creditText
-            iptc[kCGImagePropertyIPTCSource] = creditText
+            if (iptc[kCGImagePropertyIPTCCredit] as? String)?.isEmpty ?? true {
+                iptc[kCGImagePropertyIPTCCredit] = creditText
+            }
+            if (iptc[kCGImagePropertyIPTCSource] as? String)?.isEmpty ?? true {
+                iptc[kCGImagePropertyIPTCSource] = creditText
+            }
         }
-        if !keywords.isEmpty {
-            iptc[kCGImagePropertyIPTCKeywords] = keywords
+        if !mergedKeywords.isEmpty {
+            iptc[kCGImagePropertyIPTCKeywords] = mergedKeywords
         }
-        if !location.isEmpty {
+        if !location.isEmpty, (iptc[kCGImagePropertyIPTCSubLocation] as? String)?.isEmpty ?? true {
             iptc[kCGImagePropertyIPTCSubLocation] = location
         }
-        if !countryISO.isEmpty {
+        if !countryISO.isEmpty, (iptc[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String)?.isEmpty ?? true {
             iptc[kCGImagePropertyIPTCCountryPrimaryLocationCode] = countryISO
+        }
+        if let dateCreated = exactIPTCDateCreated, (iptc[kCGImagePropertyIPTCDateCreated] as? String)?.isEmpty ?? true {
+            iptc[kCGImagePropertyIPTCDateCreated] = dateCreated
         }
         props[kCGImagePropertyIPTCDictionary] = iptc
 
         if !userComment.isEmpty {
             var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-            exif[kCGImagePropertyExifUserComment] = userComment
+            if (exif[kCGImagePropertyExifUserComment] as? String)?.isEmpty ?? true {
+                exif[kCGImagePropertyExifUserComment] = userComment
+            }
             props[kCGImagePropertyExifDictionary] = exif
         }
 
@@ -278,30 +375,67 @@ enum StereoImageIO {
     }
 
     @discardableResult
-    static func saveRGBABuffer(_ rgba: [UInt8], width: Int, height: Int, to url: URL, hasAlpha: Bool, cardConfig: StereoCardMountConfig? = nil) -> Bool {
+    static func saveRGBABuffer(
+        _ rgba: [UInt8],
+        width: Int,
+        height: Int,
+        to url: URL,
+        hasAlpha: Bool,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Bool {
         guard let cg = makeCGImageFromRGBA(rgba, width: width, height: height, hasAlpha: hasAlpha),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             return false
         }
-        let props = buildImageMetadataProperties(cardConfig: cardConfig)
+        let props = buildImageMetadataProperties(cardConfig: cardConfig, archivalMetadata: archivalMetadata)
         CGImageDestinationAddImage(dest, cg, props.isEmpty ? nil : (props as CFDictionary))
         return CGImageDestinationFinalize(dest)
     }
 
     @discardableResult
-    static func saveRGBA(_ rgb: [UInt8], width: Int, height: Int, to url: URL, transparentCorners: Bool, isSBS: Bool = false) -> Bool {
+    static func saveRGBA(
+        _ rgb: [UInt8],
+        width: Int,
+        height: Int,
+        to url: URL,
+        transparentCorners: Bool,
+        isSBS: Bool = false,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Bool {
         let rgba = StereoImageComposer.convertToRGBA(from: rgb, width: width, height: height, transparentCorners: transparentCorners, isSBS: isSBS)
-        return saveRGBABuffer(rgba, width: width, height: height, to: url, hasAlpha: transparentCorners)
+        return saveRGBABuffer(
+            rgba,
+            width: width,
+            height: height,
+            to: url,
+            hasAlpha: transparentCorners,
+            cardConfig: cardConfig,
+            archivalMetadata: archivalMetadata
+        )
     }
 
     @discardableResult
-    static func saveRGB(_ rgb: [UInt8], width: Int, height: Int, to url: URL, type: UTType, cardConfig: StereoCardMountConfig? = nil) -> Bool {
+    static func saveRGB(
+        _ rgb: [UInt8],
+        width: Int,
+        height: Int,
+        to url: URL,
+        type: UTType,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Bool {
         guard let cg = makeCGImage(from: rgb, width: width, height: height),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
             return false
         }
         let baseProps: [CFString: Any] = (type == .jpeg) ? [kCGImageDestinationLossyCompressionQuality: 0.95] : [:]
-        let props = buildImageMetadataProperties(baseProps: baseProps, cardConfig: cardConfig)
+        let props = buildImageMetadataProperties(
+            baseProps: baseProps,
+            cardConfig: cardConfig,
+            archivalMetadata: archivalMetadata
+        )
         CGImageDestinationAddImage(dest, cg, props.isEmpty ? nil : (props as CFDictionary))
         return CGImageDestinationFinalize(dest)
     }
@@ -322,7 +456,14 @@ enum StereoImageIO {
         )
     }
 
-    static func encodeJPEGData(from rgb: [UInt8], width: Int, height: Int, quality: Double = 0.95, cardConfig: StereoCardMountConfig? = nil) -> Data? {
+    static func encodeJPEGData(
+        from rgb: [UInt8],
+        width: Int,
+        height: Int,
+        quality: Double = 0.95,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Data? {
         guard let cg = makeCGImage(from: rgb, width: width, height: height) else { return nil }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
@@ -330,7 +471,8 @@ enum StereoImageIO {
         }
         let props = buildImageMetadataProperties(
             baseProps: [kCGImageDestinationLossyCompressionQuality: quality],
-            cardConfig: cardConfig
+            cardConfig: cardConfig,
+            archivalMetadata: archivalMetadata
         )
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
@@ -338,9 +480,29 @@ enum StereoImageIO {
     }
 
     /// CIPA DC-007 準拠 MPF (APP2) ヘッダ付き MPO ファイルを書き出す
-    static func saveMPO(left: [UInt8], right: [UInt8], width: Int, height: Int, to url: URL, cardConfig: StereoCardMountConfig? = nil) -> Bool {
-        guard let jpg1 = encodeJPEGData(from: left, width: width, height: height, cardConfig: cardConfig),
-              let jpg2 = encodeJPEGData(from: right, width: width, height: height, cardConfig: nil),
+    static func saveMPO(
+        left: [UInt8],
+        right: [UInt8],
+        width: Int,
+        height: Int,
+        to url: URL,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Bool {
+        guard let jpg1 = encodeJPEGData(
+                from: left,
+                width: width,
+                height: height,
+                cardConfig: cardConfig,
+                archivalMetadata: archivalMetadata
+              ),
+              let jpg2 = encodeJPEGData(
+                from: right,
+                width: width,
+                height: height,
+                cardConfig: nil,
+                archivalMetadata: nil
+              ),
               jpg1.count > 2, jpg1[0] == 0xFF, jpg1[1] == 0xD8 else {
             return false
         }

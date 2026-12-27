@@ -855,3 +855,4 @@
 "llm_pass2_refusal_filtered_warning" = "AI が翻訳対象外の応答を返したため、翻訳ドラフトは保存しませんでした。有効なキャプションを読み取ってから再実行してください。";
 "Re-read OCR" = "OCR 再読み取り";
 "ocr_reread_button_help" = "元のステレオカード台紙の4領域から最新の Vision OCR でテキストを再読み取りします。";
+"Embed Archival Metadata (IPTC) on Export" = "書き出し時にアーカイブメタデータ (IPTC) を埋め込む";

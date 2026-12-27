@@ -88,6 +88,13 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
+    /// 書き出し画像（JPEG / PNG / MPO / Separate L/R）へアーカイブメタデータ（IPTC / EXIF）を埋め込むか（既定 true）
+    @Published var embedArchivalMetadataOnExport: Bool = UserDefaults.standard.object(forKey: "VS.embedArchivalMetadataOnExport") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(embedArchivalMetadataOnExport, forKey: "VS.embedArchivalMetadataOnExport")
+        }
+    }
+
     @Published var startupFolderActionRaw: String = UserDefaults.standard.string(forKey: "VS.startupFolderAction") ?? StartupFolderAction.reopenLastFolder.rawValue {
         didSet {
             UserDefaults.standard.set(startupFolderActionRaw, forKey: "VS.startupFolderAction")

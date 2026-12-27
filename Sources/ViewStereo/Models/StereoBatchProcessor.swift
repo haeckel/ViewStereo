@@ -173,6 +173,8 @@ enum StereoBatchProcessor {
         let rootForOCR: URL?
         let folderSettingsSnapshot: [String: FolderItemSettings]
         let initialVerificationsSnapshot: [String: InitialStereoVerificationRecord]
+        let archivalLLMSnapshot: [String: ArchivalLLMCacheRecord]
+        let embedArchivalMetadataOnExport: Bool
         let cachedStatusesSnapshot: [String: WorkspaceItemStatus]
         let renderer: MetalWarpRenderer?
     }
@@ -396,13 +398,17 @@ enum StereoBatchProcessor {
         item: StereoBatchItem,
         config: BatchRunConfiguration
     ) async -> BatchStepOutcome {
-        let batchItemSetting: FolderItemSettings? = {
-            guard let root = config.rootForOCR,
-                  let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) else {
-                return nil
-            }
-            return config.folderSettingsSnapshot[relKey]
+        let itemRelKey: String? = {
+            guard let root = config.rootForOCR else { return nil }
+            return WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root)
         }()
+        let batchItemSetting: FolderItemSettings? = itemRelKey.flatMap { config.folderSettingsSnapshot[$0] }
+        let itemArchivalMetadata: VersoArchivalMetadata? = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            relKey: itemRelKey,
+            embedEnabled: config.embedArchivalMetadataOnExport,
+            folderSettings: config.folderSettingsSnapshot,
+            archivalLLM: config.archivalLLMSnapshot
+        )
 
         guard let loaded = loadBatchPair(
             item: item,
@@ -486,6 +492,7 @@ enum StereoBatchProcessor {
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
                 isNegativeInverted: itemNegativeInverted,
+                archivalMetadata: itemArchivalMetadata,
                 saveReport: config.saveReport, alignmentOutput: nil
             )
             return savedOK
@@ -559,6 +566,7 @@ enum StereoBatchProcessor {
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
                 isNegativeInverted: itemNegativeInverted,
+                archivalMetadata: itemArchivalMetadata,
                 saveReport: config.saveReport, alignmentOutput: nil
             )
             return savedOK
@@ -621,6 +629,7 @@ enum StereoBatchProcessor {
                     restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                     removeRedStamp: resolvedOpts.removeStamp,
                     isNegativeInverted: itemNegativeInverted,
+                    archivalMetadata: itemArchivalMetadata,
                     saveReport: config.saveReport
                 )
                 return savedOK

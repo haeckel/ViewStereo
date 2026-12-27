@@ -6,6 +6,40 @@ import UniformTypeIdentifiers
 /// 単体・バッチ・Spatial Delivery・Send to Studio の出力バッファ構築、レポート生成、ステージング書き出しを担当する非 UI コーディネータ
 enum StereoExportCoordinator {
 
+    // MARK: - Archival Metadata Resolution (Single Source of Truth)
+
+    /// 書き出し時に埋め込む `VersoArchivalMetadata?` を決定論的に解決する単一真実ソース。
+    /// - `embedEnabled == false` のときは常に `nil`（従来互換の書き出し）
+    /// - 優先順位: 手動確定（`items/<itemHash>.json`）> AI 自動抽出キャッシュ（`auto/<itemHash>.json`）> `nil`
+    static func resolvedArchivalMetadataForExport(
+        embedEnabled: Bool,
+        manualOverride: VersoArchivalMetadata?,
+        cachedRecord: ArchivalLLMCacheRecord?
+    ) -> VersoArchivalMetadata? {
+        guard embedEnabled else { return nil }
+        if let manualOverride {
+            return manualOverride
+        }
+        return cachedRecord?.metadata
+    }
+
+    /// フォルダ内の特定アイテム（`relKey`）に対するアーカイブメタデータを解決する。
+    /// バッチ処理で他アイテムや現在プレビュー中のアクティブ項目のメタデータが混入しないよう、
+    /// 必ず対象アイテム固有の `relKey` からのみ `items/` → `auto/` を引く。
+    static func resolvedArchivalMetadataForExport(
+        relKey: String?,
+        embedEnabled: Bool,
+        folderSettings: [String: FolderItemSettings],
+        archivalLLM: [String: ArchivalLLMCacheRecord]
+    ) -> VersoArchivalMetadata? {
+        guard embedEnabled, let relKey, !relKey.isEmpty else { return nil }
+        return resolvedArchivalMetadataForExport(
+            embedEnabled: true,
+            manualOverride: folderSettings[relKey]?.archivalMetadataOverride,
+            cachedRecord: archivalLLM[relKey]
+        )
+    }
+
     /// 単一ファイル書き出し時のレイアウト別サフィックス・拡張子・配信種別・UTType 仕様
     struct SingleFileExportSpec: Equatable, Sendable {
         let suffix: String
@@ -213,7 +247,8 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions,
         removeRedStamp: Bool,
-        isNegativeInverted: Bool = false
+        isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil
     ) async throws -> [SpatialDeliveryItem] {
         if layout == .separateLR {
             let ext = imageFormat.fileExtension
@@ -227,11 +262,13 @@ enum StereoExportCoordinator {
                     height: height,
                     style: style,
                     imageFormat: imageFormat,
+                    cardConfig: cardConfig,
                     restorationOptions: restorationOptions,
                     detailOptions: detailOptions,
                     colorOptions: colorOptions,
                     removeRedStamp: removeRedStamp,
                     isNegativeInverted: isNegativeInverted,
+                    archivalMetadata: archivalMetadata,
                     outL: outL,
                     outR: outR
                 )
@@ -271,6 +308,7 @@ enum StereoExportCoordinator {
                 colorOptions: colorOptions,
                 removeRedStamp: removeRedStamp,
                 isNegativeInverted: isNegativeInverted,
+                archivalMetadata: archivalMetadata,
                 to: tempURL
             )
         }.value
@@ -290,12 +328,14 @@ enum StereoExportCoordinator {
         height: Int,
         style: StereoFrameStyle,
         imageFormat: StereoExportImageFormat,
+        cardConfig: StereoCardMountConfig? = nil,
         cardAlphaMask: [UInt8]? = nil,
         restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
         isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil,
         outL: URL,
         outR: URL
     ) -> Bool {
@@ -328,13 +368,13 @@ enum StereoExportCoordinator {
         let tl = trimmed.left, tr = trimmed.right, tw = trimmed.width, th = trimmed.height
         switch imageFormat {
         case .jpeg:
-            return StereoImageIO.saveRGB(tl, width: tw, height: th, to: outL, type: .jpeg)
-                && StereoImageIO.saveRGB(tr, width: tw, height: th, to: outR, type: .jpeg)
+            return StereoImageIO.saveRGB(tl, width: tw, height: th, to: outL, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
+                && StereoImageIO.saveRGB(tr, width: tw, height: th, to: outR, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
         case .png:
             let rgbaL = StereoImageComposer.convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
             let rgbaR = StereoImageComposer.convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
-            return StereoImageIO.saveRGBABuffer(rgbaL, width: tw, height: th, to: outL, hasAlpha: true)
-                && StereoImageIO.saveRGBABuffer(rgbaR, width: tw, height: th, to: outR, hasAlpha: true)
+            return StereoImageIO.saveRGBABuffer(rgbaL, width: tw, height: th, to: outL, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
+                && StereoImageIO.saveRGBABuffer(rgbaR, width: tw, height: th, to: outR, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
         }
     }
 
@@ -356,6 +396,7 @@ enum StereoExportCoordinator {
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
         isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil,
         to url: URL
     ) -> Bool {
         var l = left
@@ -401,53 +442,53 @@ enum StereoExportCoordinator {
         case .twoD:
             switch imageFormat {
             case .jpeg:
-                return StereoImageIO.saveRGB(tl, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(tl, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let rgba = StereoImageComposer.convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
-                return StereoImageIO.saveRGBABuffer(rgba, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(rgba, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .sbs:
             switch imageFormat {
             case .jpeg:
                 let combined = StereoImageComposer.combineSBS(left: tl, right: tr, width: tw, height: th)
-                return StereoImageIO.saveRGB(combined, width: tw * 2, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(combined, width: tw * 2, height: th, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let rgba1 = StereoImageComposer.convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
                 let rgba2 = StereoImageComposer.convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
                 let combinedRGBA = StereoImageComposer.combineSBSRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return StereoImageIO.saveRGBABuffer(combinedRGBA, width: tw * 2, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(combinedRGBA, width: tw * 2, height: th, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .lrrl:
             switch imageFormat {
             case .jpeg:
                 let grid = StereoImageComposer.combineLRRL(left: tl, right: tr, width: tw, height: th)
-                return StereoImageIO.saveRGB(grid, width: tw * 2, height: th * 2, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(grid, width: tw * 2, height: th * 2, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let rgba1 = StereoImageComposer.convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
                 let rgba2 = StereoImageComposer.convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
                 let gridRGBA = StereoImageComposer.combineLRRLRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return StereoImageIO.saveRGBABuffer(gridRGBA, width: tw * 2, height: th * 2, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(gridRGBA, width: tw * 2, height: th * 2, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .dubois, .colorAnaglyph, .grayAnaglyph:
             let type: AnaglyphType = (layout == .dubois) ? .dubois : (layout == .colorAnaglyph ? .color : .gray)
             let ana = StereoImageComposer.makeAnaglyph(left: tl, right: tr, width: tw, height: th, type: type)
             switch imageFormat {
             case .jpeg:
-                return StereoImageIO.saveRGB(ana, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(ana, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let anaRGBA = StereoImageComposer.convertToRGBA(from: ana, width: tw, height: th, transparentCorners: true)
-                return StereoImageIO.saveRGBABuffer(anaRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(anaRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .polarized:
             switch imageFormat {
             case .jpeg:
                 let pol = StereoImageComposer.makePolarized(left: tl, right: tr, width: tw, height: th)
-                return StereoImageIO.saveRGB(pol, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(pol, width: tw, height: th, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let rgba1 = StereoImageComposer.convertToRGBA(from: tl, width: tw, height: th, transparentCorners: true)
                 let rgba2 = StereoImageComposer.convertToRGBA(from: tr, width: tw, height: th, transparentCorners: true)
                 let polRGBA = StereoImageComposer.makePolarizedRGBA(left: rgba1, right: rgba2, width: tw, height: th)
-                return StereoImageIO.saveRGBABuffer(polRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(polRGBA, width: tw, height: th, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .stereoviewCard:
             switch imageFormat {
@@ -461,7 +502,7 @@ enum StereoExportCoordinator {
                     mountContext: mountContext,
                     printAlphaMask: tMask
                 )
-                return StereoImageIO.saveRGB(card.rgb, width: card.width, height: card.height, to: url, type: .jpeg, cardConfig: cardConfig)
+                return StereoImageIO.saveRGB(card.rgb, width: card.width, height: card.height, to: url, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             case .png:
                 let cardRGBA = StereoCardMountRenderer.renderCardRGBA(
                     leftRGB: tl,
@@ -473,12 +514,12 @@ enum StereoExportCoordinator {
                     transparentOuterCorners: true,
                     printAlphaMask: tMask
                 )
-                return StereoImageIO.saveRGBABuffer(cardRGBA.rgba, width: cardRGBA.width, height: cardRGBA.height, to: url, hasAlpha: true, cardConfig: cardConfig)
+                return StereoImageIO.saveRGBABuffer(cardRGBA.rgba, width: cardRGBA.width, height: cardRGBA.height, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .spatialPhoto:
             return StereoImageIO.saveSpatialHEIC(left: tl, right: tr, width: tw, height: th, to: url)
         case .mpo:
-            return StereoImageIO.saveMPO(left: tl, right: tr, width: tw, height: th, to: url, cardConfig: cardConfig)
+            return StereoImageIO.saveMPO(left: tl, right: tr, width: tw, height: th, to: url, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
         case .separateLR:
             return false
         }
@@ -501,6 +542,7 @@ enum StereoExportCoordinator {
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
         isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil,
         saveReport: Bool
     ) -> Bool {
         saveBatchRGBPair(
@@ -524,6 +566,7 @@ enum StereoExportCoordinator {
             colorOptions: colorOptions,
             removeRedStamp: removeRedStamp,
             isNegativeInverted: isNegativeInverted,
+            archivalMetadata: archivalMetadata,
             saveReport: saveReport,
             alignmentOutput: out
         )
@@ -550,6 +593,7 @@ enum StereoExportCoordinator {
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
         isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil,
         saveReport: Bool,
         alignmentOutput out: StereoAlignmentEngine.Output? = nil
     ) -> Bool {
@@ -584,7 +628,9 @@ enum StereoExportCoordinator {
                 height: h,
                 style: frameStyle,
                 imageFormat: imageFormat,
+                cardConfig: cardConfig,
                 cardAlphaMask: out?.warpedCardMask,
+                archivalMetadata: archivalMetadata,
                 outL: outDir.appendingPathComponent("\(base)_L.\(ext)"),
                 outR: outDir.appendingPathComponent("\(base)_R.\(ext)")
             )
@@ -602,6 +648,7 @@ enum StereoExportCoordinator {
                 cardConfig: (layout == .stereoviewCard) ? cardConfig : StereoCardMountConfig(),
                 mountContext: (layout == .stereoviewCard) ? mountContext : nil,
                 cardAlphaMask: out?.warpedCardMask,
+                archivalMetadata: archivalMetadata,
                 to: outDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")
             )
         }

@@ -849,3 +849,4 @@
 "llm_pass2_refusal_filtered_warning" = "The AI returned a non-translation boilerplate reply, so nothing was saved. Ensure a valid caption is recognized first.";
 "Re-read OCR" = "Re-read OCR";
 "ocr_reread_button_help" = "Re-run Vision OCR on all 4 zones of the original stereoview card mount.";
+"Embed Archival Metadata (IPTC) on Export" = "Embed Archival Metadata (IPTC) on Export";

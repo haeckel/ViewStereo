@@ -448,6 +448,10 @@ struct AppSettingsView: View {
                     Toggle("Auto-Swap Reversed Stereo (Pseudoscopic)", isOn: $settings.autoSwapPseudoscopic)
                 }
 
+                Section("Export") {
+                    Toggle(String(localized: "Embed Archival Metadata (IPTC) on Export"), isOn: $settings.embedArchivalMetadataOnExport)
+                }
+
                 Section("Appearance & Accessibility") {
                     Toggle("Large Text Mode (1.2x UI Scale)", isOn: $settings.useLargeTextMode)
                 }

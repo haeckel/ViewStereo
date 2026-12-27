@@ -3519,6 +3519,13 @@ struct ContentView: View {
                 .controlSize(.small)
                 .tint(.brightTeal)
                 .disabled(vm.isBatchRunning)
+
+            Toggle(String(localized: "Embed Archival Metadata (IPTC) on Export"), isOn: $settings.embedArchivalMetadataOnExport)
+                .appSystemFont(size: 11.5)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(.brightTeal)
+                .disabled(vm.isBatchRunning)
         }
         .padding(14)
         .frame(width: 280, alignment: .leading)

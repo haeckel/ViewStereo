@@ -5225,6 +5225,7 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
         let colorOpts = buildPendingColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let exportArchivalMeta = resolvedArchivalMetadataForCurrentItemExport()
         let ext = imgFormat.fileExtension
 
         if layout == .separateLR {
@@ -5257,12 +5258,14 @@ final class ViewStereoViewModel: ObservableObject {
                             right: swapped ? lRaw : rRaw,
                             width: w, height: h,
                             style: style, imageFormat: imgFormat,
+                            cardConfig: cardCfg,
                             cardAlphaMask: maskForSep,
                             restorationOptions: restOpts,
                             detailOptions: detailOpts,
                             colorOptions: colorOpts,
                             removeRedStamp: removeStamp,
                             isNegativeInverted: negInverted,
+                            archivalMetadata: exportArchivalMeta,
                             outL: outL, outR: outR
                         )
                     }.value
@@ -5308,6 +5311,7 @@ final class ViewStereoViewModel: ObservableObject {
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
                         isNegativeInverted: negInverted,
+                        archivalMetadata: exportArchivalMeta,
                         to: url
                     )
                 }.value
@@ -5315,6 +5319,21 @@ final class ViewStereoViewModel: ObservableObject {
                 statusMessage = ok ? "Saved \(url.lastPathComponent)" : "Failed to save \(url.lastPathComponent)."
             }
         }
+    }
+
+    /// 現在編集中の単体アイテムに対する書き出し用アーカイブメタデータを解決する単一入口。
+    /// 優先順位: 編集中の手動確定値 > `folderSettingsMap[key]` 手動確定値 > `archivalLLMMap[key]` AI キャッシュ > `nil`
+    func resolvedArchivalMetadataForCurrentItemExport(
+        embedEnabled: Bool = ViewStereoSettings.shared.embedArchivalMetadataOnExport
+    ) -> VersoArchivalMetadata? {
+        let key = currentFolderItemKey()
+        let manual = activeArchivalMetadataOverride ?? key.flatMap { folderSettingsMap[$0]?.archivalMetadataOverride }
+        let cached = key.flatMap { archivalLLMMap[$0] }
+        return StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: embedEnabled,
+            manualOverride: manual,
+            cachedRecord: cached
+        )
     }
 
     var canExportAdjustmentReport: Bool {
@@ -5389,6 +5408,7 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
         let colorOpts = buildPendingColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let exportArchivalMeta = resolvedArchivalMetadataForCurrentItemExport()
         let ext = imgFormat.fileExtension
         let rawBase = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Output"
         let base = stereoReconstructionMode.isDepthSynthesized ? "\(rawBase)_2D3D" : rawBase
@@ -5417,11 +5437,13 @@ final class ViewStereoViewModel: ObservableObject {
                         right: swapped ? lRaw : rRaw,
                         width: w, height: h,
                         style: style, imageFormat: imgFormat,
+                        cardConfig: cardCfg,
                         restorationOptions: restOpts,
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
                         isNegativeInverted: negInverted,
+                        archivalMetadata: exportArchivalMeta,
                         outL: outL, outR: outR
                     )
                 }.value
@@ -5441,6 +5463,7 @@ final class ViewStereoViewModel: ObservableObject {
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
                         isNegativeInverted: negInverted,
+                        archivalMetadata: exportArchivalMeta,
                         to: outURL
                     )
                 }.value
@@ -5495,6 +5518,7 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
         let colorOpts = buildPendingColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let exportArchivalMeta = resolvedArchivalMetadataForCurrentItemExport()
         let rawBase = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Output"
         let base = stereoReconstructionMode.isDepthSynthesized ? "\(rawBase)_2D3D" : rawBase
 
@@ -5527,7 +5551,8 @@ final class ViewStereoViewModel: ObservableObject {
             detailOptions: detailOpts,
             colorOptions: colorOpts,
             removeRedStamp: removeStamp,
-            isNegativeInverted: negInverted
+            isNegativeInverted: negInverted,
+            archivalMetadata: exportArchivalMeta
         )
     }
 
@@ -6862,6 +6887,8 @@ final class ViewStereoViewModel: ObservableObject {
             rootForOCR: currentFolderRootURL(),
             folderSettingsSnapshot: folderSettingsMap,
             initialVerificationsSnapshot: initialVerificationsMap,
+            archivalLLMSnapshot: archivalLLMMap,
+            embedArchivalMetadataOnExport: ViewStereoSettings.shared.embedArchivalMetadataOnExport,
             cachedStatusesSnapshot: workspaceItemStatuses,
             renderer: metalRenderer
         )
