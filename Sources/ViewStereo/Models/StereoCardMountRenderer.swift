@@ -1108,7 +1108,13 @@ enum StereoCardMountRenderer {
         }
     }
 
-    // MARK: - Apple Vision OCR による元台紙の4領域テキスト自動抽出（コントラスト正規化前処理付き）
+    // MARK: - Apple Vision OCR による元台紙の4領域テキスト自動抽出（両回転・タイル分割・マルチパスアンサンブル）
+
+    struct MarginOrientationChoice: Equatable, Sendable {
+        let text: String
+        let score: Double
+        let usedClockwise: Bool
+    }
 
     static func recognizeTextsFromOriginalMount(
         ctx: StereoCardSegmenter.OriginalCardMountContext
@@ -1117,78 +1123,446 @@ enum StereoCardMountRenderer {
             let w = ctx.cardWidth
             let h = ctx.cardHeight
             let rgb = ctx.cardRGB
+            guard w >= 32, h >= 32, rgb.count >= w * h * 3 else {
+                return ("", "", "", "")
+            }
 
-            // 1. 下部キャプション領域（左右プリントの下辺+4px〜カード下端98.5%）
-            let botY0 = max(Int(Double(h) * 0.85), min(h - 16, max(ctx.leftBox.y1, ctx.rightBox.y1) + 4))
-            let botY1 = min(h, Int(Double(h) * 0.985))
-            let botH = botY1 - botY0
+            let leftPrintW = max(1, ctx.leftBox.x1 - ctx.leftBox.x0)
+            let printH = max(1, max(ctx.leftBox.y1 - ctx.leftBox.y0, ctx.rightBox.y1 - ctx.rightBox.y0))
+            let midX = (ctx.leftBox.x1 + ctx.rightBox.x0) / 2
+
+            // 1. 下部キャプション領域
+            // 旧実装の `max(0.85 * h, y1 + 4)` 下限クランプを撤廃し、プリント直下からカード下端まで確実に覆う。
+            // さらに超横長帯（16:1〜28:1）による Vision 小活字見落としを防ぐため、左・右オーバーラップタイルへ分割 OCR する。
+            let rawBotY0 = max(0, min(ctx.leftBox.y1, ctx.rightBox.y1) - max(4, h / 220))
+            let rawBotY1 = h
+            let botH = rawBotY1 - rawBotY0
+            let capX0 = max(0, ctx.leftBox.x0 - max(8, w / 160))
+            let capX1 = min(w, ctx.rightBox.x1 + max(8, w / 160))
             var bottomText = ""
-            if botH >= 12 {
-                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.leftBox.x0, y0: botY0, cw: ctx.rightBox.x1 - ctx.leftBox.x0, ch: botH)
-                bottomText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ", minAlnumCount: 2)
+
+            if botH >= max(20, Int(Double(h) * 0.025)), capX1 - capX0 >= 32 {
+                bottomText = recognizeBottomCaptionStrip(
+                    rgb: rgb,
+                    srcW: w,
+                    srcH: h,
+                    x0: capX0,
+                    x1: capX1,
+                    midX: midX,
+                    y0: rawBotY0,
+                    y1: rawBotY1,
+                    allowInverted: false,
+                    minLineConfidence: 0.35,
+                    minAlnumCount: 3
+                )
+            }
+
+            // プリント下辺の内側（例: 暗帯上の白抜きキャプション `5441 Galveston Flood, Sept., 1900.`）へのフォールバック。
+            // 下余白で十分なキャプションが得られなかった場合、または下余白が極端に狭い（カード高の 5.5% 未満）場合、
+            // 高信頼度しきい値でプリント下端内側バンドを追加スキャンしてより充実した方を採用する。
+            let bottomAlnumCount = bottomText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+            if bottomText.isEmpty || bottomAlnumCount < 14 || botH < Int(Double(h) * 0.055) {
+                let innerBandH = max(24, Int(Double(printH) * 0.068))
+                let maxPrintY1 = max(ctx.leftBox.y1, ctx.rightBox.y1)
+                let innerY0 = max(0, maxPrintY1 - innerBandH)
+                let innerY1 = min(h, maxPrintY1 + max(8, h / 180))
+                if innerY1 - innerY0 >= 20 {
+                    let innerText = recognizeBottomCaptionStrip(
+                        rgb: rgb,
+                        srcW: w,
+                        srcH: h,
+                        x0: ctx.leftBox.x0,
+                        x1: ctx.rightBox.x1,
+                        midX: midX,
+                        y0: innerY0,
+                        y1: innerY1,
+                        allowInverted: true,
+                        minLineConfidence: 0.48,
+                        minAlnumCount: 5
+                    )
+                    let innerAlnumCount = innerText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+                    if innerAlnumCount >= 12 && innerAlnumCount > bottomAlnumCount {
+                        bottomText = innerText
+                    } else if bottomAlnumCount < 8 && botH < Int(Double(h) * 0.055) {
+                        // 極狭下余白の紙フチノイズ（例: "TOO NO!"）は採用しない
+                        bottomText = ""
+                    }
+                }
             }
 
             // 2. 中央上部のアーチ谷間領域（例: 594, 100, 600）
             var topCenterText = ""
-            let midX = (ctx.leftBox.x1 + ctx.rightBox.x0) / 2
-            let wedgeW = max(24, Int(Double(ctx.leftBox.x1 - ctx.leftBox.x0) * 0.24))
-            let wedgeH = max(24, Int(Double(ctx.leftBox.y1 - ctx.leftBox.y0) * 0.16))
+            let wedgeW = max(24, Int(Double(leftPrintW) * 0.24))
+            let wedgeH = max(24, Int(Double(printH) * 0.16))
             let topY0 = max(0, min(ctx.leftBox.y0, ctx.rightBox.y0))
             if wedgeW >= 20, wedgeH >= 20 {
                 let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: midX - wedgeW / 2, y0: topY0, cw: wedgeW, ch: wedgeH)
-                topCenterText = performEnhancedVisionOCR(rgb: sub.rgb, width: sub.w, height: sub.h, joinSeparator: " ", minAlnumCount: 1)
+                let trimmed = trimDarkOuterScanBorder(sub.rgb, width: sub.w, height: sub.h, trimLeft: false, trimRight: false, trimTop: true, trimBottom: false)
+                topCenterText = performEnhancedVisionOCRWithScore(
+                    rgb: trimmed.rgb,
+                    width: trimmed.w,
+                    height: trimmed.h,
+                    joinSeparator: " ",
+                    minAlnumCount: 1,
+                    minLineConfidence: 0.40,
+                    allowInverted: false
+                ).text
             }
 
-            // 3. 左マージン領域（時計回り90°回転して水平化してからOCR、2行は " / " で連結）
+            // 3. 左マージン領域（上下頭切れ防止のためカード全高の 2%〜98% へ拡張し、+90° / -90° 両回転で高スコアを採用）
             var leftText = ""
             let leftMarginW = ctx.leftBox.x0
-            if leftMarginW >= 14 {
-                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: 0, y0: ctx.leftBox.y0, cw: leftMarginW, ch: ctx.leftBox.y1 - ctx.leftBox.y0)
-                let rotated = rotate90ClockwiseRGB(sub.rgb, width: sub.w, height: sub.h)
-                leftText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ", minAlnumCount: 2)
+            let marginY0 = max(0, min(ctx.leftBox.y0, Int(Double(h) * 0.025)))
+            let marginY1 = min(h, max(ctx.leftBox.y1, Int(Double(h) * 0.975)))
+            let marginH = marginY1 - marginY0
+            if leftMarginW >= 16, marginH >= 32 {
+                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: 0, y0: marginY0, cw: leftMarginW, ch: marginH)
+                let trimmed = trimDarkOuterScanBorder(sub.rgb, width: sub.w, height: sub.h, trimLeft: true, trimRight: false, trimTop: true, trimBottom: true)
+                let choice = recognizeVerticalMarginBothOrientations(
+                    rgb: trimmed.rgb,
+                    width: trimmed.w,
+                    height: trimmed.h,
+                    preferClockwiseOnTie: true
+                )
+                leftText = choice.text
             }
 
-            // 4. 右マージン領域（反時計回り90°回転して水平化してからOCR、2行は " / " で連結）
+            // 4. 右マージン領域（上下頭切れ防止のためカード全高の 2%〜98% へ拡張し、+90° / -90° 両回転で高スコアを採用）
             var rightText = ""
             let rightMarginW = w - ctx.rightBox.x1
-            if rightMarginW >= 14 {
-                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.rightBox.x1, y0: ctx.rightBox.y0, cw: rightMarginW, ch: ctx.rightBox.y1 - ctx.rightBox.y0)
-                let rotated = rotate90CounterClockwiseRGB(sub.rgb, width: sub.w, height: sub.h)
-                rightText = performEnhancedVisionOCR(rgb: rotated.rgb, width: rotated.w, height: rotated.h, joinSeparator: " / ", minAlnumCount: 2)
+            if rightMarginW >= 16, marginH >= 32 {
+                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.rightBox.x1, y0: marginY0, cw: rightMarginW, ch: marginH)
+                let trimmed = trimDarkOuterScanBorder(sub.rgb, width: sub.w, height: sub.h, trimLeft: false, trimRight: true, trimTop: true, trimBottom: true)
+                let choice = recognizeVerticalMarginBothOrientations(
+                    rgb: trimmed.rgb,
+                    width: trimmed.w,
+                    height: trimmed.h,
+                    preferClockwiseOnTie: false
+                )
+                rightText = choice.text
             }
 
             return (bottomText, topCenterText, leftText, rightText)
         }.value
     }
 
+    /// 縦書きマージン画像を時計回り（+90°）と反時計回り（-90°）の両回転で OCR し、
+    /// confidence 合計・有効英字比率・辞書語スコアの高い方を採用する（単体テスト可能）。
+    static func recognizeVerticalMarginBothOrientations(
+        rgb: [UInt8],
+        width: Int,
+        height: Int,
+        preferClockwiseOnTie: Bool = true
+    ) -> MarginOrientationChoice {
+        guard width >= 8, height >= 8, rgb.count >= width * height * 3 else {
+            return MarginOrientationChoice(text: "", score: 0, usedClockwise: preferClockwiseOnTie)
+        }
+
+        let cw = rotate90ClockwiseRGB(rgb, width: width, height: height)
+        let ccw = rotate90CounterClockwiseRGB(rgb, width: width, height: height)
+
+        let cwRes = performEnhancedVisionOCRWithScore(
+            rgb: cw.rgb,
+            width: cw.w,
+            height: cw.h,
+            joinSeparator: " / ",
+            minAlnumCount: 3,
+            minLineConfidence: 0.30,
+            allowInverted: false
+        )
+        let ccwRes = performEnhancedVisionOCRWithScore(
+            rgb: ccw.rgb,
+            width: ccw.w,
+            height: ccw.h,
+            joinSeparator: " / ",
+            minAlnumCount: 3,
+            minLineConfidence: 0.30,
+            allowInverted: false
+        )
+
+        if cwRes.text.isEmpty && ccwRes.text.isEmpty {
+            return MarginOrientationChoice(text: "", score: 0, usedClockwise: preferClockwiseOnTie)
+        }
+        if cwRes.text.isEmpty {
+            return MarginOrientationChoice(text: ccwRes.text, score: ccwRes.score, usedClockwise: false)
+        }
+        if ccwRes.text.isEmpty {
+            return MarginOrientationChoice(text: cwRes.text, score: cwRes.score, usedClockwise: true)
+        }
+
+        let tieBias = preferClockwiseOnTie ? 0.04 : -0.04
+        if cwRes.score + tieBias >= ccwRes.score {
+            return MarginOrientationChoice(text: cwRes.text, score: cwRes.score, usedClockwise: true)
+        } else {
+            return MarginOrientationChoice(text: ccwRes.text, score: ccwRes.score, usedClockwise: false)
+        }
+    }
+
+    /// 下部キャプション帯を左・右のオーバーラップタイルへ分割して OCR し、重複を排除して結合する。
+    /// 19 世紀ステレオカードでは右半分のみに小さな活字キャプションが置かれることが多く、
+    /// 全幅 5000px をそのまま Vision に渡すと小活字が縮小消失するためタイル分割が不可欠。
+    private static func recognizeBottomCaptionStrip(
+        rgb: [UInt8],
+        srcW: Int,
+        srcH: Int,
+        x0: Int,
+        x1: Int,
+        midX: Int,
+        y0: Int,
+        y1: Int,
+        allowInverted: Bool,
+        minLineConfidence: Double,
+        minAlnumCount: Int
+    ) -> String {
+        let totalW = x1 - x0
+        let stripH = y1 - y0
+        guard totalW >= 24, stripH >= 12 else { return "" }
+
+        let overlap = max(totalW / 7, stripH * 3)
+        let splitMid = max(x0 + totalW / 3, min(x1 - totalW / 3, midX))
+
+        // 右半分（ステレオカードキャプション最頻出）と左半分を個別に OCR
+        let rightX0 = max(x0, splitMid - overlap)
+        let rightSub = cropSubRectRGB(rgb, srcW: srcW, srcH: srcH, x0: rightX0, y0: y0, cw: x1 - rightX0, ch: stripH)
+        let rightTrim = allowInverted
+            ? rightSub
+            : trimDarkOuterScanBorder(rightSub.rgb, width: rightSub.w, height: rightSub.h, trimLeft: false, trimRight: false, trimTop: false, trimBottom: true)
+        let rightRes = performEnhancedVisionOCRWithScore(
+            rgb: rightTrim.rgb,
+            width: rightTrim.w,
+            height: rightTrim.h,
+            joinSeparator: " ",
+            minAlnumCount: minAlnumCount,
+            minLineConfidence: minLineConfidence,
+            allowInverted: allowInverted
+        )
+
+        let leftX1 = min(x1, splitMid + overlap)
+        let leftSub = cropSubRectRGB(rgb, srcW: srcW, srcH: srcH, x0: x0, y0: y0, cw: leftX1 - x0, ch: stripH)
+        let leftTrim = allowInverted
+            ? leftSub
+            : trimDarkOuterScanBorder(leftSub.rgb, width: leftSub.w, height: leftSub.h, trimLeft: false, trimRight: false, trimTop: false, trimBottom: true)
+        let leftRes = performEnhancedVisionOCRWithScore(
+            rgb: leftTrim.rgb,
+            width: leftTrim.w,
+            height: leftTrim.h,
+            joinSeparator: " ",
+            minAlnumCount: minAlnumCount,
+            minLineConfidence: minLineConfidence,
+            allowInverted: allowInverted
+        )
+
+        // 中央をまたぐ単一行キャプション（例: 中央揃え）も漏らさないよう、左右が薄い場合または両方ある場合に中央タイルも確認
+        let centerHalfW = max(totalW / 3, stripH * 4)
+        let centerX0 = max(x0, splitMid - centerHalfW)
+        let centerX1 = min(x1, splitMid + centerHalfW)
+        var centerRes: (text: String, score: Double) = ("", 0)
+        if (leftRes.text.isEmpty && rightRes.text.isEmpty) || (!leftRes.text.isEmpty && !rightRes.text.isEmpty) {
+            let centerSub = cropSubRectRGB(rgb, srcW: srcW, srcH: srcH, x0: centerX0, y0: y0, cw: centerX1 - centerX0, ch: stripH)
+            let centerTrim = allowInverted
+                ? centerSub
+                : trimDarkOuterScanBorder(centerSub.rgb, width: centerSub.w, height: centerSub.h, trimLeft: false, trimRight: false, trimTop: false, trimBottom: true)
+            centerRes = performEnhancedVisionOCRWithScore(
+                rgb: centerTrim.rgb,
+                width: centerTrim.w,
+                height: centerTrim.h,
+                joinSeparator: " ",
+                minAlnumCount: minAlnumCount,
+                minLineConfidence: minLineConfidence,
+                allowInverted: allowInverted
+            )
+        }
+
+        // 重複排除して最良候補を選択・結合
+        let lText = leftRes.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rText = rightRes.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cText = centerRes.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if lText.isEmpty && rText.isEmpty {
+            return cText
+        }
+        if lText.isEmpty {
+            return (cText.count > rText.count + 8 && centerRes.score > rightRes.score + 0.1) ? cText : rText
+        }
+        if rText.isEmpty {
+            return (cText.count > lText.count + 8 && centerRes.score > leftRes.score + 0.1) ? cText : lText
+        }
+
+        let lLower = lText.lowercased()
+        let rLower = rText.lowercased()
+        if rLower.contains(lLower) { return rText }
+        if lLower.contains(rLower) { return lText }
+        // オーバーラップ境界で左タイルに右キャプション先頭断片（例: "72021-Joss Bell C"）が重複した場合を除去
+        let lWords = lLower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count >= 3 }
+        let rWords = Set(rLower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count >= 3 })
+        if !lWords.isEmpty && lText.count < rText.count {
+            let sharedCount = lWords.filter { rWords.contains($0) }.count
+            if Double(sharedCount) / Double(lWords.count) >= 0.5 {
+                return rText
+            }
+        }
+        // 左側が単なる短い番号（例: "2" やノイズ）で右側が本格的なキャプションなら右を優先
+        if lText.count <= 4 && rText.count >= 16 {
+            return rText
+        }
+        if !cText.isEmpty && centerRes.score > max(leftRes.score, rightRes.score) + 0.15 && cText.count >= max(lText.count, rText.count) {
+            return cText
+        }
+        return "\(lText) \(rText)"
+    }
+
+    /// フラットベッドスキャン（LoC 等）のカード外周にある暗い黒背景帯をトリミングする。
+    /// 暗帯が残っていると 2%tile 正規化とテキスト検出が黒境界に引っ張られて文字が消失するため、最大 22% まで自動除去する。
+    private static func trimDarkOuterScanBorder(
+        _ rgb: [UInt8],
+        width: Int,
+        height: Int,
+        trimLeft: Bool,
+        trimRight: Bool,
+        trimTop: Bool,
+        trimBottom: Bool
+    ) -> (rgb: [UInt8], w: Int, h: Int) {
+        guard width >= 16, height >= 16, rgb.count >= width * height * 3 else {
+            return (rgb, width, height)
+        }
+
+        // 中央領域の中央値輝度から台紙の明るさを推定
+        var centerLumas: [Double] = []
+        let cx0 = width / 4, cx1 = max(cx0 + 1, (width * 3) / 4)
+        let cy0 = height / 4, cy1 = max(cy0 + 1, (height * 3) / 4)
+        let stepX = max(1, (cx1 - cx0) / 16)
+        let stepY = max(1, (cy1 - cy0) / 16)
+        var y = cy0
+        while y < cy1 {
+            var x = cx0
+            while x < cx1 {
+                let i = (y * width + x) * 3
+                let l = 0.299 * Double(rgb[i]) + 0.587 * Double(rgb[i + 1]) + 0.114 * Double(rgb[i + 2])
+                centerLumas.append(l)
+                x += stepX
+            }
+            y += stepY
+        }
+        guard !centerLumas.isEmpty else { return (rgb, width, height) }
+        centerLumas.sort()
+        let mountLuma = centerLumas[centerLumas.count / 2]
+        // 台紙自体が非常に暗いカード（黒台紙）では外周トリミングしない
+        guard mountLuma >= 65.0 else { return (rgb, width, height) }
+        let darkThreshold = min(58.0, mountLuma * 0.42)
+
+        func colMedianLuma(_ col: Int) -> Double {
+            var vals: [Double] = []
+            let sy = max(1, height / 32)
+            var r = height / 10
+            let rEnd = max(r + 1, height - height / 10)
+            while r < rEnd {
+                let i = (r * width + col) * 3
+                vals.append(0.299 * Double(rgb[i]) + 0.587 * Double(rgb[i + 1]) + 0.114 * Double(rgb[i + 2]))
+                r += sy
+            }
+            vals.sort()
+            return vals.isEmpty ? mountLuma : vals[vals.count / 2]
+        }
+
+        func rowMedianLuma(_ row: Int) -> Double {
+            var vals: [Double] = []
+            let sx = max(1, width / 32)
+            var c = width / 10
+            let cEnd = max(c + 1, width - width / 10)
+            while c < cEnd {
+                let i = (row * width + c) * 3
+                vals.append(0.299 * Double(rgb[i]) + 0.587 * Double(rgb[i + 1]) + 0.114 * Double(rgb[i + 2]))
+                c += sx
+            }
+            vals.sort()
+            return vals.isEmpty ? mountLuma : vals[vals.count / 2]
+        }
+
+        let maxTrimX = Int(Double(width) * 0.28)
+        let maxTrimY = Int(Double(height) * 0.22)
+        var x0 = 0
+        var x1 = width
+        var y0 = 0
+        var y1 = height
+
+        if trimLeft {
+            while x0 < maxTrimX && colMedianLuma(x0) < darkThreshold { x0 += 1 }
+            if x0 > 0 { x0 = min(maxTrimX, x0 + 4) }
+        }
+        if trimRight {
+            var trimmed = 0
+            while trimmed < maxTrimX && colMedianLuma(x1 - 1) < darkThreshold {
+                x1 -= 1
+                trimmed += 1
+            }
+            if trimmed > 0 { x1 = max(x0 + 12, x1 - 4) }
+        }
+        if trimTop {
+            while y0 < maxTrimY && rowMedianLuma(y0) < darkThreshold { y0 += 1 }
+            if y0 > 0 { y0 = min(maxTrimY, y0 + 3) }
+        }
+        if trimBottom {
+            var trimmed = 0
+            while trimmed < maxTrimY && rowMedianLuma(y1 - 1) < darkThreshold {
+                y1 -= 1
+                trimmed += 1
+            }
+            if trimmed > 0 { y1 = max(y0 + 12, y1 - 3) }
+        }
+
+        guard x1 - x0 >= 12, y1 - y0 >= 12 else { return (rgb, width, height) }
+        if x0 == 0 && y0 == 0 && x1 == width && y1 == height {
+            return (rgb, width, height)
+        }
+        return cropSubRectRGB(rgb, srcW: width, srcH: height, x0: x0, y0: y0, cw: x1 - x0, ch: y1 - y0)
+    }
+
     private static let stereoCardCustomWords: [String] = [
         "Keystone View Company", "Underwood & Underwood", "H. C. White Co.",
         "Strohmeyer & Wyman", "B. W. Kilburn", "Berry, Kelley & Chadwick",
-        "Griffith & Griffith", "Universal Photo Art Co.", "American Stereoscopic",
-        "Meadville, Pa.", "Manufacturers", "Publishers", "Studios & Offices",
-        "Littleton, N. H.", "Westwood, N. J.", "Arlington, N. J.",
-        "New York", "London", "Toronto", "Ottawa", "Kan.", "Pa.", "N. H.", "N. Y.", "R. I.",
+        "Griffith & Griffith", "Universal Photo Art Co.", "The Universal Photo Art Co.",
+        "C. H. Graves", "International View Co.", "American Stereoscopic",
+        "Meadville, Pa.", "Decatur, Ill.", "Naperville, Ill.", "Philadelphia",
+        "Hamburg", "St. Louis", "Galveston", "Tien-Tsin", "China",
+        "Manufacturers", "Publishers", "Works and Studios", "Studios & Offices",
+        "Supply and Distributing Offices", "Publisher and General Manager",
+        "Littleton, N. H.", "Westwood, N. J.", "Arlington, N. J.", "Washington, D. C.",
+        "Toronto-Canada", "Ottawa-Kansas", "B. L. Singley", "C. L. Wasson",
+        "New York", "London", "Toronto", "Ottawa", "Kan.", "Pa.", "N. H.", "N. Y.", "R. I.", "U. S. A.",
         "Copyright", "Copyrighted", "Printed in England", "Printed in U. S. A.",
         "Made in U. S. A.", "Yerkes Observatory", "Thompson's Falls", "Conway",
         "Providence", "The Arcade", "Interior", "Stereoscopic", "Views"
     ]
 
-    /// 暗いグレー台紙上の黒文字・色インクスタンプでも確実に認識できるよう、
-    /// 3倍アップサンプリング＋輝度正規化＆色差強調の2パスアンサンブル＋ステレオカード専用辞書でOCRを実行
-    private static func performEnhancedVisionOCR(
+    private static let stereoCardDictionaryTokens: Set<String> = [
+        "underwood", "keystone", "company", "publishers", "manufacturers", "studios", "works",
+        "universal", "photo", "graves", "international", "view", "copyright", "copyrighted",
+        "philadelphia", "new", "york", "london", "hamburg", "toronto", "canada", "ottawa",
+        "kansas", "arlington", "littleton", "washington", "meadville", "decatur", "naperville",
+        "louis", "galveston", "flood", "china", "japan", "kyoto", "paris", "berlin", "usa",
+        "singley", "wasson", "white", "kilburn", "griffith", "strohmeyer", "wyman", "offices",
+        "supply", "distributing", "general", "manager", "admiral", "parade", "church", "temple",
+        "bell", "captured", "allied", "forces", "sept", "july", "may", "disaster", "commissary"
+    ]
+
+    /// 暗いグレー台紙・淡い筆記体・白抜き活字でも高精度に認識できるよう、
+    /// パス0（無加工自然画像）＋パス1（穏やか輝度正規化 γ=1.15）＋パス2（色差強調）＋必要時パス3（反転）の
+    /// マルチパスアンサンブルで Vision OCR を実行し、テキストと品質スコアを返す。
+    private static func performEnhancedVisionOCRWithScore(
         rgb: [UInt8],
         width: Int,
         height: Int,
         joinSeparator: String,
-        minAlnumCount: Int = 2
-    ) -> String {
-        guard width >= 8, height >= 8 else { return "" }
+        minAlnumCount: Int = 2,
+        minLineConfidence: Double = 0.28,
+        allowInverted: Bool = false
+    ) -> (text: String, score: Double) {
+        guard width >= 8, height >= 8, rgb.count >= width * height * 3 else { return ("", 0) }
         let count = width * height
         var luma = [Double](repeating: 0, count: count)
         var rArr = [Double](repeating: 0, count: count)
         var gArr = [Double](repeating: 0, count: count)
         var bArr = [Double](repeating: 0, count: count)
-        var isRedWatermark = [Bool](repeating: false, count: count)
 
         for i in 0..<count {
             let si = i * 3
@@ -1199,19 +1573,52 @@ enum StereoCardMountRenderer {
             gArr[i] = g
             bArr[i] = b
             luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
-            // Web透かしスタンプ（赤い「PROTECTED IMAGE」等）の高彩度赤・マゼンタ画素を検出
-            if r >= 115.0 && (r - max(g, b)) >= 28.0 {
+        }
+
+        // 先に内部ピクセルのサブサンプルから台紙の代表 RGB（中央値）を推定する。
+        // 19 世紀のバフ・サーモン・黄土色・黄色台紙自体を赤透かしと誤認しないため、
+        // 赤透かし検出は「台紙中央値からの明確な赤色偏差」かつ「高彩度赤」かつ「面積比 12% 未満」に厳格限定する。
+        let mx = max(1, width / 20)
+        let my = max(1, height / 10)
+        let sampleStride = max(1, Int(sqrt(Double(count) / 16000.0)))
+        var sampleRs: [Double] = []
+        var sampleGs: [Double] = []
+        var sy0 = my
+        while sy0 < height - my {
+            var sx0 = mx
+            while sx0 < width - mx {
+                let idx = sy0 * width + sx0
+                if luma[idx] > 36.0 {
+                    sampleRs.append(rArr[idx])
+                    sampleGs.append(gArr[idx])
+                }
+                sx0 += sampleStride
+            }
+            sy0 += sampleStride
+        }
+        let prelimBgR = sampleRs.isEmpty ? 200.0 : sampleRs.sorted()[sampleRs.count / 2]
+        let prelimBgG = sampleGs.isEmpty ? 190.0 : sampleGs.sorted()[sampleGs.count / 2]
+
+        var isRedWatermark = [Bool](repeating: false, count: count)
+        var redHitCount = 0
+        for i in 0..<count {
+            let r = rArr[i], g = gArr[i], b = bArr[i]
+            let isVividRed = r >= 150.0 && (r - g) >= 75.0 && (r - b) >= 75.0 && g <= 125.0
+            let isRedShiftFromMount = (r - prelimBgR) >= 20.0 && (prelimBgG - g) >= 45.0
+            if isVividRed && isRedShiftFromMount {
                 isRedWatermark[i] = true
+                redHitCount += 1
             }
         }
-        // 赤スタンプのアンチエイリアス縁も完全に無害化するため 3px 膨張マスクを生成
-        var watermarkMask = isRedWatermark
-        if isRedWatermark.contains(true) {
+        // 面積比が 12% 以上なら台紙そのものの色の可能性が高いため透かしマスクを無効化する
+        var watermarkMask = [Bool](repeating: false, count: count)
+        if redHitCount > 0 && Double(redHitCount) / Double(max(1, count)) < 0.12 {
+            watermarkMask = isRedWatermark
             for y in 0..<height {
-                let y0 = max(0, y - 3), y1 = min(height - 1, y + 3)
+                let y0 = max(0, y - 2), y1 = min(height - 1, y + 2)
                 for x in 0..<width {
                     guard isRedWatermark[y * width + x] else { continue }
-                    let x0 = max(0, x - 3), x1 = min(width - 1, x + 3)
+                    let x0 = max(0, x - 2), x1 = min(width - 1, x + 2)
                     for ny in y0...y1 {
                         let rowOff = ny * width
                         for nx in x0...x1 {
@@ -1222,71 +1629,63 @@ enum StereoCardMountRenderer {
             }
         }
 
-        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景RGB・背景輝度（72%tile）と文字輝度（2%tile）を推定
+        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景RGB・背景輝度（75%tile）と文字輝度（2%tile）を推定
         var innerLumas: [Double] = []
         var innerRs: [Double] = []
         var innerGs: [Double] = []
         var innerBs: [Double] = []
-        innerLumas.reserveCapacity(count)
-        let mx = max(1, width / 20)
-        let my = max(1, height / 10)
-        for y in my..<(height - my) {
-            for x in mx..<(width - mx) {
-                let idx = y * width + x
-                if watermarkMask[idx] { continue }
-                let v = luma[idx]
-                if v > 12.0 {
-                    innerLumas.append(v)
-                    innerRs.append(rArr[idx])
-                    innerGs.append(gArr[idx])
-                    innerBs.append(bArr[idx])
+        var sy = my
+        while sy < height - my {
+            var sx = mx
+            while sx < width - mx {
+                let idx = sy * width + sx
+                if !watermarkMask[idx] {
+                    let v = luma[idx]
+                    if v > 36.0 {
+                        innerLumas.append(v)
+                        innerRs.append(rArr[idx])
+                        innerGs.append(gArr[idx])
+                        innerBs.append(bArr[idx])
+                    }
                 }
+                sx += sampleStride
             }
+            sy += sampleStride
         }
-        let sorted = (innerLumas.isEmpty ? luma : innerLumas).sorted()
-        let bg = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.72))]
-        let fg = sorted[max(0, Int(Double(sorted.count) * 0.02))]
-        let span = max(16.0, bg - fg)
+        let sorted = (innerLumas.isEmpty ? luma.filter { $0 > 12.0 } : innerLumas).sorted()
+        let fallbackLuma = sorted.isEmpty ? [180.0] : sorted
+        let bg = fallbackLuma[min(fallbackLuma.count - 1, Int(Double(fallbackLuma.count) * 0.75))]
+        let fg = fallbackLuma[max(0, Int(Double(fallbackLuma.count) * 0.02))]
+        let span = max(20.0, bg - fg)
 
         let bgR = innerRs.isEmpty ? bg : innerRs.sorted()[innerRs.count / 2]
         let bgG = innerGs.isEmpty ? bg : innerGs.sorted()[innerGs.count / 2]
         let bgB = innerBs.isEmpty ? bg : innerBs.sorted()[innerBs.count / 2]
 
-        // 色差強調パス用の背景距離マップ (色インク＝青緑スタンプ等の分離に有効)
-        var colorDist = [Double](repeating: 0, count: count)
-        var innerDists: [Double] = []
-        innerDists.reserveCapacity(count)
-        for i in 0..<count {
-            if watermarkMask[i] { continue }
-            let dr = rArr[i] - bgR
-            let dg = gArr[i] - bgG
-            let db = bArr[i] - bgB
-            let d = sqrt(dr * dr + dg * dg + db * db)
-            colorDist[i] = d
-            if luma[i] > 12.0 {
-                innerDists.append(d)
-            }
-        }
-        let sortedDists = (innerDists.isEmpty ? colorDist : innerDists).sorted()
-        let distPeak = sortedDists[min(sortedDists.count - 1, Int(Double(sortedDists.count) * 0.985))]
-        let distSpan = max(18.0, distPeak)
+        // 十分な余白を付与して細長アスペクト比による Vision テキスト検出失敗を防ぐ
+        let padX = max(40, min(100, height / 3))
+        let padY = max(48, min(140, height / 2))
+        let pw = width + padX * 2
+        let ph = height + padY * 2
 
-        let pad = 20
-        let pw = width + pad * 2
-        let ph = height + pad * 2
-
-        func makePaddedCGImage(pixelValueAt: (Int) -> UInt8) -> CGImage? {
-            var rgba = [UInt8](repeating: 250, count: pw * ph * 4)
+        func makePaddedRGBCGImage(bgFill: (UInt8, UInt8, UInt8), pixelAt: (Int) -> (UInt8, UInt8, UInt8)) -> CGImage? {
+            var rgba = [UInt8](repeating: 255, count: pw * ph * 4)
             for i in 0..<(pw * ph) {
-                rgba[i * 4 + 3] = 255
+                let o = i * 4
+                rgba[o]     = bgFill.0
+                rgba[o + 1] = bgFill.1
+                rgba[o + 2] = bgFill.2
+                rgba[o + 3] = 255
             }
             for y in 0..<height {
+                let srcRow = y * width
+                let dstRow = (y + padY) * pw + padX
                 for x in 0..<width {
-                    let u8 = pixelValueAt(y * width + x)
-                    let di = ((y + pad) * pw + (x + pad)) * 4
-                    rgba[di]     = u8
-                    rgba[di + 1] = u8
-                    rgba[di + 2] = u8
+                    let p = pixelAt(srcRow + x)
+                    let di = (dstRow + x) * 4
+                    rgba[di]     = p.0
+                    rgba[di + 1] = p.1
+                    rgba[di + 2] = p.2
                     rgba[di + 3] = 255
                 }
             }
@@ -1306,9 +1705,9 @@ enum StereoCardMountRenderer {
                       intent: .defaultIntent
                   ) else { return nil }
 
-            // 小文字・クラシック活字の潰れを防ぐため、最大 3 倍まで高品質アップサンプリング
+            // 小文字・クラシック活字の潰れを防ぐため、低解像度 ROI は最大 3 倍までアップサンプリング
             let maxSide = max(pw, ph)
-            let scale = min(3, max(1, 2400 / max(1, maxSide)))
+            let scale = min(3, max(1, 2200 / max(1, maxSide)))
             guard scale > 1 else { return baseCG }
             let upW = pw * scale
             let upH = ph * scale
@@ -1332,6 +1731,8 @@ enum StereoCardMountRenderer {
             request.usesLanguageCorrection = true
             request.recognitionLanguages = ["en-US", "fr-FR", "de-DE"]
             request.customWords = stereoCardCustomWords
+            // 小さい活字キャプション（帯高さの数 %）を見落とさないよう最小文字高さを低めに設定
+            request.minimumTextHeight = 0.012
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
@@ -1346,53 +1747,140 @@ enum StereoCardMountRenderer {
                     guard !line.isEmpty else { continue }
                     let alnumCount = line.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
                     guard alnumCount >= minAlnumCount else { continue }
+                    let conf = Double(cand.confidence)
+                    if conf < minLineConfidence { continue }
                     let upper = line.uppercased()
                     if upper.contains("PROTECTED") || upper.contains("TED IMAG") || upper.contains("WATERMARK") || upper.contains("CONTENT COPY") {
                         continue
                     }
                     validLines.append(line)
-                    confSum += Double(cand.confidence)
+                    confSum += conf
                 }
                 guard !validLines.isEmpty else { return ("", 0) }
                 let text = validLines.joined(separator: joinSeparator)
-                let avgConf = confSum / Double(validLines.count)
-                let lenBonus = min(1.0, Double(text.count) / 24.0) * 0.25
-                return (text, avgConf + lenBonus)
+                let score = scoreRecognizedText(text: text, confSum: confSum, lineCount: validLines.count)
+                return (text, score)
             } catch {
                 return ("", 0)
             }
         }
 
-        // パス1: 輝度正規化（黒文字・暗インク向け）
+        let fillBG = (
+            UInt8(min(255, max(0, Int(bgR.rounded())))),
+            UInt8(min(255, max(0, Int(bgG.rounded())))),
+            UInt8(min(255, max(0, Int(bgB.rounded()))))
+        )
+
         var bestText = ""
         var bestScore = -1.0
-        if let lumaCG = makePaddedCGImage(pixelValueAt: { idx in
+
+        func consider(_ candidate: (text: String, score: Double), bias: Double = 0.0) {
+            guard !candidate.text.isEmpty else { return }
+            if candidate.score + bias > bestScore {
+                bestText = candidate.text
+                bestScore = candidate.score + bias
+            }
+        }
+
+        // パス 0: 自然な元カラー画像（赤透かしのみ背景埋め・細線筆記体や鮮明活字でストローク欠損ゼロ）
+        if let naturalCG = makePaddedRGBCGImage(bgFill: fillBG, pixelAt: { idx in
+            if watermarkMask[idx] { return fillBG }
+            let si = idx * 3
+            return (rgb[si], rgb[si + 1], rgb[si + 2])
+        }) {
+            consider(runVisionOCR(on: naturalCG), bias: 0.04)
+        }
+
+        // パス 1: 穏やかな輝度正規化（γ=1.15 で暗い細線インクを飛ばさず強調）
+        if let lumaCG = makePaddedRGBCGImage(bgFill: (248, 248, 248), pixelAt: { idx in
             let v = watermarkMask[idx] ? bg : luma[idx]
             let norm = min(1.0, max(0.0, (v - fg) / span))
-            return UInt8(min(250.0, max(0.0, pow(norm, 0.75) * 250.0)))
+            let u8 = UInt8(min(248.0, max(0.0, pow(norm, 1.15) * 248.0)))
+            return (u8, u8, u8)
         }) {
-            let res = runVisionOCR(on: lumaCG)
-            if !res.text.isEmpty {
-                bestText = res.text
-                bestScore = res.score
+            consider(runVisionOCR(on: lumaCG))
+        }
+
+        // パス 2: 色差強調（青緑スタンプ・淡色インク・鉛筆手書き向け。パス 0/1 で高スコアが出ていない場合のみ実行して高速化）
+        if bestScore < 1.35 {
+            var colorDist = [Double](repeating: 0, count: count)
+            var innerDists: [Double] = []
+            var dsy = my
+            while dsy < height - my {
+                var dsx = mx
+                while dsx < width - mx {
+                    let idx = dsy * width + dsx
+                    if !watermarkMask[idx] && luma[idx] > 36.0 {
+                        let dr = rArr[idx] - bgR, dg = gArr[idx] - bgG, db = bArr[idx] - bgB
+                        innerDists.append(sqrt(dr * dr + dg * dg + db * db))
+                    }
+                    dsx += sampleStride
+                }
+                dsy += sampleStride
+            }
+            for i in 0..<count where !watermarkMask[i] {
+                let dr = rArr[i] - bgR, dg = gArr[i] - bgG, db = bArr[i] - bgB
+                colorDist[i] = sqrt(dr * dr + dg * dg + db * db)
+            }
+            let sortedDists = innerDists.sorted()
+            let distPeak = sortedDists.isEmpty ? 40.0 : sortedDists[min(sortedDists.count - 1, Int(Double(sortedDists.count) * 0.985))]
+            let distSpan = max(18.0, distPeak)
+
+            if let colorCG = makePaddedRGBCGImage(bgFill: (250, 250, 250), pixelAt: { idx in
+                if watermarkMask[idx] { return (250, 250, 250) }
+                let norm = min(1.0, max(0.0, colorDist[idx] / distSpan))
+                let inv = 1.0 - pow(norm, 0.95)
+                let u8 = UInt8(min(250.0, max(0.0, inv * 250.0)))
+                return (u8, u8, u8)
+            }) {
+                consider(runVisionOCR(on: colorCG), bias: -0.02)
             }
         }
 
-        // パス2: 色差強調（青緑スタンプ・淡色インク向け）
-        if let colorCG = makePaddedCGImage(pixelValueAt: { idx in
-            if watermarkMask[idx] { return 250 }
-            let norm = min(1.0, max(0.0, colorDist[idx] / distSpan))
-            // 距離が大きい（インク）ほど黒(0)、背景に近いほど白(250)に反転
-            let inv = 1.0 - pow(norm, 0.85)
-            return UInt8(min(250.0, max(0.0, inv * 250.0)))
-        }) {
-            let res = runVisionOCR(on: colorCG)
-            if !res.text.isEmpty && res.score > bestScore + 0.03 {
-                bestText = res.text
+        // パス 3: 反転パス（暗帯上の白抜き文字専用、例: `5441 Galveston Flood...`）
+        if allowInverted {
+            let hi = fallbackLuma[min(fallbackLuma.count - 1, Int(Double(fallbackLuma.count) * 0.98))]
+            let lo = fallbackLuma[max(0, Int(Double(fallbackLuma.count) * 0.25))]
+            let invSpan = max(24.0, hi - lo)
+            if let invCG = makePaddedRGBCGImage(bgFill: (248, 248, 248), pixelAt: { idx in
+                let norm = min(1.0, max(0.0, (luma[idx] - lo) / invSpan))
+                let inv = 1.0 - pow(norm, 1.1)
+                let u8 = UInt8(min(248.0, max(0.0, inv * 248.0)))
+                return (u8, u8, u8)
+            }) {
+                consider(runVisionOCR(on: invCG), bias: 0.02)
             }
         }
 
-        return bestText
+        return (bestText, max(0, bestScore))
+    }
+
+    /// OCR 候補文字列の品質スコア（confidence 合計＋有効英数字比率＋単語/辞書マッチ）を算出する
+    private static func scoreRecognizedText(text: String, confSum: Double, lineCount: Int) -> Double {
+        guard !text.isEmpty, lineCount > 0 else { return 0 }
+        let scalars = Array(text.unicodeScalars)
+        let nonSpaceCount = scalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+        guard nonSpaceCount > 0 else { return 0 }
+
+        let letterCount = scalars.filter { CharacterSet.letters.contains($0) }.count
+        let alnumCount = scalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        let validRatio = Double(alnumCount) / Double(nonSpaceCount)
+        let letterRatio = Double(letterCount) / Double(nonSpaceCount)
+
+        // 英数字・記号まみれのゴミ（例: "17 / = %"）を抑え、意味のある語・辞書一致を高く評価
+        let words = text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 }
+        let dictHits = words.filter { stereoCardDictionaryTokens.contains($0) }.count
+        let longWordHits = words.filter { $0.count >= 4 }.count
+
+        let avgConf = confSum / Double(lineCount)
+        let confBonus = min(1.2, confSum * 0.35)
+        let lenBonus = min(0.75, Double(alnumCount) / 48.0)
+        let dictBonus = min(0.90, Double(dictHits) * 0.18)
+        let wordBonus = min(0.35, Double(longWordHits) * 0.05)
+
+        return avgConf + confBonus + (validRatio * 0.35) + (letterRatio * 0.25) + lenBonus + dictBonus + wordBonus
     }
 
     // MARK: - 画像変換・ユーティリティ
