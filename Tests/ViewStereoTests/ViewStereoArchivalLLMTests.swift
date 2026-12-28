@@ -1251,4 +1251,207 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
         vm.activeVersoOCRText = "Newly scanned verso historical description."
         XCTAssertTrue(vm.isCurrentArchivalCacheStale)
     }
+
+    // MARK: - Track 2: Spatial Photo HEIC Archival Metadata Embedding Tests
+
+    private func makeSolidRGBPair(width: Int = 64, height: Int = 48) -> ([UInt8], [UInt8]) {
+        let count = width * height
+        var left = [UInt8](repeating: 0, count: count * 3)
+        var right = [UInt8](repeating: 0, count: count * 3)
+        for i in 0..<count {
+            left[i * 3] = 180
+            left[i * 3 + 1] = 120
+            left[i * 3 + 2] = 70
+            right[i * 3] = 170
+            right[i * 3 + 1] = 115
+            right[i * 3 + 2] = 65
+        }
+        return (left, right)
+    }
+
+    func testSaveSpatialHEICRoundTripDateGuardsAndManualCaptionPriority() throws {
+        let (leftRGB, rightRGB) = makeSolidRGBPair()
+
+        // 1. circa: false かつ単一確定年 -> IPTC DateCreated + EXIF DateTimeOriginal の双方が出力される
+        let exactMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Kiyomizu-dera Temple, Kyoto",
+            titleJa: "京都・清水寺",
+            captionSummaryJa: "明治期の清水寺本堂と舞台",
+            locationOriginal: "Kyoto, Japan",
+            countryISO: "JP",
+            dateRange: .init(startYear: 1904, endYear: nil, circa: false, basis: "copyright"),
+            publisher: .init(name: "Underwood & Underwood", offices: ["New York"], patentOrCopyright: "1904"),
+            subjects: ["清水寺", "京都"]
+        )
+        let exactURL = tempWorkspaceDir.appendingPathComponent("exact_year_spatial.heic")
+        XCTAssertTrue(StereoImageIO.saveSpatialHEIC(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            to: exactURL,
+            cardConfig: nil,
+            archivalMetadata: exactMeta
+        ))
+
+        let exactSource = try XCTUnwrap(CGImageSourceCreateWithURL(exactURL as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(exactSource), 2)
+        let exactProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(exactSource, 0, nil) as? [CFString: Any])
+        let exactIPTC = try XCTUnwrap(exactProps0[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        let exactEXIF = try XCTUnwrap(exactProps0[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        let exactXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(exactSource, 0, nil))
+        let exactXMPDate = CGImageMetadataCopyStringValueWithPath(exactXMP, nil, "photoshop:DateCreated" as CFString) as String?
+        XCTAssertEqual(exactIPTC[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu-dera Temple, Kyoto")
+        XCTAssertEqual(exactXMPDate, "1904-01-01")
+        XCTAssertEqual(exactEXIF[kCGImagePropertyExifDateTimeOriginal] as? String, "1904:01:01 00:00:00")
+        XCTAssertEqual(exactIPTC[kCGImagePropertyIPTCKeywords] as? [String], ["清水寺", "京都"])
+        XCTAssertEqual(exactIPTC[kCGImagePropertyIPTCCountryPrimaryLocationCode] as? String, "JP")
+
+        // 2. circa: true -> DateCreated / DateTimeOriginal は両方 nil、キャプションに "c. 1904" が含まれる
+        let circaMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Kiyomizu-dera Temple, Kyoto",
+            titleJa: "京都・清水寺",
+            captionSummaryJa: "清水寺の風景",
+            dateRange: .init(startYear: 1904, endYear: nil, circa: true, basis: "estimated"),
+            publisher: .init(name: "Keystone View Company", offices: [], patentOrCopyright: nil),
+            subjects: ["京都"]
+        )
+        let circaURL = tempWorkspaceDir.appendingPathComponent("circa_year_spatial.heic")
+        XCTAssertTrue(StereoImageIO.saveSpatialHEIC(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            to: circaURL,
+            cardConfig: nil,
+            archivalMetadata: circaMeta
+        ))
+
+        let circaSource = try XCTUnwrap(CGImageSourceCreateWithURL(circaURL as CFURL, nil))
+        let circaProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(circaSource, 0, nil) as? [CFString: Any])
+        let circaIPTC = try XCTUnwrap(circaProps0[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        let circaEXIF = circaProps0[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let circaXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(circaSource, 0, nil))
+        XCTAssertNil(circaIPTC[kCGImagePropertyIPTCDateCreated])
+        XCTAssertNil(CGImageMetadataCopyStringValueWithPath(circaXMP, nil, "photoshop:DateCreated" as CFString))
+        XCTAssertNil(circaEXIF?[kCGImagePropertyExifDateTimeOriginal])
+        XCTAssertTrue((circaIPTC[kCGImagePropertyIPTCCaptionAbstract] as? String)?.contains("c. 1904") == true)
+
+        // 3. cardConfig.bottomCaption がある場合は手動キャプションが優先保護される
+        var manualCard = StereoCardMountConfig()
+        manualCard.bottomCaption = "Manual Archival Caption Override"
+        manualCard.leftMarginText = "Custom Studio Left"
+        let manualURL = tempWorkspaceDir.appendingPathComponent("manual_caption_spatial.heic")
+        XCTAssertTrue(StereoImageIO.saveSpatialHEIC(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            to: manualURL,
+            cardConfig: manualCard,
+            archivalMetadata: exactMeta
+        ))
+
+        let manualSource = try XCTUnwrap(CGImageSourceCreateWithURL(manualURL as CFURL, nil))
+        let manualProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(manualSource, 0, nil) as? [CFString: Any])
+        let manualIPTC = try XCTUnwrap(manualProps0[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        XCTAssertEqual(manualIPTC[kCGImagePropertyIPTCCaptionAbstract] as? String, "Manual Archival Caption Override")
+        XCTAssertEqual(manualIPTC[kCGImagePropertyIPTCCredit] as? String, "Custom Studio Left")
+    }
+
+    func testSpatialHEICWithArchivalMetadataReloadsViaLoadStereoPairFromContainer() throws {
+        let (leftRGB, rightRGB) = makeSolidRGBPair(width: 64, height: 48)
+        let meta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Mount Fuji from Lake Ashi",
+            locationOriginal: "Hakone, Japan",
+            countryISO: "JP",
+            dateRange: .init(startYear: 1902, endYear: nil, circa: false, basis: "printed"),
+            subjects: ["富士山", "箱根"]
+        )
+        let url = tempWorkspaceDir.appendingPathComponent("reload_compat_spatial.heic")
+        XCTAssertTrue(StereoImageIO.saveSpatialHEIC(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            to: url,
+            cardConfig: nil,
+            archivalMetadata: meta
+        ))
+
+        let reloaded = try XCTUnwrap(StereoImageIO.loadStereoPairFromContainer(url: url))
+        XCTAssertEqual(reloaded.2, 64)
+        XCTAssertEqual(reloaded.3, 48)
+        XCTAssertEqual(reloaded.0.count, 64 * 48 * 3)
+        XCTAssertEqual(reloaded.1.count, 64 * 48 * 3)
+    }
+
+    func testRenderAndSaveSingleFileSpatialPhotoWiringAndEmbedDisabledToggle() throws {
+        let (leftRGB, rightRGB) = makeSolidRGBPair(width: 64, height: 48)
+        let meta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "Nikko Toshogu Shrine",
+            locationOriginal: "Nikko, Japan",
+            countryISO: "JP",
+            dateRange: .init(startYear: 1905, endYear: nil, circa: false, basis: "copyright"),
+            subjects: ["日光東照宮"]
+        )
+
+        // 1. renderAndSaveSingleFile(layout: .spatialPhoto) 経由でメタデータが埋め込まれること
+        let enabledURL = tempWorkspaceDir.appendingPathComponent("coordinator_enabled_spatial.heic")
+        let enabledMeta = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: true,
+            manualOverride: meta,
+            cachedRecord: nil
+        )
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            style: .off,
+            layout: .spatialPhoto,
+            imageFormat: .jpeg,
+            isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: enabledMeta,
+            to: enabledURL
+        ))
+        let enabledSrc = try XCTUnwrap(CGImageSourceCreateWithURL(enabledURL as CFURL, nil))
+        let enabledProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(enabledSrc, 0, nil) as? [CFString: Any])
+        let enabledIPTC = try XCTUnwrap(enabledProps0[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
+        let enabledEXIF = try XCTUnwrap(enabledProps0[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        let enabledXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(enabledSrc, 0, nil))
+        XCTAssertEqual(enabledIPTC[kCGImagePropertyIPTCObjectName] as? String, "Nikko Toshogu Shrine")
+        XCTAssertEqual(CGImageMetadataCopyStringValueWithPath(enabledXMP, nil, "photoshop:DateCreated" as CFString) as String?, "1905-01-01")
+        XCTAssertEqual(enabledEXIF[kCGImagePropertyExifDateTimeOriginal] as? String, "1905:01:01 00:00:00")
+
+        // 2. embedEnabled == false -> nil が渡され、IPTC が一切埋め込まれないこと
+        let disabledURL = tempWorkspaceDir.appendingPathComponent("coordinator_disabled_spatial.heic")
+        let disabledMeta = StereoExportCoordinator.resolvedArchivalMetadataForExport(
+            embedEnabled: false,
+            manualOverride: meta,
+            cachedRecord: nil
+        )
+        XCTAssertNil(disabledMeta)
+        XCTAssertTrue(StereoExportCoordinator.renderAndSaveSingleFile(
+            left: leftRGB,
+            right: rightRGB,
+            width: 64,
+            height: 48,
+            style: .off,
+            layout: .spatialPhoto,
+            imageFormat: .jpeg,
+            isSwapped: false,
+            cardConfig: StereoCardMountConfig(),
+            archivalMetadata: disabledMeta,
+            to: disabledURL
+        ))
+        let disabledSrc = try XCTUnwrap(CGImageSourceCreateWithURL(disabledURL as CFURL, nil))
+        let disabledProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(disabledSrc, 0, nil) as? [CFString: Any])
+        XCTAssertNil(disabledProps0[kCGImagePropertyIPTCDictionary])
+    }
 }

@@ -216,8 +216,9 @@ enum StereoImageIO {
         let titleJa = archivalMetadata?.titleJa?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let summaryJa = archivalMetadata?.captionSummaryJa?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        // 日付情報: 確定単一年（circa == false かつ 1840...1960）のみ IPTC DateCreated (YYYY0101) を記録
+        // 日付情報: 確定単一年（circa == false かつ 1840...1960）のみ IPTC DateCreated (YYYY0101) および EXIF DateTimeOriginal (YYYY:01:01 00:00:00) を記録
         var exactIPTCDateCreated: String? = nil
+        var exactExifDateTimeOriginal: String? = nil
         var dateNoteForCaption: String? = nil
         if let dr = archivalMetadata?.dateRange {
             let validRange = ArchivalOCRMetadataDecoder.validPhotoYearRange
@@ -226,6 +227,7 @@ enum StereoImageIO {
 
             if !dr.circa, let y = startValid, (endValid == nil || endValid == y) {
                 exactIPTCDateCreated = String(format: "%04d0101", y)
+                exactExifDateTimeOriginal = String(format: "%04d:01:01 00:00:00", y)
             } else if let s = startValid, let e = endValid, s != e {
                 dateNoteForCaption = dr.circa ? "c. \(s)–\(e)" : "\(s)–\(e)"
             } else if let y = startValid ?? endValid {
@@ -356,10 +358,13 @@ enum StereoImageIO {
         }
         props[kCGImagePropertyIPTCDictionary] = iptc
 
-        if !userComment.isEmpty {
+        if !userComment.isEmpty || exactExifDateTimeOriginal != nil {
             var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-            if (exif[kCGImagePropertyExifUserComment] as? String)?.isEmpty ?? true {
+            if !userComment.isEmpty, (exif[kCGImagePropertyExifUserComment] as? String)?.isEmpty ?? true {
                 exif[kCGImagePropertyExifUserComment] = userComment
+            }
+            if let exifDate = exactExifDateTimeOriginal, (exif[kCGImagePropertyExifDateTimeOriginal] as? String)?.isEmpty ?? true {
+                exif[kCGImagePropertyExifDateTimeOriginal] = exifDate
             }
             props[kCGImagePropertyExifDictionary] = exif
         }
@@ -433,11 +438,24 @@ enum StereoImageIO {
         return CGImageDestinationFinalize(dest)
     }
 
-    static func saveSpatialHEIC(left: [UInt8], right: [UInt8], width: Int, height: Int, to url: URL) -> Bool {
+    static func saveSpatialHEIC(
+        left: [UInt8],
+        right: [UInt8],
+        width: Int,
+        height: Int,
+        to url: URL,
+        cardConfig: StereoCardMountConfig? = nil,
+        archivalMetadata: VersoArchivalMetadata? = nil
+    ) -> Bool {
         guard let cgL = makeCGImage(from: left, width: width, height: height),
               let cgR = makeCGImage(from: right, width: width, height: height) else {
             return false
         }
+        let metadataProps = buildImageMetadataProperties(
+            baseProps: [:],
+            cardConfig: cardConfig,
+            archivalMetadata: archivalMetadata
+        )
         return SpatialPhotoExporter.export(
             leftImage: cgL,
             rightImage: cgR,
@@ -445,7 +463,8 @@ enum StereoImageIO {
             fovHorizontalDegrees: 60.0,
             baselineMM: 63.0,
             disparityAdjustment: 0.0,
-            projectionKind: .rectilinear
+            projectionKind: .rectilinear,
+            additionalMetadata: metadataProps.isEmpty ? nil : metadataProps
         )
     }
 

@@ -724,7 +724,15 @@ enum StereoExportCoordinator {
                 return StereoImageIO.saveRGBABuffer(cardRGBA.rgba, width: cardRGBA.width, height: cardRGBA.height, to: url, hasAlpha: true, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
             }
         case .spatialPhoto:
-            return StereoImageIO.saveSpatialHEIC(left: tl, right: tr, width: tw, height: th, to: url)
+            return StereoImageIO.saveSpatialHEIC(
+                left: tl,
+                right: tr,
+                width: tw,
+                height: th,
+                to: url,
+                cardConfig: cardConfig,
+                archivalMetadata: archivalMetadata
+            )
         case .mpo:
             return StereoImageIO.saveMPO(left: tl, right: tr, width: tw, height: th, to: url, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
         case .depthMap16, .rgbd, .separateLR:
@@ -855,7 +863,7 @@ enum StereoExportCoordinator {
                 layout: layout,
                 imageFormat: imageFormat,
                 isSwapped: isSwapped,
-                cardConfig: (layout == .stereoviewCard) ? cardConfig : StereoCardMountConfig(),
+                cardConfig: cardConfig,
                 mountContext: (layout == .stereoviewCard) ? mountContext : nil,
                 cardAlphaMask: out?.warpedCardMask,
                 archivalMetadata: archivalMetadata,
