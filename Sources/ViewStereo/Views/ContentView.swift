@@ -2571,17 +2571,79 @@ struct ContentView: View {
                     }
                     .labelsHidden()
 
-                    if vm.cardTextMode == .ocrAuto || vm.cardTextMode == .manualTypeset {
+                    if vm.cardTextMode == .bottomDigest {
+                        let autoDigest = vm.resolvedAutoCardDigest
+                        let hasManualDigest = !vm.cardDigestManualPrimary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || !vm.cardDigestManualSecondary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
                         VStack(alignment: .leading, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Top No.")
+                            HStack(spacing: 6) {
+                                Text(LocalizedStringKey("card_digest_lang_label"))
                                     .appSystemFont(size: 10, weight: .medium)
                                     .foregroundColor(.secondary)
-                                TextField(LocalizedStringKey("Top No."), text: $vm.cardTopCenterText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .controlSize(.small)
+                                Spacer()
+                                if hasManualDigest {
+                                    Button {
+                                        vm.resetCardDigestManualEdits()
+                                    } label: {
+                                        Label(String(localized: "card_digest_reset_auto"), systemImage: "arrow.counterclockwise")
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .foregroundColor(.brightBlue)
+                                }
                             }
 
+                            Picker("", selection: $vm.cardDigestLanguage) {
+                                ForEach(CardDigestLanguage.allCases) { lang in
+                                    Text(LocalizedStringKey(lang.localizationKey)).tag(lang)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(LocalizedStringKey("card_digest_line1_label"))
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
+                                TextField(
+                                    autoDigest.primaryLine.isEmpty
+                                        ? String(localized: "card_digest_auto_placeholder")
+                                        : autoDigest.primaryLine,
+                                    text: $vm.cardDigestManualPrimary,
+                                    axis: .vertical
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                                .lineLimit(2...3)
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(LocalizedStringKey("card_digest_line2_label"))
+                                    .appSystemFont(size: 10, weight: .medium)
+                                    .foregroundColor(.secondary)
+                                TextField(
+                                    autoDigest.secondaryLine.isEmpty
+                                        ? String(localized: "card_digest_auto_placeholder")
+                                        : autoDigest.secondaryLine,
+                                    text: $vm.cardDigestManualSecondary,
+                                    axis: .vertical
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                                .lineLimit(2...3)
+                            }
+
+                            Toggle("Use Filename When Title Is Empty", isOn: $vm.cardUseFilenameAsCaption)
+                                .appSystemFont(size: 11)
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .tint(.brightBlue)
+                        }
+                        .padding(.top, 2)
+                    } else if vm.cardTextMode == .classicLetterpress {
+                        VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Bottom Title / Caption")
                                     .appSystemFont(size: 10, weight: .medium)

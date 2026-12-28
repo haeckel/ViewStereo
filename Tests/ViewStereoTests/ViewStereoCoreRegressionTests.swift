@@ -2226,7 +2226,7 @@ final class ViewStereoCoreRegressionTests: XCTestCase {
         // 3. StereoView 台紙リマウント PNG 書き出し（写真部分のみ反転、台紙枠・文字は完全非反転）
         var cardCfg = StereoCardMountConfig()
         cardCfg.preset = .classicBuff
-        cardCfg.textMode = .manualTypeset
+        cardCfg.textMode = .classicLetterpress
         cardCfg.bottomCaption = "1898 Glass Plate Negative Test"
         cardCfg.leftMarginText = "StereoStudio Archive"
         cardCfg.rightMarginText = "Tokyo Japan"

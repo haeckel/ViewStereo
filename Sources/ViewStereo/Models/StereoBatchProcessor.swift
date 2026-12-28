@@ -372,28 +372,53 @@ enum StereoBatchProcessor {
         mountContext: StereoCardSegmenter.OriginalCardMountContext?,
         config: BatchRunConfiguration
     ) async {
-        guard cardConfig.textMode == .ocrAuto, let ctx = mountContext else { return }
-        if let root = config.rootForOCR,
-           let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-           let manual = config.folderSettingsSnapshot[relKey] {
+        let relKey: String? = {
+            guard let root = config.rootForOCR else { return nil }
+            return WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root)
+        }()
+        let manual = relKey.flatMap { config.folderSettingsSnapshot[$0] }
+        let cachedVer = relKey.flatMap { config.initialVerificationsSnapshot[$0] }
+        let cachedLLM = relKey.flatMap { config.archivalLLMSnapshot[$0] }
+
+        if let manual {
+            cardConfig.textMode = StereoCardTextMode.fromPersistedRaw(manual.cardTextModeRaw)
+            if let langRaw = manual.cardDigestLanguageRaw, let lang = CardDigestLanguage(rawValue: langRaw) {
+                cardConfig.digestLanguage = lang
+            }
+            cardConfig.useFilenameAsCaption = manual.cardUseFilenameAsCaption
+        }
+
+        guard cardConfig.textMode != .none else { return }
+
+        if let manual {
             cardConfig.bottomCaption = manual.cardBottomCaption
-            cardConfig.topCenterText = manual.cardTopCenterText
             cardConfig.leftMarginText = manual.cardLeftMarginText
             cardConfig.rightMarginText = manual.cardRightMarginText
-        } else if let root = config.rootForOCR,
-                  let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
-                  let cached = config.initialVerificationsSnapshot[relKey],
-                  cached.ocrBottomCaption != nil {
-            cardConfig.bottomCaption = cached.ocrBottomCaption ?? ""
-            cardConfig.topCenterText = cached.ocrTopCenter ?? ""
-            cardConfig.leftMarginText = cached.ocrLeftMargin ?? ""
-            cardConfig.rightMarginText = cached.ocrRightMargin ?? ""
-        } else {
+        } else if let cachedVer, cachedVer.ocrBottomCaption != nil {
+            cardConfig.bottomCaption = cachedVer.ocrBottomCaption ?? ""
+            cardConfig.leftMarginText = cachedVer.ocrLeftMargin ?? ""
+            cardConfig.rightMarginText = cachedVer.ocrRightMargin ?? ""
+        } else if let ctx = mountContext {
             let rec = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
             cardConfig.bottomCaption = rec.bottomCaption
-            cardConfig.topCenterText = rec.topCenter
             cardConfig.leftMarginText = rec.leftMargin
             cardConfig.rightMarginText = rec.rightMargin
+        }
+
+        if cardConfig.textMode == .bottomDigest {
+            let digest = StereoCardDigestResolver.resolve(
+                language: cardConfig.digestLanguage,
+                manualPrimary: manual?.cardDigestManualPrimary,
+                manualSecondary: manual?.cardDigestManualSecondary,
+                archivalMetadataOverride: manual?.archivalMetadataOverride,
+                archivalLLMCache: cachedLLM,
+                frontBottomCaption: cardConfig.bottomCaption,
+                frontLeftMargin: cardConfig.leftMarginText,
+                useFilenameAsCaption: cardConfig.useFilenameAsCaption,
+                sourceFilename: cardConfig.sourceFilename
+            )
+            cardConfig.digestPrimaryText = digest.primaryLine
+            cardConfig.digestSecondaryText = digest.secondaryLine
         }
     }
 

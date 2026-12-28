@@ -60,6 +60,9 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var cardRightMarginText: String
     var cardUseFilenameAsCaption: Bool
     var cardUniformSlotFill: Bool? = nil
+    var cardDigestLanguageRaw: String? = nil
+    var cardDigestManualPrimary: String? = nil
+    var cardDigestManualSecondary: String? = nil
 
     // 退色復元・彩色
     var isRestorationEnabled: Bool
@@ -120,6 +123,9 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && cardRightMarginText == other.cardRightMarginText
             && cardUseFilenameAsCaption == other.cardUseFilenameAsCaption
             && (cardUniformSlotFill ?? false) == (other.cardUniformSlotFill ?? false)
+            && cardDigestLanguageRaw == other.cardDigestLanguageRaw
+            && (cardDigestManualPrimary ?? "") == (other.cardDigestManualPrimary ?? "")
+            && (cardDigestManualSecondary ?? "") == (other.cardDigestManualSecondary ?? "")
             && isRestorationEnabled == other.isRestorationEnabled
             && (removeRedStamp ?? false) == (other.removeRedStamp ?? false)
             && restorationPrintToneRaw == other.restorationPrintToneRaw

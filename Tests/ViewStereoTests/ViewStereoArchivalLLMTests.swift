@@ -379,9 +379,8 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
             ocrLeftMargin: "Canada, Mishere, Hen Bers",
             ocrRightMargin: ""
         )
-        // 画面の 4 欄がすべて空の状態
+        // 画面の 3 欄がすべて空の状態
         vm.cardBottomCaption = ""
-        vm.cardTopCenterText = ""
         vm.cardLeftMarginText = ""
         vm.cardRightMarginText = ""
 
@@ -467,7 +466,6 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
 
     func testManualCardCaptionIsPreservedAndNeverOverwrittenByTitleJa() {
         var cardCfg = StereoCardMountConfig()
-        cardCfg.topCenterText = "42"
         cardCfg.bottomCaption = "Manual Archival Caption 1904"
         cardCfg.leftMarginText = "Manual Credit Left"
 
@@ -496,7 +494,7 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
 
         let iptc = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any]
         // 手動キャプションが titleJa 等で上書きされず完全保護されること
-        XCTAssertEqual(iptc?[kCGImagePropertyIPTCCaptionAbstract] as? String, "[42] Manual Archival Caption 1904")
+        XCTAssertEqual(iptc?[kCGImagePropertyIPTCCaptionAbstract] as? String, "Manual Archival Caption 1904")
         // ObjectName は原文 titleOriginal が入り、titleJa で上書きされないこと
         XCTAssertEqual(iptc?[kCGImagePropertyIPTCObjectName] as? String, "Kiyomizu Temple, Kyoto, Japan")
         // 手動クレジットが優先されること
@@ -842,5 +840,415 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
         XCTAssertEqual(reloaded.items[relKey]?.archivalMetadataOverride?.titleOriginal, "User Confirmed Title")
         XCTAssertEqual(reloaded.versoOCRByKey?[relKey]?.extractedText, updatedVerso.extractedText)
         _ = manualSettings.updatedAt
+    }
+
+    // MARK: - Bottom Digest & Classic 3-Side Letterpress (Top-Center Removal) Tests
+
+    func testCardDigestDefaultLaunchLanguage() {
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: ["ja"], preferredLanguages: ["en-US"]),
+            .originalAndJapanese
+        )
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: ["ja-JP"], preferredLanguages: ["en-US"]),
+            .originalAndJapanese
+        )
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: ["en"], preferredLanguages: ["ja-JP"]),
+            .originalOnly
+        )
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: ["fr"], preferredLanguages: ["fr-FR"]),
+            .originalOnly
+        )
+        // preferredLocalizations が空のときは Locale.preferredLanguages へフォールバック
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: [], preferredLanguages: ["ja-JP"]),
+            .originalAndJapanese
+        )
+        XCTAssertEqual(
+            CardDigestLanguage.defaultForLaunchLanguage(preferredLocalizations: [], preferredLanguages: ["de-DE"]),
+            .originalOnly
+        )
+    }
+
+    func testCardDigestResolverPriorityAndLanguages() {
+        let overrideMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            seriesName: "Watkins' New Series",
+            titleOriginal: "At the Mechanics' Institute. 378",
+            titleJa: "機械工学研究所 378",
+            locationOriginal: "San Francisco",
+            dateRange: .init(startYear: 1870, endYear: 1879, circa: true, basis: "mount"),
+            publisher: .init(name: "C. E. Watkins", offices: [], patentOrCopyright: nil)
+        )
+        let aiMetaNoJa = VersoArchivalMetadata(
+            schemaVersion: 1,
+            seriesName: "Pacific Coast Views",
+            titleOriginal: "Yosemite Valley from Inspiration Point",
+            titleJa: nil,
+            locationOriginal: "California",
+            dateRange: .init(startYear: 1868, endYear: nil, circa: true, basis: "mount"),
+            publisher: .init(name: "Houseworth", offices: [], patentOrCopyright: nil)
+        )
+        let aiRecord = ArchivalLLMCacheRecord(
+            metadata: aiMetaNoJa,
+            rawSourceHash: "h_digest",
+            strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+            extractedAt: Date()
+        )
+
+        // 1. 手動編集が最優先（片方のみ手動編集時はもう片方を自動解決）
+        let manualBoth = StereoCardDigestResolver.resolve(
+            language: .originalAndJapanese,
+            manualPrimary: "Custom Primary Line",
+            manualSecondary: "Custom Secondary Line",
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "OCR Bottom",
+            frontLeftMargin: "OCR Left",
+            useFilenameAsCaption: true,
+            sourceFilename: "sample.tif"
+        )
+        XCTAssertEqual(manualBoth.primaryLine, "Custom Primary Line")
+        XCTAssertEqual(manualBoth.secondaryLine, "Custom Secondary Line")
+
+        // 2. 確定済み手動メタデータ（archivalMetadataOverride） > AIキャッシュ
+        let bothLang = StereoCardDigestResolver.resolve(
+            language: .originalAndJapanese,
+            manualPrimary: "",
+            manualSecondary: "",
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "OCR Bottom",
+            frontLeftMargin: "OCR Left",
+            useFilenameAsCaption: false,
+            sourceFilename: "sample.tif"
+        )
+        XCTAssertEqual(bothLang.primaryLine, "At the Mechanics' Institute. 378")
+        XCTAssertTrue(bothLang.secondaryLine.contains("機械工学研究所 378"))
+        XCTAssertTrue(bothLang.secondaryLine.contains("C. E. Watkins"))
+        XCTAssertTrue(bothLang.secondaryLine.contains("San Francisco"))
+
+        let origOnly = StereoCardDigestResolver.resolve(
+            language: .originalOnly,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "",
+            frontLeftMargin: "",
+            useFilenameAsCaption: false,
+            sourceFilename: ""
+        )
+        XCTAssertEqual(origOnly.primaryLine, "At the Mechanics' Institute. 378")
+        XCTAssertFalse(origOnly.secondaryLine.contains("機械工学研究所"))
+        XCTAssertTrue(origOnly.secondaryLine.contains("Watkins' New Series"))
+
+        let jaOnly = StereoCardDigestResolver.resolve(
+            language: .japaneseOnly,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "",
+            frontLeftMargin: "",
+            useFilenameAsCaption: false,
+            sourceFilename: ""
+        )
+        XCTAssertEqual(jaOnly.primaryLine, "機械工学研究所 378")
+        XCTAssertTrue(jaOnly.secondaryLine.contains("C. E. Watkins"))
+
+        // 3. AI キャッシュ採用 ＆ titleJa 未生成時のクリーンなフォールバック
+        let noJaBoth = StereoCardDigestResolver.resolve(
+            language: .originalAndJapanese,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: nil,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "OCR Bottom",
+            frontLeftMargin: "OCR Left",
+            useFilenameAsCaption: false,
+            sourceFilename: ""
+        )
+        XCTAssertEqual(noJaBoth.primaryLine, "Yosemite Valley from Inspiration Point")
+        XCTAssertTrue(noJaBoth.secondaryLine.contains("Houseworth"))
+        XCTAssertFalse(noJaBoth.secondaryLine.hasPrefix(" ·"))
+
+        let noJaJapaneseMode = StereoCardDigestResolver.resolve(
+            language: .japaneseOnly,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: nil,
+            archivalLLMCache: aiRecord,
+            frontBottomCaption: "",
+            frontLeftMargin: "",
+            useFilenameAsCaption: false,
+            sourceFilename: ""
+        )
+        // titleJa 未生成時は原文へクリーンにフォールバック
+        XCTAssertEqual(noJaJapaneseMode.primaryLine, "Yosemite Valley from Inspiration Point")
+
+        // 4. 表面 OCR フォールバック（左マージン先頭短フレーズのみ、右マージン長文は含めない）
+        let ocrFallback = StereoCardDigestResolver.resolve(
+            language: .originalAndJapanese,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: nil,
+            archivalLLMCache: nil,
+            frontBottomCaption: "5441 Galveston Flood, Sept., 1900.",
+            frontLeftMargin: "Keystone View Company / Manufacturers MADE IN U.S.A. Publishers",
+            useFilenameAsCaption: true,
+            sourceFilename: "galveston_1900.tif"
+        )
+        XCTAssertEqual(ocrFallback.primaryLine, "5441 Galveston Flood, Sept., 1900.")
+        XCTAssertEqual(ocrFallback.secondaryLine, "Keystone View Company")
+
+        // 5. ファイル名フォールバック（ON のときのみ）
+        let fileFallbackOn = StereoCardDigestResolver.resolve(
+            language: .originalOnly,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: nil,
+            archivalLLMCache: nil,
+            frontBottomCaption: "",
+            frontLeftMargin: "",
+            useFilenameAsCaption: true,
+            sourceFilename: "card_1875_archive.tif"
+        )
+        XCTAssertEqual(fileFallbackOn.primaryLine, "card_1875_archive")
+        XCTAssertEqual(fileFallbackOn.secondaryLine, "")
+
+        let fileFallbackOff = StereoCardDigestResolver.resolve(
+            language: .originalOnly,
+            manualPrimary: nil,
+            manualSecondary: nil,
+            archivalMetadataOverride: nil,
+            archivalLLMCache: nil,
+            frontBottomCaption: "",
+            frontLeftMargin: "",
+            useFilenameAsCaption: false,
+            sourceFilename: "card_1875_archive.tif"
+        )
+        XCTAssertTrue(fileFallbackOff.isEmpty)
+    }
+
+    func testBottomDigestNarrowMarginNoPrintOverlapAndNoTopCenterText() {
+        // 印画紙（鮮やかな均一青）を Standard (7 x 3.5 in) + uniformSlotFill = true (Aspect Fill 狭余白) で合成
+        let pw = 400
+        let ph = 420
+        var printL = [UInt8](repeating: 0, count: pw * ph * 3)
+        var printR = [UInt8](repeating: 0, count: pw * ph * 3)
+        for i in 0..<(pw * ph) {
+            printL[i * 3] = 40; printL[i * 3 + 1] = 120; printL[i * 3 + 2] = 210
+            printR[i * 3] = 40; printR[i * 3 + 1] = 120; printR[i * 3 + 2] = 210
+        }
+
+        var noneCfg = StereoCardMountConfig()
+        noneCfg.preset = .victorianGreen
+        noneCfg.sizeSpec = .standard
+        noneCfg.printCutStyle = .archTop
+        noneCfg.uniformSlotFill = true
+        noneCfg.textMode = .none
+
+        var digestCfg = noneCfg
+        digestCfg.textMode = .bottomDigest
+        digestCfg.digestLanguage = .originalAndJapanese
+        digestCfg.digestPrimaryText = "At the Mechanics' Institute. 378 — Extended Title For Narrow Margin Fit Test"
+        digestCfg.digestSecondaryText = "機械工学研究所 378 · C. E. Watkins · San Francisco, California, c. 1870s"
+
+        var classicCfg = noneCfg
+        classicCfg.textMode = .classicLetterpress
+        classicCfg.bottomCaption = "At the Mechanics' Institute. 378"
+        classicCfg.leftMarginText = "Watkins' New Series"
+        classicCfg.rightMarginText = "427 Montgomery Street, San Francisco — Very Long Publisher Imprint That Must Fit Cleanly Inside Margin"
+
+        let baseRes = StereoCardMountRenderer.renderCardRGBA(
+            leftRGB: printL, rightRGB: printR, printWidth: pw, printHeight: ph,
+            config: noneCfg, mountContext: nil, transparentOuterCorners: false
+        )
+        let digestRes = StereoCardMountRenderer.renderCardRGBA(
+            leftRGB: printL, rightRGB: printR, printWidth: pw, printHeight: ph,
+            config: digestCfg, mountContext: nil, transparentOuterCorners: false
+        )
+        let classicRes = StereoCardMountRenderer.renderCardRGBA(
+            leftRGB: printL, rightRGB: printR, printWidth: pw, printHeight: ph,
+            config: classicCfg, mountContext: nil, transparentOuterCorners: false
+        )
+
+        XCTAssertEqual(baseRes.width, digestRes.width)
+        XCTAssertEqual(baseRes.height, digestRes.height)
+        XCTAssertEqual(digestRes.width, classicRes.width)
+        XCTAssertEqual(digestRes.height, classicRes.height)
+        let w = digestRes.width
+        let h = digestRes.height
+
+        // 1. 印画紙（鮮やかな青：R<80, G>90, B>170）の画素数が `.none` と `.bottomDigest` で完全一致すること
+        // （hasText=true で印画紙は上寄せされるが、印画紙自体の 1 ピクセルも文字で上書きされないこと）
+        func countBluePrintPixels(_ res: (rgba: [UInt8], width: Int, height: Int)) -> Int {
+            var count = 0
+            for i in 0..<(res.width * res.height) {
+                let idx = i * 4
+                if res.rgba[idx] < 80 && res.rgba[idx + 1] > 90 && res.rgba[idx + 2] > 170 {
+                    count += 1
+                }
+            }
+            return count
+        }
+        let blueBase = countBluePrintPixels(baseRes)
+        let blueDigest = countBluePrintPixels(digestRes)
+        let blueClassic = countBluePrintPixels(classicRes)
+        XCTAssertGreaterThan(blueBase, 100_000)
+        // hasText=true で印画紙は上寄せされる（整数丸めで slotH が最大 1px 変動し得るが、文字侵入による減少は 0）
+        XCTAssertGreaterThanOrEqual(blueDigest, blueBase, "下部ダイジェストが印画紙領域へ侵入しています")
+        XCTAssertEqual(blueDigest, blueClassic, "下部ダイジェストとクラシック 3 面活版で印画紙領域が一致していません")
+
+        // 印画紙の青領域の最下端 Y を実測し、その上側（印画紙帯）に下部ダイジェストの暗インク（luma < 60）が 0 画素であることを検証
+        var maxBlueY = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let idx = (y * w + x) * 4
+                if digestRes.rgba[idx] < 80 && digestRes.rgba[idx + 1] > 90 && digestRes.rgba[idx + 2] > 170 {
+                    if y > maxBlueY { maxBlueY = y }
+                }
+            }
+        }
+        var inkInsidePrintBand = 0
+        for y in 0...maxBlueY {
+            for x in Int(Double(w) * 0.08)..<Int(Double(w) * 0.92) {
+                let idx = (y * w + x) * 4
+                let luma = 0.299 * Double(digestRes.rgba[idx]) + 0.587 * Double(digestRes.rgba[idx + 1]) + 0.114 * Double(digestRes.rgba[idx + 2])
+                if luma < 60.0 {
+                    inkInsidePrintBand += 1
+                }
+            }
+        }
+        XCTAssertEqual(inkInsidePrintBand, 0, "下部ダイジェストのインクが印画紙領域内（y <= \(maxBlueY)）へ侵入しています")
+
+        // 2. 下部余白帯（y >= h * 0.88）に暗い活版インク画素（luma < 60）が描画されていること
+        var lowerInkPixels = 0
+        for y in Int(Double(h) * 0.88)..<h {
+            for x in Int(Double(w) * 0.08)..<Int(Double(w) * 0.92) {
+                let idx = (y * w + x) * 4
+                let luma = 0.299 * Double(digestRes.rgba[idx]) + 0.587 * Double(digestRes.rgba[idx + 1]) + 0.114 * Double(digestRes.rgba[idx + 2])
+                if luma < 60.0 {
+                    lowerInkPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(lowerInkPixels, 20, "下部余白帯にダイジェスト文字が描画されていません")
+
+        // 3. 中央上アーチ谷間領域（x: 42%〜58%, y: 0%〜22%）に暗い活版インクが 1 ピクセルも描画されないこと
+        var digestTopInk = 0
+        var classicTopInk = 0
+        for y in 0..<Int(Double(h) * 0.22) {
+            for x in Int(Double(w) * 0.42)..<Int(Double(w) * 0.58) {
+                let idx = (y * w + x) * 4
+                let dl = 0.299 * Double(digestRes.rgba[idx]) + 0.587 * Double(digestRes.rgba[idx + 1]) + 0.114 * Double(digestRes.rgba[idx + 2])
+                let cl = 0.299 * Double(classicRes.rgba[idx]) + 0.587 * Double(classicRes.rgba[idx + 1]) + 0.114 * Double(classicRes.rgba[idx + 2])
+                if dl < 60.0 { digestTopInk += 1 }
+                if cl < 60.0 { classicTopInk += 1 }
+            }
+        }
+        XCTAssertEqual(digestTopInk, 0, "下部ダイジェストで中央上番号領域にテキストが描画されています")
+        XCTAssertEqual(classicTopInk, 0, "クラシック 3 面活版で廃止された中央上番号領域にテキストが描画されています")
+    }
+
+    func testLegacyCardTextModeAndTopCenterBackwardCompatibilityDecode() throws {
+        // 旧 JSON（cardTextModeRaw 旧値・cardTopCenterText あり・新規 cardDigest* キー未定義）の透過デコード確認
+        let legacyJSON = """
+        {
+          "updatedAt": 0,
+          "stereoCardModeRaw": "Auto Crop",
+          "useCoreMLCardSegmentation": true,
+          "frameStyleRaw": "Off",
+          "autoAlignOnLoad": true,
+          "autoColorModeRaw": "Off",
+          "keepOriginalAspectRatio": true,
+          "usePersonMotionMask": true,
+          "useAttentionSaliency": true,
+          "removeUnilateralNoise": true,
+          "isSwapped": false,
+          "windowShiftX": 0,
+          "cardMountPresetRaw": "Auto (Sample Original Card)",
+          "cardSizeSpecRaw": "Standard (7 x 3.5 in)",
+          "cardPrintCutStyleRaw": "Auto (Match Era)",
+          "cardCenterGapStyleRaw": "Auto",
+          "cardTextModeRaw": "Letterpress (Auto OCR)",
+          "cardBottomCaption": "Legacy Caption",
+          "cardTopCenterText": "594",
+          "cardLeftMarginText": "Keystone",
+          "cardRightMarginText": "Meadville",
+          "cardUseFilenameAsCaption": false,
+          "isRestorationEnabled": false,
+          "restorationPrintToneRaw": "Original",
+          "restorationAutoLevel": 0,
+          "restorationLocalContrast": 0,
+          "restorationDeblurStrength": 0,
+          "restorationTextureProtection": 0.7,
+          "restorationColorizationModeRaw": "Off",
+          "restorationColorStrength": 50,
+          "restorationPaperWarmth": 30,
+          "virtualDepthBasePercent": 2.5,
+          "depthGamma": 1.0,
+          "exportLayoutRaw": "SBS",
+          "exportImageFormatRaw": "JPEG"
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(FolderItemSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.cardTopCenterText, "594")
+        XCTAssertNil(decoded.cardDigestLanguageRaw)
+        XCTAssertNil(decoded.cardDigestManualPrimary)
+        XCTAssertNil(decoded.cardDigestManualSecondary)
+
+        // 旧 rawValue → 新モードへの安全マッピング
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw(decoded.cardTextModeRaw), .bottomDigest)
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw("OCR Auto"), .bottomDigest)
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw("Letterpress (Manual)"), .classicLetterpress)
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw("None"), .none)
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw("No Text"), .none)
+        XCTAssertEqual(StereoCardTextMode.fromPersistedRaw("UnknownFutureMode"), .bottomDigest)
+    }
+
+    func testLegacyTopCenterOnlyCacheDifferenceIsNotMarkedStale() {
+        let vm = ViewStereoViewModel()
+        let imgURL = tempWorkspaceDir.appendingPathComponent("watkins_378.tif")
+        vm.leftURL = imgURL
+
+        // 旧バージョンで生成されたキャッシュ（廃止済み FRONT_TOP_CENTER セクションを含む）
+        let legacyInput = ArchivalOCRInput(
+            frontMarginLeft: "Watkins' New Series",
+            frontMarginRight: "427 Montgomery St., S. F.",
+            frontTopCenter: "1Y St Sac.",
+            frontCaption: "At the Mechanics' Institute. 378",
+            versoBody: ""
+        )
+        let cachedRecord = ArchivalLLMCacheRecord(
+            metadata: VersoArchivalMetadata(schemaVersion: 1, titleOriginal: "At the Mechanics' Institute. 378"),
+            rawSourceHash: legacyInput.rawSourceHash(),
+            sourceInputText: legacyInput.formattedLabeledText(),
+            strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+            extractedAt: Date()
+        )
+        let relKey = WorkspaceFolderSettingsStore.relativeKey(for: imgURL, in: tempWorkspaceDir)!
+        vm.archivalLLMMap[relKey] = cachedRecord
+
+        // 1. 現在の画面入力（中央上番号なし・他は完全一致）→ FRONT_TOP_CENTER の有無のみなので Stale にならないこと
+        vm.cardBottomCaption = "At the Mechanics' Institute. 378"
+        vm.cardLeftMarginText = "Watkins' New Series"
+        vm.cardRightMarginText = "427 Montgomery St., S. F."
+        vm.activeVersoOCRText = ""
+        XCTAssertFalse(vm.isCurrentArchivalCacheStale)
+
+        // 2. 下部タイトルが実際に変化した場合 → 従来どおり Stale になること
+        vm.cardBottomCaption = "At the Mechanics' Institute. 379 (Updated)"
+        XCTAssertTrue(vm.isCurrentArchivalCacheStale)
+
+        // 3. 元に戻し、裏面 OCR が新たに追加入力された場合 → Stale になること
+        vm.cardBottomCaption = "At the Mechanics' Institute. 378"
+        XCTAssertFalse(vm.isCurrentArchivalCacheStale)
+        vm.activeVersoOCRText = "Newly scanned verso historical description."
+        XCTAssertTrue(vm.isCurrentArchivalCacheStale)
     }
 }

@@ -208,16 +208,9 @@ enum StereoImageIO {
     ) -> [CFString: Any] {
         var props = baseProps
         let caption = cardConfig?.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let topNum = cardConfig?.topCenterText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let leftMargin = cardConfig?.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rightMargin = cardConfig?.rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        let cardCaption: String
-        if !topNum.isEmpty && !caption.isEmpty {
-            cardCaption = "[\(topNum)] \(caption)"
-        } else {
-            cardCaption = !caption.isEmpty ? caption : topNum
-        }
+        let cardCaption = caption
 
         let titleOrig = archivalMetadata?.titleOriginal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let titleJa = archivalMetadata?.titleJa?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

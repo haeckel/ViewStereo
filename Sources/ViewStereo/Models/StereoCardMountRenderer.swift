@@ -140,11 +140,256 @@ enum StereoCardCenterGapStyle: String, CaseIterable, Identifiable, Sendable {
 
 /// 台紙テキスト・クレジットの再現モード
 enum StereoCardTextMode: String, CaseIterable, Identifiable, Sendable {
-    case ocrAuto       = "Letterpress (Auto OCR)"
-    case manualTypeset = "Letterpress (Manual)"
-    case none          = "No Text"
+    case bottomDigest       = "Bottom Digest (AI / OCR)"
+    case classicLetterpress = "Classic 3-Side Letterpress"
+    case none               = "No Text"
 
     var id: String { rawValue }
+
+    /// 旧バージョン（v0.6.0 以前）の保存値を含む後方互換デコード
+    static func fromPersistedRaw(_ raw: String) -> StereoCardTextMode {
+        if let exact = StereoCardTextMode(rawValue: raw) {
+            return exact
+        }
+        switch raw {
+        case "Letterpress (Auto OCR)", "OCR Auto":
+            return .bottomDigest
+        case "Letterpress (Manual)":
+            return .classicLetterpress
+        case "None", "No Text":
+            return .none
+        default:
+            return .bottomDigest
+        }
+    }
+}
+
+/// 下部ダイジェストの言語モード
+enum CardDigestLanguage: String, CaseIterable, Identifiable, Sendable {
+    case originalOnly        = "Original"
+    case japaneseOnly        = "Japanese"
+    case originalAndJapanese = "Original + Japanese"
+
+    var id: String { rawValue }
+
+    var localizationKey: String {
+        switch self {
+        case .originalOnly:        return "card_digest_lang_original"
+        case .japaneseOnly:        return "card_digest_lang_japanese"
+        case .originalAndJapanese: return "card_digest_lang_both"
+        }
+    }
+
+    /// OS / アプリ起動言語に基づく初期デフォルト言語
+    /// - 日本語起動 (`ja*`) → `.originalAndJapanese`
+    /// - その他言語 → `.originalOnly`
+    static func defaultForLaunchLanguage(
+        preferredLocalizations: [String] = Bundle.main.preferredLocalizations,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> CardDigestLanguage {
+        if let firstLoc = preferredLocalizations.first?.lowercased(), !firstLoc.isEmpty {
+            return firstLoc.hasPrefix("ja") ? .originalAndJapanese : .originalOnly
+        }
+        if let firstLang = preferredLanguages.first?.lowercased(), !firstLang.isEmpty {
+            return firstLang.hasPrefix("ja") ? .originalAndJapanese : .originalOnly
+        }
+        return .originalOnly
+    }
+}
+
+/// 下部ダイジェストの単一解決ヘルパー（プレビュー・静止画書き出し・バッチ書き出しで 100% 共有）
+enum StereoCardDigestResolver {
+    struct ResolvedDigest: Equatable, Sendable {
+        let primaryLine: String
+        let secondaryLine: String
+
+        var isEmpty: Bool {
+            primaryLine.isEmpty && secondaryLine.isEmpty
+        }
+    }
+
+    static func resolve(
+        language: CardDigestLanguage,
+        manualPrimary: String?,
+        manualSecondary: String?,
+        archivalMetadataOverride: VersoArchivalMetadata?,
+        archivalLLMCache: ArchivalLLMCacheRecord?,
+        frontBottomCaption: String,
+        frontLeftMargin: String,
+        useFilenameAsCaption: Bool,
+        sourceFilename: String
+    ) -> ResolvedDigest {
+        let auto = resolveAuto(
+            language: language,
+            archivalMetadataOverride: archivalMetadataOverride,
+            archivalLLMCache: archivalLLMCache,
+            frontBottomCaption: frontBottomCaption,
+            frontLeftMargin: frontLeftMargin,
+            useFilenameAsCaption: useFilenameAsCaption,
+            sourceFilename: sourceFilename
+        )
+        let manualP = trimmed(manualPrimary)
+        let manualS = trimmed(manualSecondary)
+        return ResolvedDigest(
+            primaryLine: manualP.isEmpty ? auto.primaryLine : manualP,
+            secondaryLine: manualS.isEmpty ? auto.secondaryLine : manualS
+        )
+    }
+
+    static func resolveAuto(
+        language: CardDigestLanguage,
+        archivalMetadataOverride: VersoArchivalMetadata?,
+        archivalLLMCache: ArchivalLLMCacheRecord?,
+        frontBottomCaption: String,
+        frontLeftMargin: String,
+        useFilenameAsCaption: Bool,
+        sourceFilename: String
+    ) -> ResolvedDigest {
+        let meta = archivalMetadataOverride ?? archivalLLMCache?.metadata
+        let ocrBottom = trimmed(frontBottomCaption)
+        let ocrLeftShort = extractShortLeftMarginPhrase(frontLeftMargin)
+
+        if let meta, hasUsableMetadata(meta) {
+            let titleOrig = trimmed(meta.titleOriginal)
+            let titleJa = trimmed(meta.titleJa)
+            let publisher = trimmed(meta.publisher?.name)
+            let seriesName = trimmed(meta.seriesName)
+            let locationDate = formatLocationAndDate(
+                location: trimmed(meta.locationOriginal),
+                dateRange: formatDateRange(meta.dateRange)
+            )
+
+            let primary: String
+            var secondaryParts: [String] = []
+
+            switch language {
+            case .originalAndJapanese:
+                primary = !titleOrig.isEmpty ? titleOrig : (!ocrBottom.isEmpty ? ocrBottom : titleJa)
+                if !titleJa.isEmpty && !isSubstantiallySame(titleJa, primary) {
+                    secondaryParts.append(titleJa)
+                }
+                appendUnique(&secondaryParts, publisher, avoiding: primary)
+                appendUnique(&secondaryParts, locationDate, avoiding: primary)
+                if secondaryParts.isEmpty {
+                    appendUnique(&secondaryParts, seriesName, avoiding: primary)
+                }
+
+            case .originalOnly:
+                primary = !titleOrig.isEmpty ? titleOrig : ocrBottom
+                appendUnique(&secondaryParts, publisher, avoiding: primary)
+                appendUnique(&secondaryParts, seriesName, avoiding: primary)
+                appendUnique(&secondaryParts, locationDate, avoiding: primary)
+
+            case .japaneseOnly:
+                primary = !titleJa.isEmpty ? titleJa : (!titleOrig.isEmpty ? titleOrig : ocrBottom)
+                appendUnique(&secondaryParts, publisher, avoiding: primary)
+                appendUnique(&secondaryParts, locationDate, avoiding: primary)
+                if secondaryParts.isEmpty {
+                    appendUnique(&secondaryParts, seriesName, avoiding: primary)
+                }
+            }
+
+            if !primary.isEmpty || !secondaryParts.isEmpty {
+                return ResolvedDigest(
+                    primaryLine: primary,
+                    secondaryLine: secondaryParts.joined(separator: " · ")
+                )
+            }
+        }
+
+        // 4. 表面 OCR フォールバック（右マージンの長文宣伝文は入れない）
+        if !ocrBottom.isEmpty || !ocrLeftShort.isEmpty {
+            let primary = !ocrBottom.isEmpty ? ocrBottom : ocrLeftShort
+            let secondary = (!ocrBottom.isEmpty && !ocrLeftShort.isEmpty && !isSubstantiallySame(ocrLeftShort, ocrBottom))
+                ? ocrLeftShort
+                : ""
+            return ResolvedDigest(primaryLine: primary, secondaryLine: secondary)
+        }
+
+        // 5. ファイル名フォールバック
+        if useFilenameAsCaption {
+            let stem = trimmed((sourceFilename as NSString).deletingPathExtension)
+            if !stem.isEmpty {
+                return ResolvedDigest(primaryLine: stem, secondaryLine: "")
+            }
+        }
+
+        return ResolvedDigest(primaryLine: "", secondaryLine: "")
+    }
+
+    private static func trimmed(_ value: String?) -> String {
+        guard let value else { return "" }
+        return value
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func hasUsableMetadata(_ meta: VersoArchivalMetadata) -> Bool {
+        return !trimmed(meta.titleOriginal).isEmpty
+            || !trimmed(meta.titleJa).isEmpty
+            || !trimmed(meta.publisher?.name).isEmpty
+            || !trimmed(meta.seriesName).isEmpty
+            || !trimmed(meta.locationOriginal).isEmpty
+            || !formatDateRange(meta.dateRange).isEmpty
+    }
+
+    private static func formatDateRange(_ range: VersoArchivalMetadata.DateRange?) -> String {
+        guard let range else { return "" }
+        let prefix = range.circa ? "c. " : ""
+        switch (range.startYear, range.endYear) {
+        case let (s?, e?):
+            if s == e {
+                return "\(prefix)\(s)"
+            }
+            if s % 10 == 0 && e == s + 9 {
+                return "\(prefix)\(s)s"
+            }
+            return "\(prefix)\(s)–\(e)"
+        case let (s?, nil):
+            return "\(prefix)\(s)"
+        case let (nil, e?):
+            return "\(prefix)\(e)"
+        case (nil, nil):
+            return ""
+        }
+    }
+
+    private static func formatLocationAndDate(location: String, dateRange: String) -> String {
+        if !location.isEmpty && !dateRange.isEmpty {
+            return "\(location), \(dateRange)"
+        }
+        return !location.isEmpty ? location : dateRange
+    }
+
+    private static func isSubstantiallySame(_ a: String, _ b: String) -> Bool {
+        let normA = a.lowercased().filter { $0.isLetter || $0.isNumber }
+        let normB = b.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard !normA.isEmpty, !normB.isEmpty else { return false }
+        return normA == normB
+    }
+
+    private static func appendUnique(_ parts: inout [String], _ candidate: String, avoiding primary: String) {
+        guard !candidate.isEmpty else { return }
+        if isSubstantiallySame(candidate, primary) { return }
+        if parts.contains(where: { isSubstantiallySame($0, candidate) }) { return }
+        parts.append(candidate)
+    }
+
+    static func extractShortLeftMarginPhrase(_ rawLeftMargin: String) -> String {
+        let components = rawLeftMargin
+            .components(separatedBy: CharacterSet(charactersIn: "/\n;"))
+            .map { trimmed($0) }
+            .filter { !$0.isEmpty }
+        guard let first = components.first else { return "" }
+        if first.count <= 48 {
+            return first
+        }
+        let prefix = String(first.prefix(47)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix + "…"
+    }
 }
 
 /// ステレオカード合成の設定一式
@@ -153,8 +398,10 @@ struct StereoCardMountConfig: Equatable, Sendable {
     var sizeSpec: StereoCardSizeSpec = .standard
     var printCutStyle: StereoCardPrintCutStyle = .autoFromPreset
     var centerGapStyle: StereoCardCenterGapStyle = .autoFromPreset
-    var textMode: StereoCardTextMode = .ocrAuto
-    var topCenterText: String = ""
+    var textMode: StereoCardTextMode = .bottomDigest
+    var digestLanguage: CardDigestLanguage = CardDigestLanguage.defaultForLaunchLanguage()
+    var digestPrimaryText: String = ""
+    var digestSecondaryText: String = ""
     var bottomCaption: String = ""
     var leftMarginText: String = ""
     var rightMarginText: String = ""
@@ -163,15 +410,25 @@ struct StereoCardMountConfig: Equatable, Sendable {
     var preservedArchFromAI: Bool = false
     var uniformSlotFill: Bool = false
 
-    /// 印字すべきテキスト（OCR抽出または手動入力）が存在するかどうか
+    /// 印字すべきテキスト（ダイジェストまたはクラシック 3 面活版）が存在するかどうか
     var hasPrintableText: Bool {
-        guard textMode != .none else { return false }
-        let trimmedCap = bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasCap = !trimmedCap.isEmpty || (useFilenameAsCaption && !sourceFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        let hasTop = !topCenterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasLeft = !leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasRight = !rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return hasCap || hasTop || hasLeft || hasRight
+        switch textMode {
+        case .none:
+            return false
+        case .bottomDigest:
+            let p = digestPrimaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = digestSecondaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty || !s.isEmpty { return true }
+            let trimmedCap = bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedCap.isEmpty { return true }
+            return useFilenameAsCaption && !sourceFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .classicLetterpress:
+            let trimmedCap = bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasCap = !trimmedCap.isEmpty || (useFilenameAsCaption && !sourceFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let hasLeft = !leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasRight = !rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasCap || hasLeft || hasRight
+        }
     }
 }
 
@@ -503,14 +760,23 @@ enum StereoCardMountRenderer {
         switch config.textMode {
         case .none:
             break
-        case .ocrAuto, .manualTypeset:
-            drawLetterpressTypography(
+        case .bottomDigest:
+            drawBottomDigestTypography(
                 canvasRGB: &canvasRGB,
                 cardW: cardW,
                 cardH: cardH,
                 leftPrintRect: leftRect,
                 rightPrintRect: rightRect,
-                archParams: archParams,
+                mountBaseRGB: baseRGB,
+                config: config
+            )
+        case .classicLetterpress:
+            drawClassicLetterpressTypography(
+                canvasRGB: &canvasRGB,
+                cardW: cardW,
+                cardH: cardH,
+                leftPrintRect: leftRect,
+                rightPrintRect: rightRect,
                 mountBaseRGB: baseRGB,
                 config: config
             )
@@ -868,33 +1134,221 @@ enum StereoCardMountRenderer {
         return 1.0
     }
 
-    // MARK: - CoreGraphics / CoreText 本格活版2行組版タイポグラフィ印字（レポート5章準拠）
+    // MARK: - CoreGraphics / CoreText 活版タイポグラフィ印字（下部ダイジェスト & クラシック 3 面活版）
 
-    private static func drawLetterpressTypography(
+    private static func letterpressInkColors(
+        for mountBaseRGB: (r: UInt8, g: UInt8, b: UInt8)
+    ) -> (primary: NSColor, secondary: NSColor) {
+        // Keystone のチャコールグレー台紙や 1870s ヴィクトリアン・グリーンを含め、
+        // 台紙明度に応じた自然な活版インクトーンに統一（副行も主行比 0.87〜0.88 の高視認性を確保）
+        let luma = 0.299 * Double(mountBaseRGB.r) + 0.587 * Double(mountBaseRGB.g) + 0.114 * Double(mountBaseRGB.b)
+        if luma < 36.0 {
+            return (
+                primary: NSColor(calibratedRed: 0.86, green: 0.84, blue: 0.80, alpha: 0.90),
+                secondary: NSColor(calibratedRed: 0.86, green: 0.84, blue: 0.80, alpha: 0.79)
+            )
+        } else {
+            return (
+                primary: NSColor(calibratedRed: 0.08, green: 0.075, blue: 0.07, alpha: 0.88),
+                secondary: NSColor(calibratedRed: 0.08, green: 0.075, blue: 0.07, alpha: 0.77)
+            )
+        }
+    }
+
+    private static func containsJapaneseGlyphs(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3040...0x309F, // ひらがな
+                 0x30A0...0x30FF, // カタカナ
+                 0x4E00...0x9FFF, // CJK 統合漢字
+                 0x3400...0x4DBF: // CJK 拡張 A
+                return true
+            default:
+                continue
+            }
+        }
+        return false
+    }
+
+    private static func makeDigestPrimaryFont(size: CGFloat) -> NSFont {
+        return NSFont(name: "Baskerville-SemiBold", size: size)
+            ?? NSFont(name: "HiraMinProN-W6", size: size)
+            ?? NSFont(name: "Hiragino Mincho ProN W6", size: size)
+            ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+    }
+
+    private static func makeDigestSecondaryFont(size: CGFloat, containsJapanese: Bool) -> NSFont {
+        if containsJapanese {
+            return NSFont(name: "HiraMinProN-W6", size: size)
+                ?? NSFont(name: "Hiragino Mincho ProN W6", size: size)
+                ?? NSFont.systemFont(ofSize: size, weight: .medium)
+        }
+        return NSFont(name: "Baskerville-SemiBold", size: size)
+            ?? NSFont(name: "Baskerville", size: size)
+            ?? NSFont.systemFont(ofSize: size, weight: .medium)
+    }
+
+    private static func makeFittedCTLine(
+        text: String,
+        fontBuilder: (CGFloat) -> NSFont,
+        initialSize: CGFloat,
+        minSize: CGFloat,
+        maxWidth: CGFloat,
+        color: NSColor,
+        kernRatio: CGFloat
+    ) -> (line: CTLine, bounds: CGRect, fontSize: CGFloat) {
+        var fontSize = initialSize
+        func buildLine(_ str: String, _ size: CGFloat) -> (CTLine, CGRect) {
+            let font = fontBuilder(size)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+                .kern: size * kernRatio
+            ]
+            let attrStr = NSAttributedString(string: str, attributes: attrs)
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+            return (line, bounds)
+        }
+
+        var (line, bounds) = buildLine(text, fontSize)
+        if bounds.width > maxWidth, bounds.width > 0 {
+            let scaled = max(minSize, fontSize * (maxWidth / bounds.width) * 0.98)
+            if scaled < fontSize {
+                fontSize = scaled
+                (line, bounds) = buildLine(text, fontSize)
+            }
+        }
+
+        if bounds.width > maxWidth {
+            // 文字切れ防止：末尾を安全に省略記号（…）でトリム
+            let chars = Array(text)
+            var lo = 1
+            var hi = chars.count
+            var best = "…"
+            while lo <= hi {
+                let mid = (lo + hi) / 2
+                let candidate = String(chars.prefix(mid)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+                let (_, b) = buildLine(candidate, fontSize)
+                if b.width <= maxWidth {
+                    best = candidate
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            (line, bounds) = buildLine(best, fontSize)
+        }
+        return (line, bounds, fontSize)
+    }
+
+    private static func makeFittedSecondaryDigestLine(
+        text: String,
+        initialSize: CGFloat,
+        minSize: CGFloat,
+        maxWidth: CGFloat,
+        color: NSColor
+    ) -> (line: CTLine, bounds: CGRect, fontSize: CGFloat) {
+        // 横幅超過時は豆粒サイズまで無制限に縮小せず、ベースサイズの 85% 下限に達した段階で
+        // 「·」区切りの末尾項目から優先省略してサイズ感と可読性を保つ
+        let minSizeBeforeDrop = max(minSize, initialSize * 0.85)
+        var parts = text.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if parts.isEmpty {
+            parts = [text]
+        }
+        while parts.count > 1 {
+            let candidate = parts.joined(separator: " · ")
+            let hasJa = containsJapaneseGlyphs(candidate)
+            let font = makeDigestSecondaryFont(size: initialSize, containsJapanese: hasJa)
+            let attrStr = NSAttributedString(string: candidate, attributes: [
+                .font: font,
+                .foregroundColor: color,
+                .kern: initialSize * 0.022
+            ])
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+            if bounds.width <= maxWidth {
+                return (line, bounds, initialSize)
+            }
+            // 85% 縮小で収まるなら省略せず縮小採用
+            if bounds.width > 0 {
+                let neededSize = initialSize * (maxWidth / bounds.width) * 0.98
+                if neededSize >= minSizeBeforeDrop {
+                    let scaledFont = makeDigestSecondaryFont(size: neededSize, containsJapanese: hasJa)
+                    let scaledAttr = NSAttributedString(string: candidate, attributes: [
+                        .font: scaledFont,
+                        .foregroundColor: color,
+                        .kern: neededSize * 0.022
+                    ])
+                    let scaledLine = CTLineCreateWithAttributedString(scaledAttr)
+                    let scaledBounds = CTLineGetBoundsWithOptions(scaledLine, .useOpticalBounds)
+                    if scaledBounds.width <= maxWidth {
+                        return (scaledLine, scaledBounds, neededSize)
+                    }
+                }
+            }
+            parts.removeLast()
+        }
+        let finalText = parts.joined(separator: " · ")
+        let finalHasJa = containsJapaneseGlyphs(finalText)
+        return makeFittedCTLine(
+            text: finalText,
+            fontBuilder: { makeDigestSecondaryFont(size: $0, containsJapanese: finalHasJa) },
+            initialSize: initialSize,
+            minSize: minSizeBeforeDrop,
+            maxWidth: maxWidth,
+            color: color,
+            kernRatio: 0.022
+        )
+    }
+
+    /// 新デフォルト：下部余白 1 ヶ所への書誌ダイジェスト印字（最大 2 行・狭余白自動縮小＆1 行フォールバック・厳格クリップ）
+    private static func drawBottomDigestTypography(
         canvasRGB: inout [UInt8],
         cardW: Int,
         cardH: Int,
         leftPrintRect: CGRect,
         rightPrintRect: CGRect,
-        archParams: StereoCardSegmenter.ArchShapeParams,
         mountBaseRGB: (r: UInt8, g: UInt8, b: UInt8),
         config: StereoCardMountConfig
     ) {
-        let captionText: String
-        let trimmedCap = config.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedCap.isEmpty {
-            captionText = trimmedCap
-        } else if config.useFilenameAsCaption && !config.sourceFilename.isEmpty {
-            captionText = (config.sourceFilename as NSString).deletingPathExtension
-        } else {
-            captionText = ""
-        }
+        let resolved: StereoCardDigestResolver.ResolvedDigest = {
+            let p = config.digestPrimaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = config.digestSecondaryText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty || !s.isEmpty {
+                return StereoCardDigestResolver.ResolvedDigest(primaryLine: p, secondaryLine: s)
+            }
+            return StereoCardDigestResolver.resolveAuto(
+                language: config.digestLanguage,
+                archivalMetadataOverride: nil,
+                archivalLLMCache: nil,
+                frontBottomCaption: config.bottomCaption,
+                frontLeftMargin: config.leftMarginText,
+                useFilenameAsCaption: config.useFilenameAsCaption,
+                sourceFilename: config.sourceFilename
+            )
+        }()
 
-        let topNumberText = config.topCenterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let leftText = config.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rightText = config.rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primaryText = resolved.primaryLine.isEmpty ? resolved.secondaryLine : resolved.primaryLine
+        let secondaryText = resolved.primaryLine.isEmpty ? "" : resolved.secondaryLine
+        guard !primaryText.isEmpty else { return }
 
-        guard !captionText.isEmpty || !topNumberText.isEmpty || !leftText.isEmpty || !rightText.isEmpty else { return }
+        // 厳格な下部余白帯の算出（印画紙下端 printBottomY ..< cardH の安全パディング内側）
+        let printBottomY = max(leftPrintRect.maxY, rightPrintRect.maxY)
+        let availH = CGFloat(cardH) - printBottomY
+        guard availH >= 10.0 else { return }
+
+        // 2 行合計で下余白高さの約 68〜78% をバランス良く使えるよう上下パディングを過大にしない
+        let topPad = max(2.0, availH * 0.08)
+        let bottomPad = max(2.0, availH * 0.08)
+        let innerH = availH - topPad - bottomPad
+        guard innerH >= 6.0 else { return }
+
+        let sidePad = max(8.0, CGFloat(cardW) * 0.025)
+        let safeMinX = max(sidePad, leftPrintRect.minX)
+        let safeMaxX = min(CGFloat(cardW) - sidePad, rightPrintRect.maxX)
+        let maxW = safeMaxX - safeMinX
+        guard maxW >= 24.0 else { return }
 
         var rgba = [UInt8](repeating: 255, count: cardW * cardH * 4)
         for i in 0..<(cardW * cardH) {
@@ -920,181 +1374,324 @@ enum StereoCardMountRenderer {
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(true)
 
-        // Keystone のチャコールグレー台紙（luma ~ 72）を含め、実物の活版文字は重厚なチャコールブラック
-        let luma = 0.299 * Double(mountBaseRGB.r) + 0.587 * Double(mountBaseRGB.g) + 0.114 * Double(mountBaseRGB.b)
-        let inkColor: NSColor
-        if luma < 36.0 {
-            inkColor = NSColor(calibratedRed: 0.84, green: 0.82, blue: 0.78, alpha: 0.88)
+        let inks = letterpressInkColors(for: mountBaseRGB)
+        // CoreGraphics bottom-up 座標での厳格クリップ領域（y=0 がカード下端、y=availH が印画紙下端）
+        let clipRect = CGRect(x: safeMinX, y: bottomPad, width: maxW, height: innerH)
+
+        let minReadablePrimary = max(8.0, CGFloat(cardH) * 0.013)
+        let minReadableSecondary = max(7.5, CGFloat(cardH) * 0.012)
+        var useTwoLines = !secondaryText.isEmpty && innerH >= 18.0
+        // 1 行目（主行）：旧 0.0235 比で約 1.40 倍、2 行目（副行）：主行比 0.75（旧比 約 1.45 倍）
+        var primarySize: CGFloat
+        var secondarySize: CGFloat
+
+        if useTwoLines {
+            primarySize = min(max(12.0, CGFloat(cardH) * 0.033), innerH * 0.56)
+            secondarySize = primarySize * 0.75
+            // 2 行の合計高さを下余白の 76%（かつ innerH）以内へ自動フィット
+            let targetTwoLineH = min(innerH, availH * 0.76)
+            let lineGap = max(2.0, primarySize * 0.18)
+            let estTotalH = primarySize * 1.05 + lineGap + secondarySize * 1.05
+            if estTotalH > targetTwoLineH {
+                let scale = targetTwoLineH / estTotalH
+                let candidatePrimary = primarySize * scale
+                let candidateSecondary = secondarySize * scale
+                if candidateSecondary < minReadableSecondary || candidatePrimary < minReadablePrimary {
+                    useTwoLines = false
+                    primarySize = min(max(13.0, CGFloat(cardH) * 0.036), availH * 0.52)
+                    secondarySize = primarySize * 0.75
+                } else {
+                    primarySize = candidatePrimary
+                    secondarySize = candidateSecondary
+                }
+            }
         } else {
-            inkColor = NSColor(calibratedRed: 0.09, green: 0.085, blue: 0.08, alpha: 0.88)
+            // 1 行のみ表示時は下余白高さの約 45〜55% を目安に堂々と配置
+            primarySize = min(max(13.0, CGFloat(cardH) * 0.036), availH * 0.52)
+            secondarySize = primarySize * 0.75
         }
 
-        let captionFontSize = max(11.0, CGFloat(cardH) * 0.025)
-        let topNumFontSize = max(16.0, CGFloat(cardH) * 0.052)
-        let marginOuterFontSize = max(11.5, CGFloat(cardH) * 0.028)
-        let marginInnerFontSize = max(9.5, CGFloat(cardH) * 0.021)
+        ctx.saveGState()
+        ctx.clip(to: clipRect)
+        ctx.textMatrix = .identity
 
-        let captionFont = NSFont(name: "Baskerville-SemiBold", size: captionFontSize)
-            ?? NSFont(name: "Hiragino Mincho ProN W6", size: captionFontSize)
-            ?? NSFont.systemFont(ofSize: captionFontSize, weight: .semibold)
+        let fittedPrimary = makeFittedCTLine(
+            text: primaryText,
+            fontBuilder: makeDigestPrimaryFont(size:),
+            initialSize: primarySize,
+            minSize: minReadablePrimary,
+            maxWidth: maxW,
+            color: inks.primary,
+            kernRatio: 0.025
+        )
 
-        let topNumFont = NSFont(name: "Baskerville-Bold", size: topNumFontSize)
-            ?? NSFont.systemFont(ofSize: topNumFontSize, weight: .bold)
+        if useTwoLines {
+            let fittedSecondary = makeFittedSecondaryDigestLine(
+                text: secondaryText,
+                initialSize: secondarySize,
+                minSize: minReadableSecondary,
+                maxWidth: maxW,
+                color: inks.secondary
+            )
+            let pH = max(fittedPrimary.bounds.height, fittedPrimary.fontSize * 0.85)
+            let sH = max(fittedSecondary.bounds.height, fittedSecondary.fontSize * 0.85)
+            let gap = max(2.0, min(innerH - pH - sH, fittedPrimary.fontSize * 0.24))
+            let blockH = pH + max(0, gap) + sH
+            let blockBottomY = clipRect.midY - blockH * 0.5
 
-        let marginOuterFont = NSFont(name: "Baskerville-SemiBoldItalic", size: marginOuterFontSize)
-            ?? NSFont(name: "Baskerville-Bold", size: marginOuterFontSize)
-            ?? NSFont.systemFont(ofSize: marginOuterFontSize, weight: .bold)
+            // 2 行目（下側・副行）
+            let secX = clipRect.midX - fittedSecondary.bounds.width * 0.5 - fittedSecondary.bounds.minX
+            let secY = blockBottomY - fittedSecondary.bounds.minY
+            ctx.textPosition = CGPoint(x: secX, y: secY)
+            CTLineDraw(fittedSecondary.line, ctx)
 
-        let marginInnerFont = NSFont(name: "Baskerville-SemiBold", size: marginInnerFontSize)
-            ?? NSFont.systemFont(ofSize: marginInnerFontSize, weight: .medium)
+            // 1 行目（上側・主行）
+            let priX = clipRect.midX - fittedPrimary.bounds.width * 0.5 - fittedPrimary.bounds.minX
+            let priY = blockBottomY + sH + max(0, gap) - fittedPrimary.bounds.minY
+            ctx.textPosition = CGPoint(x: priX, y: priY)
+            CTLineDraw(fittedPrimary.line, ctx)
+        } else {
+            let priX = clipRect.midX - fittedPrimary.bounds.width * 0.5 - fittedPrimary.bounds.minX
+            let priY = clipRect.midY - fittedPrimary.bounds.height * 0.5 - fittedPrimary.bounds.minY
+            ctx.textPosition = CGPoint(x: priX, y: priY)
+            CTLineDraw(fittedPrimary.line, ctx)
+        }
 
-        // 1. 下部タイトル（右プリント直下の中央〜やや左寄り：Keystone 規格）
+        ctx.restoreGState()
+
+        for i in 0..<(cardW * cardH) {
+            let si = i * 4
+            let di = i * 3
+            canvasRGB[di]     = rgba[si]
+            canvasRGB[di + 1] = rgba[si + 1]
+            canvasRGB[di + 2] = rgba[si + 2]
+        }
+    }
+
+    /// クラシック 3 面活版（下部タイトル ＋ 左マージン縦書 ＋ 右マージン縦書のみ。中央上番号は廃止）
+    private static func drawClassicLetterpressTypography(
+        canvasRGB: inout [UInt8],
+        cardW: Int,
+        cardH: Int,
+        leftPrintRect: CGRect,
+        rightPrintRect: CGRect,
+        mountBaseRGB: (r: UInt8, g: UInt8, b: UInt8),
+        config: StereoCardMountConfig
+    ) {
+        let captionText: String
+        let trimmedCap = config.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCap.isEmpty {
+            captionText = trimmedCap
+        } else if config.useFilenameAsCaption && !config.sourceFilename.isEmpty {
+            captionText = (config.sourceFilename as NSString).deletingPathExtension
+        } else {
+            captionText = ""
+        }
+
+        let leftText = config.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rightText = config.rightMarginText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !captionText.isEmpty || !leftText.isEmpty || !rightText.isEmpty else { return }
+
+        var rgba = [UInt8](repeating: 255, count: cardW * cardH * 4)
+        for i in 0..<(cardW * cardH) {
+            let si = i * 3
+            let di = i * 4
+            rgba[di]     = canvasRGB[si]
+            rgba[di + 1] = canvasRGB[si + 1]
+            rgba[di + 2] = canvasRGB[si + 2]
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: cardW,
+            height: cardH,
+            bitsPerComponent: 8,
+            bytesPerRow: cardW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+
+        let inkColor = letterpressInkColors(for: mountBaseRGB).primary
+
+        let captionFontSize = max(12.5, CGFloat(cardH) * 0.0315)
+        let marginOuterFontSize = max(13.0, CGFloat(cardH) * 0.0325)
+        let marginInnerFontSize = max(11.0, CGFloat(cardH) * 0.025)
+
+        let marginOuterBuilder: (CGFloat) -> NSFont = { size in
+            NSFont(name: "Baskerville-SemiBoldItalic", size: size)
+                ?? NSFont(name: "Baskerville-Bold", size: size)
+                ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+        }
+        let marginInnerBuilder: (CGFloat) -> NSFont = { size in
+            NSFont(name: "Baskerville-SemiBold", size: size)
+                ?? NSFont.systemFont(ofSize: size, weight: .medium)
+        }
+
+        // 1. 下部タイトル（右プリント直下の中央：Keystone 規格・厳格クリップ＆幅フィット）
         if !captionText.isEmpty {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: captionFont,
-                .foregroundColor: inkColor,
-                .kern: captionFontSize * 0.03
-            ]
-            let attrStr = NSAttributedString(string: captionText, attributes: attrs)
-            let line = CTLineCreateWithAttributedString(attrStr)
-            let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+            let printBottomY = max(leftPrintRect.maxY, rightPrintRect.maxY)
+            let availH = CGFloat(cardH) - printBottomY
+            if availH >= 10.0 {
+                let pad = max(2.0, availH * 0.09)
+                let innerH = max(6.0, availH - pad * 2.0)
+                let sidePad = max(8.0, CGFloat(cardW) * 0.025)
+                let maxCapW = max(24.0, CGFloat(cardW) - sidePad * 2.0)
+                let effFontSize = min(captionFontSize, availH * 0.52)
+                let fitted = makeFittedCTLine(
+                    text: captionText,
+                    fontBuilder: makeDigestPrimaryFont(size:),
+                    initialSize: effFontSize,
+                    minSize: max(7.0, CGFloat(cardH) * 0.011),
+                    maxWidth: maxCapW,
+                    color: inkColor,
+                    kernRatio: 0.03
+                )
+                let clipRect = CGRect(x: sidePad, y: pad, width: maxCapW, height: innerH)
+                var cgX = rightPrintRect.midX - fitted.bounds.width * 0.5 - fitted.bounds.minX
+                cgX = min(max(cgX, clipRect.minX), clipRect.maxX - fitted.bounds.width)
+                let cgY = clipRect.midY - fitted.bounds.height * 0.5 - fitted.bounds.minY
 
-            let bottomSpaceTopY = rightPrintRect.maxY
-            let bottomSpaceH = CGFloat(cardH) - bottomSpaceTopY
-            let centerTopY = bottomSpaceTopY + bottomSpaceH * 0.46
-            let cgY = CGFloat(cardH) - centerTopY - bounds.height * 0.35
-            let cgX = rightPrintRect.midX - bounds.width * 0.5
-
-            ctx.saveGState()
-            ctx.textMatrix = .identity
-            ctx.textPosition = CGPoint(x: cgX, y: cgY)
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
+                ctx.saveGState()
+                ctx.clip(to: clipRect)
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(x: cgX, y: cgY)
+                CTLineDraw(fitted.line, ctx)
+                ctx.restoreGState()
+            }
         }
 
-        // 2. 中央上部のアーチ谷間番号（例: 594）
-        if !topNumberText.isEmpty {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: topNumFont,
-                .foregroundColor: inkColor,
-                .kern: topNumFontSize * 0.04
-            ]
-            let attrStr = NSAttributedString(string: topNumberText, attributes: attrs)
-            let line = CTLineCreateWithAttributedString(attrStr)
-            let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
-
-            let midX = (leftPrintRect.maxX + rightPrintRect.minX) * 0.5
-            let archDropPx = leftPrintRect.height * CGFloat(max(0.14, archParams.topRyRatio))
-            let topY = leftPrintRect.minY + archDropPx * 0.36
-            let cgY = CGFloat(cardH) - topY - bounds.height * 0.5
-            let cgX = midX - bounds.width * 0.5
-
-            ctx.saveGState()
-            ctx.textMatrix = .identity
-            ctx.textPosition = CGPoint(x: cgX, y: cgY)
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
-        }
-
-        // 3. 左マージン縦書き（下から上へ 90°回転：1行または `/` 区切りの2行組み対応）
+        // 2. 左マージン縦書き（下から上へ 90°回転：印画紙高に合わせて自動フィット＆上下端はみ出し防止）
         if !leftText.isEmpty {
             let lines = leftText.components(separatedBy: CharacterSet(charactersIn: "/\n"))
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             let centerY = CGFloat(cardH) - leftPrintRect.midY
             let marginW = leftPrintRect.minX
+            let maxSpan = max(32.0, leftPrintRect.height * 0.94)
+            let minMarginFont = max(6.5, CGFloat(cardH) * 0.011)
 
-            if lines.count >= 2 {
-                // 外側行（例: Keystone View Company）と内側行（例: Manufacturers MADE IN U.S.A. Publishers）
-                let outerStr = NSAttributedString(string: lines[0], attributes: [
-                    .font: marginOuterFont, .foregroundColor: inkColor, .kern: marginOuterFontSize * 0.05
-                ])
-                let innerStr = NSAttributedString(string: lines.dropFirst().joined(separator: "   "), attributes: [
-                    .font: marginInnerFont, .foregroundColor: inkColor, .kern: marginInnerFontSize * 0.04
-                ])
-                let outerLine = CTLineCreateWithAttributedString(outerStr)
-                let innerLine = CTLineCreateWithAttributedString(innerStr)
-                let outerB = CTLineGetBoundsWithOptions(outerLine, .useOpticalBounds)
-                let innerB = CTLineGetBoundsWithOptions(innerLine, .useOpticalBounds)
+            if lines.count >= 2, marginW >= 12.0 {
+                let outerFitted = makeFittedCTLine(
+                    text: lines[0],
+                    fontBuilder: marginOuterBuilder,
+                    initialSize: marginOuterFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.04
+                )
+                let innerFitted = makeFittedCTLine(
+                    text: lines.dropFirst().joined(separator: "   "),
+                    fontBuilder: marginInnerBuilder,
+                    initialSize: marginInnerFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.03
+                )
 
                 ctx.saveGState()
                 ctx.translateBy(x: marginW * 0.36, y: centerY)
                 ctx.rotate(by: .pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -outerB.width * 0.5, y: -outerB.height * 0.35)
-                CTLineDraw(outerLine, ctx)
+                ctx.textPosition = CGPoint(x: -outerFitted.bounds.width * 0.5, y: -outerFitted.bounds.height * 0.35)
+                CTLineDraw(outerFitted.line, ctx)
                 ctx.restoreGState()
 
                 ctx.saveGState()
                 ctx.translateBy(x: marginW * 0.72, y: centerY)
                 ctx.rotate(by: .pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -innerB.width * 0.5, y: -innerB.height * 0.35)
-                CTLineDraw(innerLine, ctx)
+                ctx.textPosition = CGPoint(x: -innerFitted.bounds.width * 0.5, y: -innerFitted.bounds.height * 0.35)
+                CTLineDraw(innerFitted.line, ctx)
                 ctx.restoreGState()
-            } else {
-                let singleStr = NSAttributedString(string: lines[0], attributes: [
-                    .font: marginOuterFont, .foregroundColor: inkColor, .kern: marginOuterFontSize * 0.05
-                ])
-                let singleLine = CTLineCreateWithAttributedString(singleStr)
-                let b = CTLineGetBoundsWithOptions(singleLine, .useOpticalBounds)
+            } else if let first = lines.first, marginW >= 12.0 {
+                let singleFitted = makeFittedCTLine(
+                    text: first,
+                    fontBuilder: marginOuterBuilder,
+                    initialSize: marginOuterFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.04
+                )
                 ctx.saveGState()
                 ctx.translateBy(x: marginW * 0.52, y: centerY)
                 ctx.rotate(by: .pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -b.width * 0.5, y: -b.height * 0.35)
-                CTLineDraw(singleLine, ctx)
+                ctx.textPosition = CGPoint(x: -singleFitted.bounds.width * 0.5, y: -singleFitted.bounds.height * 0.35)
+                CTLineDraw(singleFitted.line, ctx)
                 ctx.restoreGState()
             }
         }
 
-        // 4. 右マージン縦書き（上から下へ 90°回転：1行または `/` 区切りの2行組み対応）
+        // 3. 右マージン縦書き（上から下へ 90°回転：長文も印画紙高へ自動フィット＆安全トランケート）
         if !rightText.isEmpty {
             let lines = rightText.components(separatedBy: CharacterSet(charactersIn: "/\n"))
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             let centerY = CGFloat(cardH) - rightPrintRect.midY
             let rightMarginW = CGFloat(cardW) - rightPrintRect.maxX
+            let maxSpan = max(32.0, rightPrintRect.height * 0.94)
+            let minMarginFont = max(6.5, CGFloat(cardH) * 0.011)
 
-            if lines.count >= 2 {
-                let innerStr = NSAttributedString(string: lines[0], attributes: [
-                    .font: marginInnerFont, .foregroundColor: inkColor, .kern: marginInnerFontSize * 0.04
-                ])
-                let outerStr = NSAttributedString(string: lines.dropFirst().joined(separator: " "), attributes: [
-                    .font: marginInnerFont, .foregroundColor: inkColor, .kern: marginInnerFontSize * 0.04
-                ])
-                let innerLine = CTLineCreateWithAttributedString(innerStr)
-                let outerLine = CTLineCreateWithAttributedString(outerStr)
-                let innerB = CTLineGetBoundsWithOptions(innerLine, .useOpticalBounds)
-                let outerB = CTLineGetBoundsWithOptions(outerLine, .useOpticalBounds)
+            if lines.count >= 2, rightMarginW >= 12.0 {
+                let innerFitted = makeFittedCTLine(
+                    text: lines[0],
+                    fontBuilder: marginInnerBuilder,
+                    initialSize: marginInnerFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.03
+                )
+                let outerFitted = makeFittedCTLine(
+                    text: lines.dropFirst().joined(separator: " "),
+                    fontBuilder: marginInnerBuilder,
+                    initialSize: marginInnerFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.03
+                )
 
                 ctx.saveGState()
                 ctx.translateBy(x: rightPrintRect.maxX + rightMarginW * 0.62, y: centerY)
                 ctx.rotate(by: -.pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -innerB.width * 0.5, y: -innerB.height * 0.35)
-                CTLineDraw(innerLine, ctx)
+                ctx.textPosition = CGPoint(x: -innerFitted.bounds.width * 0.5, y: -innerFitted.bounds.height * 0.35)
+                CTLineDraw(innerFitted.line, ctx)
                 ctx.restoreGState()
 
                 ctx.saveGState()
                 ctx.translateBy(x: rightPrintRect.maxX + rightMarginW * 0.28, y: centerY)
                 ctx.rotate(by: -.pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -outerB.width * 0.5, y: -outerB.height * 0.35)
-                CTLineDraw(outerLine, ctx)
+                ctx.textPosition = CGPoint(x: -outerFitted.bounds.width * 0.5, y: -outerFitted.bounds.height * 0.35)
+                CTLineDraw(outerFitted.line, ctx)
                 ctx.restoreGState()
-            } else {
-                let singleStr = NSAttributedString(string: lines[0], attributes: [
-                    .font: marginInnerFont, .foregroundColor: inkColor, .kern: marginInnerFontSize * 0.04
-                ])
-                let singleLine = CTLineCreateWithAttributedString(singleStr)
-                let b = CTLineGetBoundsWithOptions(singleLine, .useOpticalBounds)
+            } else if let first = lines.first, rightMarginW >= 12.0 {
+                let singleFitted = makeFittedCTLine(
+                    text: first,
+                    fontBuilder: marginInnerBuilder,
+                    initialSize: marginInnerFontSize,
+                    minSize: minMarginFont,
+                    maxWidth: maxSpan,
+                    color: inkColor,
+                    kernRatio: 0.03
+                )
                 ctx.saveGState()
                 ctx.translateBy(x: rightPrintRect.maxX + rightMarginW * 0.48, y: centerY)
                 ctx.rotate(by: -.pi * 0.5)
                 ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: -b.width * 0.5, y: -b.height * 0.35)
-                CTLineDraw(singleLine, ctx)
+                ctx.textPosition = CGPoint(x: -singleFitted.bounds.width * 0.5, y: -singleFitted.bounds.height * 0.35)
+                CTLineDraw(singleFitted.line, ctx)
                 ctx.restoreGState()
             }
         }
@@ -1127,7 +1724,6 @@ enum StereoCardMountRenderer {
                 return ("", "", "", "")
             }
 
-            let leftPrintW = max(1, ctx.leftBox.x1 - ctx.leftBox.x0)
             let printH = max(1, max(ctx.leftBox.y1 - ctx.leftBox.y0, ctx.rightBox.y1 - ctx.rightBox.y0))
             let midX = (ctx.leftBox.x1 + ctx.rightBox.x0) / 2
 
@@ -1190,28 +1786,13 @@ enum StereoCardMountRenderer {
                 }
             }
 
-            // 2. 中央上部のアーチ谷間領域（例: 594, 100, 600）
-            var topCenterText = ""
-            let wedgeW = max(24, Int(Double(leftPrintW) * 0.24))
-            let wedgeH = max(24, Int(Double(printH) * 0.16))
-            let topY0 = max(0, min(ctx.leftBox.y0, ctx.rightBox.y0))
-            if wedgeW >= 20, wedgeH >= 20 {
-                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: midX - wedgeW / 2, y0: topY0, cw: wedgeW, ch: wedgeH)
-                let trimmed = trimDarkOuterScanBorder(sub.rgb, width: sub.w, height: sub.h, trimLeft: false, trimRight: false, trimTop: true, trimBottom: false)
-                topCenterText = performEnhancedVisionOCRWithScore(
-                    rgb: trimmed.rgb,
-                    width: trimmed.w,
-                    height: trimmed.h,
-                    joinSeparator: " ",
-                    minAlnumCount: 1,
-                    minLineConfidence: 0.40,
-                    allowInverted: false
-                ).text
-            }
+            // 2. 中央上部のアーチ谷間領域 OCR は廃止（写真内部の看板文字誤採取を防止）
+            let topCenterText = ""
 
-            // 3. 左マージン領域（上下頭切れ防止のためカード全高の 2%〜98% へ拡張し、+90° / -90° 両回転で高スコアを採用）
+            // 3. 左マージン領域（印画紙境界の被写体文字混入を防ぐため安全マージンを手前で止める）
             var leftText = ""
-            let leftMarginW = ctx.leftBox.x0
+            let marginInset = max(2, w / 250)
+            let leftMarginW = max(0, ctx.leftBox.x0 - marginInset)
             let marginY0 = max(0, min(ctx.leftBox.y0, Int(Double(h) * 0.025)))
             let marginY1 = min(h, max(ctx.leftBox.y1, Int(Double(h) * 0.975)))
             let marginH = marginY1 - marginY0
@@ -1227,11 +1808,12 @@ enum StereoCardMountRenderer {
                 leftText = choice.text
             }
 
-            // 4. 右マージン領域（上下頭切れ防止のためカード全高の 2%〜98% へ拡張し、+90° / -90° 両回転で高スコアを採用）
+            // 4. 右マージン領域（印画紙境界の被写体文字混入を防ぐため安全マージンを外側へオフセット）
             var rightText = ""
-            let rightMarginW = w - ctx.rightBox.x1
+            let rightMarginX0 = min(w, ctx.rightBox.x1 + marginInset)
+            let rightMarginW = max(0, w - rightMarginX0)
             if rightMarginW >= 16, marginH >= 32 {
-                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: ctx.rightBox.x1, y0: marginY0, cw: rightMarginW, ch: marginH)
+                let sub = cropSubRectRGB(rgb, srcW: w, srcH: h, x0: rightMarginX0, y0: marginY0, cw: rightMarginW, ch: marginH)
                 let trimmed = trimDarkOuterScanBorder(sub.rgb, width: sub.w, height: sub.h, trimLeft: false, trimRight: true, trimTop: true, trimBottom: true)
                 let choice = recognizeVerticalMarginBothOrientations(
                     rgb: trimmed.rgb,

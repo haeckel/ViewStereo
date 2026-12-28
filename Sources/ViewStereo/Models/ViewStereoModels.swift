@@ -395,16 +395,23 @@ final class ViewStereoViewModel: ObservableObject {
             UserDefaults.standard.set(cardUniformSlotFill, forKey: "VS.cardUniformSlotFill")
         }
     }
-    @Published var cardTextMode: StereoCardTextMode = .ocrAuto {
+    @Published var cardTextMode: StereoCardTextMode = .bottomDigest {
         didSet {
             UserDefaults.standard.set(cardTextMode.rawValue, forKey: "VS.cardTextMode")
-            if cardTextMode == .ocrAuto, oldValue != .ocrAuto, hasCardMountForOCR {
+            if cardTextMode != .none, oldValue == .none, hasCardMountForOCR,
+               cardBottomCaption.isEmpty, cardLeftMarginText.isEmpty, cardRightMarginText.isEmpty {
                 extractTextsFromOriginalCardMount()
             }
         }
     }
+    @Published var cardDigestLanguage: CardDigestLanguage = CardDigestLanguage.defaultForLaunchLanguage() {
+        didSet {
+            UserDefaults.standard.set(cardDigestLanguage.rawValue, forKey: "VS.cardDigestLanguage")
+        }
+    }
+    @Published var cardDigestManualPrimary: String = ""
+    @Published var cardDigestManualSecondary: String = ""
     @Published var cardBottomCaption: String = ""
-    @Published var cardTopCenterText: String = ""
     @Published var cardLeftMarginText: String = ""
     @Published var cardRightMarginText: String = ""
     @Published var cardUseFilenameAsCaption: Bool = false {
@@ -778,19 +785,78 @@ final class ViewStereoViewModel: ObservableObject {
         return true
     }
 
+    var resolvedAutoCardDigest: StereoCardDigestResolver.ResolvedDigest {
+        let key = currentFolderItemKey()
+        let cache = key.flatMap { archivalLLMMap[$0] }
+        let overrideMeta = activeArchivalMetadataOverride ?? key.flatMap { folderSettingsMap[$0]?.archivalMetadataOverride }
+        return StereoCardDigestResolver.resolveAuto(
+            language: cardDigestLanguage,
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: cache,
+            frontBottomCaption: cardBottomCaption,
+            frontLeftMargin: cardLeftMarginText,
+            useFilenameAsCaption: cardUseFilenameAsCaption,
+            sourceFilename: leftURL?.lastPathComponent ?? ""
+        )
+    }
+
+    var resolvedCardDigest: StereoCardDigestResolver.ResolvedDigest {
+        let key = currentFolderItemKey()
+        let cache = key.flatMap { archivalLLMMap[$0] }
+        let overrideMeta = activeArchivalMetadataOverride ?? key.flatMap { folderSettingsMap[$0]?.archivalMetadataOverride }
+        return StereoCardDigestResolver.resolve(
+            language: cardDigestLanguage,
+            manualPrimary: cardDigestManualPrimary,
+            manualSecondary: cardDigestManualSecondary,
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: cache,
+            frontBottomCaption: cardBottomCaption,
+            frontLeftMargin: cardLeftMarginText,
+            useFilenameAsCaption: cardUseFilenameAsCaption,
+            sourceFilename: leftURL?.lastPathComponent ?? ""
+        )
+    }
+
+    func resetCardDigestManualEdits() {
+        cardDigestManualPrimary = ""
+        cardDigestManualSecondary = ""
+        appliedCardMountConfig = makeCardMountConfig()
+        if hasLoadedImages {
+            captureActiveItemSettingsToFolderMap()
+            renderDisplayPreview()
+        }
+    }
+
     func makeCardMountConfig(filename: String? = nil, preservedArch: Bool? = nil) -> StereoCardMountConfig {
-        StereoCardMountConfig(
+        let effectiveFilename = filename ?? (leftURL?.lastPathComponent ?? "")
+        let key = currentFolderItemKey()
+        let cache = key.flatMap { archivalLLMMap[$0] }
+        let overrideMeta = activeArchivalMetadataOverride ?? key.flatMap { folderSettingsMap[$0]?.archivalMetadataOverride }
+        let digest = StereoCardDigestResolver.resolve(
+            language: cardDigestLanguage,
+            manualPrimary: cardDigestManualPrimary,
+            manualSecondary: cardDigestManualSecondary,
+            archivalMetadataOverride: overrideMeta,
+            archivalLLMCache: cache,
+            frontBottomCaption: cardBottomCaption,
+            frontLeftMargin: cardLeftMarginText,
+            useFilenameAsCaption: cardUseFilenameAsCaption,
+            sourceFilename: effectiveFilename
+        )
+        return StereoCardMountConfig(
             preset: cardMountPreset,
             sizeSpec: cardSizeSpec,
             printCutStyle: cardPrintCutStyle,
             centerGapStyle: cardCenterGapStyle,
             textMode: cardTextMode,
-            topCenterText: cardTopCenterText,
+            digestLanguage: cardDigestLanguage,
+            digestPrimaryText: digest.primaryLine,
+            digestSecondaryText: digest.secondaryLine,
             bottomCaption: cardBottomCaption,
             leftMarginText: cardLeftMarginText,
             rightMarginText: cardRightMarginText,
             useFilenameAsCaption: cardUseFilenameAsCaption,
-            sourceFilename: filename ?? (leftURL?.lastPathComponent ?? ""),
+            sourceFilename: effectiveFilename,
             preservedArchFromAI: preservedArch ?? hasPreservedArch,
             uniformSlotFill: cardUniformSlotFill
         )
@@ -799,8 +865,9 @@ final class ViewStereoViewModel: ObservableObject {
     func clearCardMountTexts() {
         ocrGeneration += 1
         isRunningCardOCR = false
+        cardDigestManualPrimary = ""
+        cardDigestManualSecondary = ""
         cardBottomCaption = ""
-        cardTopCenterText = ""
         cardLeftMarginText = ""
         cardRightMarginText = ""
     }
@@ -859,10 +926,9 @@ final class ViewStereoViewModel: ObservableObject {
             guard gen == self.ocrGeneration else { return }
             isRunningCardOCR = false
             cardBottomCaption = recognized.bottomCaption
-            cardTopCenterText = recognized.topCenter
             cardLeftMarginText = recognized.leftMargin
             cardRightMarginText = recognized.rightMargin
-            let foundCount = [recognized.bottomCaption, recognized.topCenter, recognized.leftMargin, recognized.rightMargin].filter { !$0.isEmpty }.count
+            let foundCount = [recognized.bottomCaption, recognized.leftMargin, recognized.rightMargin].filter { !$0.isEmpty }.count
             statusMessage = foundCount > 0
                 ? "OCR extracted \(foundCount) text zone(s) from card mount."
                 : "No readable text detected on card mount."
@@ -870,7 +936,7 @@ final class ViewStereoViewModel: ObservableObject {
             // 初期検証レコードの OCR キャッシュおよび検索索引も最新結果へ同期する
             if let key = currentFolderItemKey(), var ver = initialVerificationsMap[key] {
                 ver.ocrBottomCaption = recognized.bottomCaption
-                ver.ocrTopCenter = recognized.topCenter
+                ver.ocrTopCenter = ""
                 ver.ocrLeftMargin = recognized.leftMargin
                 ver.ocrRightMargin = recognized.rightMargin
                 initialVerificationsMap[key] = ver
@@ -2223,11 +2289,13 @@ final class ViewStereoViewModel: ObservableObject {
             self.cardUniformSlotFill = ud.bool(forKey: "VS.cardUniformSlotFill")
         }
         if let ctm = ud.string(forKey: "VS.cardTextMode") {
-            if let tm = StereoCardTextMode(rawValue: ctm) {
-                self.cardTextMode = tm
-            } else {
-                self.cardTextMode = .ocrAuto
-            }
+            self.cardTextMode = StereoCardTextMode.fromPersistedRaw(ctm)
+        }
+        if let cdl = ud.string(forKey: "VS.cardDigestLanguage"),
+           let lang = CardDigestLanguage(rawValue: cdl) {
+            self.cardDigestLanguage = lang
+        } else {
+            self.cardDigestLanguage = CardDigestLanguage.defaultForLaunchLanguage()
         }
         if ud.object(forKey: "VS.cardUseFilenameAsCaption") != nil {
             self.cardUseFilenameAsCaption = ud.bool(forKey: "VS.cardUseFilenameAsCaption")
@@ -2631,9 +2699,7 @@ final class ViewStereoViewModel: ObservableObject {
             resetVintageRestoration(renderPreview: false)
             resetColorization(renderPreview: false)
         }
-        if cardTextMode != .manualTypeset {
-            clearCardMountTexts()
-        }
+        clearCardMountTexts()
         workspaceActiveItemID = url.path
         workspaceItemStatuses[url.path] = .processing
         leftURL = url
@@ -2812,7 +2878,7 @@ final class ViewStereoViewModel: ObservableObject {
             currentMountContext = res.mountCtx
             cachedMountHint = res.cachedMeta?.mountAppearanceHint
             pendingRestoredMaskGuideOverride = nil
-            if cardTextMode == .ocrAuto && restoredFolderSettings == nil {
+            if cardTextMode != .none && restoredFolderSettings == nil {
                 clearCardMountTexts()
             }
             rawLeftRGB = res.left
@@ -2867,16 +2933,15 @@ final class ViewStereoViewModel: ObservableObject {
 
             statusMessage = res.isContainerStereo ? "Loaded Stereo Container (\(res.width)×\(res.height))" : "Loaded SBS (\(res.width)×\(res.height))"
             let hasCardMount = (res.mountCtx != nil || res.cachedMeta?.mountAppearanceHint != nil)
-            if cardTextMode == .ocrAuto, hasCardMount, restoredFolderSettings == nil {
+            if cardTextMode != .none, hasCardMount, restoredFolderSettings == nil {
                 if let root = currentFolderRootURL(),
                    let relKey = WorkspaceFolderSettingsStore.relativeKey(for: url, in: root),
                    let cached = initialVerificationsMap[relKey],
-                   ![cached.ocrBottomCaption, cached.ocrTopCenter, cached.ocrLeftMargin, cached.ocrRightMargin]
+                   ![cached.ocrBottomCaption, cached.ocrLeftMargin, cached.ocrRightMargin]
                     .compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
                     .filter({ !$0.isEmpty })
                     .isEmpty {
                     cardBottomCaption = cached.ocrBottomCaption ?? ""
-                    cardTopCenterText = cached.ocrTopCenter ?? ""
                     cardLeftMarginText = cached.ocrLeftMargin ?? ""
                     cardRightMarginText = cached.ocrRightMargin ?? ""
                     appliedCardMountConfig = makeCardMountConfig()
@@ -2974,9 +3039,7 @@ final class ViewStereoViewModel: ObservableObject {
             resetVintageRestoration(renderPreview: false)
             resetColorization(renderPreview: false)
         }
-        if cardTextMode != .manualTypeset {
-            clearCardMountTexts()
-        }
+        clearCardMountTexts()
         workspaceActiveItemID = activeID
         workspaceItemStatuses[activeID] = .processing
         leftURL = left
@@ -3033,7 +3096,7 @@ final class ViewStereoViewModel: ObservableObject {
             hasPreservedArch = false
             currentMountContext = nil
         cachedMountHint = nil
-            if cardTextMode == .ocrAuto {
+            if cardTextMode != .none {
                 clearCardMountTexts()
             }
             alignedLeftRGB = nil
@@ -5778,11 +5841,14 @@ final class ViewStereoViewModel: ObservableObject {
             cardCenterGapStyleRaw: cardCenterGapStyle.rawValue,
             cardTextModeRaw: cardTextMode.rawValue,
             cardBottomCaption: cardBottomCaption,
-            cardTopCenterText: cardTopCenterText,
+            cardTopCenterText: "",
             cardLeftMarginText: cardLeftMarginText,
             cardRightMarginText: cardRightMarginText,
             cardUseFilenameAsCaption: cardUseFilenameAsCaption,
             cardUniformSlotFill: cardUniformSlotFill,
+            cardDigestLanguageRaw: cardDigestLanguage.rawValue,
+            cardDigestManualPrimary: cardDigestManualPrimary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cardDigestManualPrimary,
+            cardDigestManualSecondary: cardDigestManualSecondary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cardDigestManualSecondary,
             isRestorationEnabled: isRestorationEnabled,
             removeRedStamp: removeRedStamp,
             restorationPrintToneRaw: restorationPrintTone.rawValue,
@@ -5905,13 +5971,17 @@ final class ViewStereoViewModel: ObservableObject {
         if let s = StereoCardSizeSpec(rawValue: snap.cardSizeSpecRaw) { cardSizeSpec = s }
         if let cut = StereoCardPrintCutStyle(rawValue: snap.cardPrintCutStyleRaw) { cardPrintCutStyle = cut }
         if let gap = StereoCardCenterGapStyle(rawValue: snap.cardCenterGapStyleRaw) { cardCenterGapStyle = gap }
-        if let tm = StereoCardTextMode(rawValue: snap.cardTextModeRaw) { cardTextMode = tm }
+        cardTextMode = StereoCardTextMode.fromPersistedRaw(snap.cardTextModeRaw)
         cardBottomCaption = snap.cardBottomCaption
-        cardTopCenterText = snap.cardTopCenterText
         cardLeftMarginText = snap.cardLeftMarginText
         cardRightMarginText = snap.cardRightMarginText
         cardUseFilenameAsCaption = snap.cardUseFilenameAsCaption
         cardUniformSlotFill = snap.cardUniformSlotFill ?? false
+        if let langRaw = snap.cardDigestLanguageRaw, let lang = CardDigestLanguage(rawValue: langRaw) {
+            cardDigestLanguage = lang
+        }
+        cardDigestManualPrimary = snap.cardDigestManualPrimary ?? ""
+        cardDigestManualSecondary = snap.cardDigestManualSecondary ?? ""
 
         isRestorationEnabled = snap.isRestorationEnabled
         removeRedStamp = snap.removeRedStamp ?? false
@@ -6029,13 +6099,17 @@ final class ViewStereoViewModel: ObservableObject {
         if let sizeSpec = StereoCardSizeSpec(rawValue: s.cardSizeSpecRaw) { cardSizeSpec = sizeSpec }
         if let cutStyle = StereoCardPrintCutStyle(rawValue: s.cardPrintCutStyleRaw) { cardPrintCutStyle = cutStyle }
         if let gapStyle = StereoCardCenterGapStyle(rawValue: s.cardCenterGapStyleRaw) { cardCenterGapStyle = gapStyle }
-        if let textMode = StereoCardTextMode(rawValue: s.cardTextModeRaw) { cardTextMode = textMode }
+        cardTextMode = StereoCardTextMode.fromPersistedRaw(s.cardTextModeRaw)
         cardBottomCaption = s.cardBottomCaption
-        cardTopCenterText = s.cardTopCenterText
         cardLeftMarginText = s.cardLeftMarginText
         cardRightMarginText = s.cardRightMarginText
         cardUseFilenameAsCaption = s.cardUseFilenameAsCaption
         if let uniformFill = s.cardUniformSlotFill { cardUniformSlotFill = uniformFill }
+        if let langRaw = s.cardDigestLanguageRaw, let lang = CardDigestLanguage(rawValue: langRaw) {
+            cardDigestLanguage = lang
+        }
+        cardDigestManualPrimary = s.cardDigestManualPrimary ?? ""
+        cardDigestManualSecondary = s.cardDigestManualSecondary ?? ""
 
         isApplyingRestorationBatch = true
         isRestorationEnabled = s.isRestorationEnabled
@@ -6988,8 +7062,36 @@ final class ViewStereoViewModel: ObservableObject {
         activeArchivalMetadataOverride != nil
     }
 
-    /// 現在の編集画面 4 欄テキスト＋裏面 OCR テキストと、保存されている `auto/<itemHash>.json` キャッシュの入力元ハッシュが異なるか。
-    /// （表面 OCR または裏面 OCR が進行中の間は不要な点滅・誤警告を防ぐため `false` を返す）
+    /// 旧キャッシュ（廃止済みの `[CARD SIDE: FRONT_TOP_CENTER]` セクション含有）との後方互換比較用正規化。
+    /// `FRONT_TOP_CENTER` セクションのみを除去し、空白・改行差を正規化した文字列を返す。
+    nonisolated static func normalizedSourceInputIgnoringTopCenter(_ raw: String) -> String {
+        let lines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        var kept: [String] = []
+        var skippingTopCenter = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("[CARD SIDE:") {
+                if trimmed.hasPrefix("[CARD SIDE: FRONT_TOP_CENTER]") {
+                    skippingTopCenter = true
+                    continue
+                } else {
+                    skippingTopCenter = false
+                }
+            }
+            if skippingTopCenter { continue }
+            if !trimmed.isEmpty {
+                kept.append(trimmed)
+            }
+        }
+        return kept.joined(separator: "\n")
+    }
+
+    /// 現在の編集画面 3 欄テキスト＋裏面 OCR テキストと、保存されている `auto/<itemHash>.json` キャッシュの入力元ハッシュが異なるか。
+    /// （表面 OCR または裏面 OCR が進行中の間は不要な点滅・誤警告を防ぐため `false` を返す。
+    ///  また、旧キャッシュとの差分が廃止済み `[CARD SIDE: FRONT_TOP_CENTER]` セクションの有無のみの場合は Stale とみなさない）
     var isCurrentArchivalCacheStale: Bool {
         guard !hasManualArchivalOverride,
               !isRunningCardOCR,
@@ -7000,7 +7102,18 @@ final class ViewStereoViewModel: ObservableObject {
         }
         let input = currentArchivalOCRInput()
         if input.isEmpty { return true }
-        return cached.rawSourceHash != input.rawSourceHash()
+        if cached.rawSourceHash == input.rawSourceHash() {
+            return false
+        }
+        if let savedSource = cached.sourceInputText,
+           savedSource.contains("[CARD SIDE: FRONT_TOP_CENTER]") {
+            let normalizedSaved = Self.normalizedSourceInputIgnoringTopCenter(savedSource)
+            let normalizedCurrent = Self.normalizedSourceInputIgnoringTopCenter(input.formattedLabeledText())
+            if !normalizedSaved.isEmpty && normalizedSaved == normalizedCurrent {
+                return false
+            }
+        }
+        return true
     }
 
     /// インスペクタ「根拠スパン・OCR 補正メモ」内に表示する入力 OCR 生テキスト（参照用）
@@ -7114,7 +7227,7 @@ final class ViewStereoViewModel: ObservableObject {
     func currentArchivalOCRInput() -> ArchivalOCRInput {
         return ViewStereoLLMService.makeOCRInput(
             bottomCaption: cardBottomCaption,
-            topCenter: cardTopCenterText,
+            topCenter: "",
             leftMargin: cardLeftMarginText,
             rightMargin: cardRightMarginText,
             versoBody: activeVersoOCRText,
@@ -7171,6 +7284,10 @@ final class ViewStereoViewModel: ObservableObject {
                     )
                 }
                 self.syncBrowserOCRSearchIndex()
+                if self.cardTextMode == .bottomDigest && self.hasLoadedImages {
+                    self.appliedCardMountConfig = self.makeCardMountConfig()
+                    self.renderDisplayPreview()
+                }
             }
             if outcome.wasCacheHit {
                 self.statusMessage = String(localized: "llm_extraction_cache_hit_status")
@@ -7189,15 +7306,15 @@ final class ViewStereoViewModel: ObservableObject {
            let title = meta.titleOriginal, !title.isEmpty {
             cardBottomCaption = title
         }
-        if cardTopCenterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let catalog = meta.catalogNumber, !catalog.isEmpty {
-            cardTopCenterText = catalog
-        }
         captureActiveItemSettingsToFolderMap(force: true)
         if let key = currentFolderItemKey(), let folder = currentFolderRootURL() {
             saveWorkspaceFolderItem(relKey: key, in: folder, silent: true)
         }
         syncBrowserOCRSearchIndex()
+        if cardTextMode == .bottomDigest && hasLoadedImages {
+            appliedCardMountConfig = makeCardMountConfig()
+            renderDisplayPreview()
+        }
         statusMessage = String(localized: "llm_metadata_applied_manual_status")
     }
 
@@ -7209,6 +7326,10 @@ final class ViewStereoViewModel: ObservableObject {
             saveWorkspaceFolderItem(relKey: key, in: folder, silent: true)
         }
         syncBrowserOCRSearchIndex()
+        if cardTextMode == .bottomDigest && hasLoadedImages {
+            appliedCardMountConfig = makeCardMountConfig()
+            renderDisplayPreview()
+        }
     }
 
     /// Pass 2: 現在の OCR 原文からオンデマンドで日本語訳ドラフトを生成する（空・ノイズ入力ガード＋拒否文フィルタ＋想定外 Unicode スクリプト検出付き）
@@ -7327,7 +7448,7 @@ final class ViewStereoViewModel: ObservableObject {
                 let ver = self.initialVerificationsMap[key]
                 let input = ViewStereoLLMService.makeOCRInput(
                     bottomCaption: (manual?.cardBottomCaption.isEmpty == false ? manual!.cardBottomCaption : (ver?.ocrBottomCaption ?? "")),
-                    topCenter: (manual?.cardTopCenterText.isEmpty == false ? manual!.cardTopCenterText : (ver?.ocrTopCenter ?? "")),
+                    topCenter: "",
                     leftMargin: (manual?.cardLeftMarginText.isEmpty == false ? manual!.cardLeftMarginText : (ver?.ocrLeftMargin ?? "")),
                     rightMargin: (manual?.cardRightMarginText.isEmpty == false ? manual!.cardRightMarginText : (ver?.ocrRightMargin ?? "")),
                     sourceURL: nil
@@ -8332,9 +8453,7 @@ final class ViewStereoViewModel: ObservableObject {
             }
         }
 
-        if cardTextMode != .manualTypeset {
-            clearCardMountTexts()
-        }
+        clearCardMountTexts()
         let config = StereoBatchProcessor.BatchRunConfiguration(
             items: items,
             outDir: outDir,
@@ -8438,9 +8557,8 @@ final class ViewStereoViewModel: ObservableObject {
                     isSingleSBSInput = (item.rightURL == nil)
                     hasPreservedArch = preservedArch
                     currentMountContext = mountCtx
-                    if !config.verifyOnly && config.baseCardConfig.textMode == .ocrAuto {
+                    if !config.verifyOnly && config.baseCardConfig.textMode != .none {
                         cardBottomCaption = itemCfg.bottomCaption
-                        cardTopCenterText = itemCfg.topCenterText
                         cardLeftMarginText = itemCfg.leftMarginText
                         cardRightMarginText = itemCfg.rightMarginText
                     }
@@ -8464,9 +8582,8 @@ final class ViewStereoViewModel: ObservableObject {
                     isSingleSBSInput = false
                     hasPreservedArch = preservedArch
                     currentMountContext = mountCtx
-                    if config.baseCardConfig.textMode == .ocrAuto {
+                    if config.baseCardConfig.textMode != .none {
                         cardBottomCaption = itemCfg.bottomCaption
-                        cardTopCenterText = itemCfg.topCenterText
                         cardLeftMarginText = itemCfg.leftMarginText
                         cardRightMarginText = itemCfg.rightMarginText
                     }
