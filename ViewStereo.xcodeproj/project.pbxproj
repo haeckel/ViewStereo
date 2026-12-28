@@ -28,6 +28,7 @@
 		SW0100880000000000000001 /* StereoRAFTColorMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200880000000000000001 /* StereoRAFTColorMatcher.swift */; };
 		SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */; };
 		SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200210000000000000001 /* WorkspaceBrowserModels.swift */; };
+		SW0100900000000000000001 /* VersoPairMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200900000000000000001 /* VersoPairMatcher.swift */; };
 		SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */; };
 		SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200230000000000000001 /* WorkspaceOutlineView.swift */; };
 		SW0100250000000000000001 /* ViewStereoMetalDIBR.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */; };
@@ -150,6 +151,7 @@
 		SW0200880000000000000001 /* StereoRAFTColorMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRAFTColorMatcher.swift; sourceTree = "<group>"; };
 		SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoDepthSynthesizer.swift; sourceTree = "<group>"; };
 		SW0200210000000000000001 /* WorkspaceBrowserModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBrowserModels.swift; sourceTree = "<group>"; };
+		SW0200900000000000000001 /* VersoPairMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersoPairMatcher.swift; sourceTree = "<group>"; };
 		SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileBrowserView.swift; sourceTree = "<group>"; };
 		SW0200230000000000000001 /* WorkspaceOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOutlineView.swift; sourceTree = "<group>"; };
 		SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoMetalDIBR.swift; sourceTree = "<group>"; };
@@ -274,6 +276,7 @@
 				SW1100000000000000000001 /* StereoRedStampRemover.swift */,
 				SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */,
 				SW0200210000000000000001 /* WorkspaceBrowserModels.swift */,
+				SW0200900000000000000001 /* VersoPairMatcher.swift */,
 				SW0200990000000000000001 /* ViewStereoLibraryManager.swift */,
 				SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */,
 				SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */,
@@ -470,6 +473,7 @@
 				SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */,
 				SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */,
 				SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */,
+				SW0100900000000000000001 /* VersoPairMatcher.swift in Sources */,
 				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */,
 				SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */,

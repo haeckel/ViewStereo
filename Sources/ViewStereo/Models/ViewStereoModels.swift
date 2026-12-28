@@ -440,6 +440,8 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var isRunningArchivalTranslation: Bool = false
     @Published var archivalLLMWarningMessage: String? = nil
     @Published var archivalTranslationScriptWarnings: [String] = []
+    /// 現在開いているカードに紐づく裏面（Verso）画像 URL（表裏 2 枚ドロップ・手動/自動ペアリングで設定）
+    @Published var activeVersoURL: URL? = nil
     @Published var isRunningInitialVerification: Bool = false
     @Published var initialVerificationCompletedCount: Int = 0
     @Published var initialVerificationTotalCount: Int = 0
@@ -2537,8 +2539,16 @@ final class ViewStereoViewModel: ObservableObject {
             }
             if containsReel {
                 setVirtualWorkspaceSelection(urls: filtered)
+            } else if let versoMatch = VersoPairMatcher.matchTwoDroppedFiles(filtered[0], filtered[1]) {
+                // 表裏ペア（規則 1〜4）成立時は L/R 別画像として誤結合せず、表面を単体ロードしつつ裏面 URL を保持
+                prepareStandaloneSingleMediaSessionIfNeeded(for: versoMatch.front)
+                enterEditorSurfaceForDirectSingleMedia()
+                activeVersoURL = versoMatch.verso
+                pendingForceAutoAlignOnLoad = shouldForceAutoAlignForURL(versoMatch.front)
+                loadSingleSBSImage(url: versoMatch.front)
             } else {
                 syncWorkspaceRootIfNeeded(for: filtered[0])
+                activeVersoURL = nil
                 if interactionMode == .library {
                     loadOriginalSourceForLibrary(left: filtered[0], right: filtered[1])
                 } else {

@@ -685,4 +685,162 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
         // PNG では ImageIO が IPTC DateCreated を EXIF DateTimeOriginal へブリッジ保持する
         XCTAssertTrue((pngEXIF[kCGImagePropertyExifDateTimeOriginal] as? String)?.hasPrefix("1904:01:01") == true)
     }
+
+    // MARK: - Phase B (Step 1): Verso Persistence, ItemHash Invariance & Stale Detection
+
+    func testVersoPairingPreservesItemHashAndBackwardCompatibleDecoding() throws {
+        let relKey = "562320ec-5181-41a3-bf90-6961cd666df1_3000.tif"
+        let hashBefore = ViewStereoLibraryManager.shared.itemHash(for: relKey)
+
+        // 旧 JSON（versoRelativePath / versoPairingDisabled / versoRotationOverride を一切含まない v0.5.3 形式）
+        let legacyJSON = """
+        {
+          "updatedAt": "2026-12-27T00:00:00Z",
+          "stereoCardModeRaw": "Auto",
+          "useCoreMLCardSegmentation": true,
+          "frameStyleRaw": "Window",
+          "autoAlignOnLoad": true,
+          "autoColorModeRaw": "Off",
+          "keepOriginalAspectRatio": true,
+          "usePersonMotionMask": false,
+          "useAttentionSaliency": false,
+          "removeUnilateralNoise": false,
+          "isSwapped": false,
+          "windowShiftX": 0.0,
+          "cardMountPresetRaw": "Keystone Gray (1900s)",
+          "cardSizeSpecRaw": "Cabinet (7x4.5 in)",
+          "cardPrintCutStyleRaw": "Arch Top",
+          "cardCenterGapStyleRaw": "Auto",
+          "cardTextModeRaw": "Letterpress (Auto OCR)",
+          "cardBottomCaption": "Doll Factory, Sonneberg",
+          "cardTopCenterText": "",
+          "cardLeftMarginText": "",
+          "cardRightMarginText": "",
+          "cardUseFilenameAsCaption": false,
+          "isRestorationEnabled": false,
+          "restorationPrintToneRaw": "auto",
+          "restorationAutoLevel": 0.0,
+          "restorationLocalContrast": 0.0,
+          "restorationDeblurStrength": 0.0,
+          "restorationTextureProtection": 0.5,
+          "restorationColorizationModeRaw": "off",
+          "restorationColorStrength": 0.0,
+          "restorationPaperWarmth": 0.0,
+          "virtualDepthBasePercent": 2.0,
+          "depthGamma": 1.0,
+          "exportLayoutRaw": "sbs",
+          "exportImageFormatRaw": "jpeg"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var settings = try decoder.decode(FolderItemSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(settings.versoRelativePath)
+        XCTAssertNil(settings.versoPairingDisabled)
+        XCTAssertNil(settings.versoRotationOverride)
+
+        // 裏面手動紐付け・回転上書きを付与しても isSameValues が差分を検知し、itemHash は不変であること
+        let originalCopy = settings
+        settings.versoRelativePath = "562320ec-5181-41a3-bf90-6961cd666df1_3000_verso.jpg"
+        settings.versoRotationOverride = 180
+        XCTAssertFalse(settings.isSameValues(as: originalCopy))
+
+        let hashAfter = ViewStereoLibraryManager.shared.itemHash(for: relKey)
+        XCTAssertEqual(hashBefore, hashAfter)
+    }
+
+    func testVersoOCRCacheRoundTripAndStaleDetectionWithoutOverwritingManualOverride() throws {
+        let relKey = "05e18e4b_3000.jpg"
+        let frontFile = tempWorkspaceDir.appendingPathComponent(relKey)
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: frontFile)
+
+        // 1. auto/<itemHash>.json へ VersoOCRCacheRecord を保存・読込ラウンドトリップ
+        let versoRecord = VersoOCRCacheRecord(
+            extractedText: "You are looking north from a point almost three hundred feet above the Tennessee River.",
+            detectedRotationDeg: 90,
+            appliedRotationDeg: 90,
+            isLikelyCatalogList: false,
+            versoFingerprint: "05e18e4b_3000_back.jpg|1265072|1735300000",
+            extractedAt: Date(timeIntervalSince1970: 1_735_300_100)
+        )
+        try WorkspaceFolderSettingsStore.saveVersoOCRCache(
+            relKey: relKey,
+            record: versoRecord,
+            in: tempWorkspaceDir
+        )
+        let loaded = try XCTUnwrap(WorkspaceFolderSettingsStore.load(from: tempWorkspaceDir))
+        XCTAssertEqual(loaded.versoOCRByKey?[relKey], versoRecord)
+
+        // 2. 表面のみの AI キャッシュがある場合、versoBody 追加で rawSourceHash が変動し Stale 検知されること
+        let frontOnlyInput = ArchivalOCRInput(frontCaption: "Confederate Signal Station, Lookout Mt.")
+        let withVersoInput = ArchivalOCRInput(
+            frontCaption: "Confederate Signal Station, Lookout Mt.",
+            versoBody: versoRecord.extractedText
+        )
+        XCTAssertNotEqual(frontOnlyInput.rawSourceHash(), withVersoInput.rawSourceHash())
+
+        // 3. 手動確定済みの archivalMetadataOverride は、auto/<itemHash>.json 更新後も絶対上書きされないこと
+        let manualMeta = VersoArchivalMetadata(
+            schemaVersion: 1,
+            titleOriginal: "User Confirmed Title",
+            titleJa: "ユーザー確定タイトル"
+        )
+        let manualSettings = FolderItemSettings(
+            updatedAt: Date(),
+            stereoCardModeRaw: "Auto",
+            useCoreMLCardSegmentation: true,
+            frameStyleRaw: "Window",
+            autoAlignOnLoad: true,
+            autoColorModeRaw: "Off",
+            keepOriginalAspectRatio: true,
+            usePersonMotionMask: false,
+            useAttentionSaliency: false,
+            removeUnilateralNoise: false,
+            isSwapped: false,
+            windowShiftX: 0.0,
+            maskGuideOverride: nil,
+            cardMountPresetRaw: "Keystone Gray (1900s)",
+            cardSizeSpecRaw: "Cabinet (7x4.5 in)",
+            cardPrintCutStyleRaw: "Arch Top",
+            cardCenterGapStyleRaw: "Auto",
+            cardTextModeRaw: "Letterpress (Auto OCR)",
+            cardBottomCaption: "",
+            cardTopCenterText: "",
+            cardLeftMarginText: "",
+            cardRightMarginText: "",
+            cardUseFilenameAsCaption: false,
+            isRestorationEnabled: false,
+            restorationPrintToneRaw: "auto",
+            restorationAutoLevel: 0.0,
+            restorationLocalContrast: 0.0,
+            restorationDeblurStrength: 0.0,
+            restorationTextureProtection: 0.5,
+            restorationColorizationModeRaw: "off",
+            restorationColorStrength: 0.0,
+            restorationPaperWarmth: 0.0,
+            virtualDepthBasePercent: 2.0,
+            depthGamma: 1.0,
+            exportLayoutRaw: "sbs",
+            exportImageFormatRaw: "jpeg",
+            archivalMetadataOverride: manualMeta
+        )
+        try WorkspaceFolderSettingsStore.saveItem(
+            relKey: relKey,
+            settings: manualSettings,
+            initialVerification: nil,
+            in: tempWorkspaceDir
+        )
+        // 裏面 OCR キャッシュ再保存後も manualOverride が無傷で保持されること
+        var updatedVerso = versoRecord
+        updatedVerso.extractedText += " Updated."
+        try WorkspaceFolderSettingsStore.saveVersoOCRCache(
+            relKey: relKey,
+            record: updatedVerso,
+            in: tempWorkspaceDir
+        )
+        let reloaded = try XCTUnwrap(WorkspaceFolderSettingsStore.load(from: tempWorkspaceDir))
+        XCTAssertEqual(reloaded.items[relKey]?.archivalMetadataOverride?.titleOriginal, "User Confirmed Title")
+        XCTAssertEqual(reloaded.versoOCRByKey?[relKey]?.extractedText, updatedVerso.extractedText)
+        _ = manualSettings.updatedAt
+    }
 }

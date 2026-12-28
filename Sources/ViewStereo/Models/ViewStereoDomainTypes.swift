@@ -416,19 +416,23 @@ struct StereoBatchItem: Identifiable, Sendable {
     let leftURL: URL
     let rightURL: URL? // nil の場合は SBS 単体画像または動画
     let reelOrigin: ViewMasterReelOrigin?
+    /// ペアリングされた裏面（Verso）画像 URL（`id`・`itemHash` には一切影響させない）
+    let versoURL: URL?
 
     init(
         baseName: String,
         displayLabel: String,
         leftURL: URL,
         rightURL: URL?,
-        reelOrigin: ViewMasterReelOrigin? = nil
+        reelOrigin: ViewMasterReelOrigin? = nil,
+        versoURL: URL? = nil
     ) {
         self.baseName = baseName
         self.displayLabel = displayLabel
         self.leftURL = leftURL
         self.rightURL = rightURL
         self.reelOrigin = reelOrigin
+        self.versoURL = versoURL
     }
 
     var isViewMasterScene: Bool {

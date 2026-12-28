@@ -226,7 +226,9 @@ enum WorkspaceScanner {
     static func scanDirectory(
         _ dir: URL,
         pairingMode: StereoBatchPairingMode,
-        customOutputFolder: URL?
+        customOutputFolder: URL?,
+        rootFolder: URL? = nil,
+        folderSettingsByRelKey: [String: FolderItemSettings] = [:]
     ) -> [WorkspaceBrowserNode] {
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: dir,
@@ -297,7 +299,13 @@ enum WorkspaceScanner {
             $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
         }
 
-        let batchItems = pairImageFiles(imageFiles, mode: pairingMode)
+        let effectiveRoot = rootFolder ?? dir
+        let batchItems = pairImageFiles(
+            imageFiles,
+            mode: pairingMode,
+            rootFolder: effectiveRoot,
+            folderSettingsByRelKey: folderSettingsByRelKey
+        )
             .sorted { $0.baseName.localizedStandardCompare($1.baseName) == .orderedAscending }
         let fileNodes = batchItems.map { item in
             WorkspaceBrowserNode(
@@ -363,10 +371,32 @@ enum WorkspaceScanner {
         }
     }
 
-    static func pairImageFiles(_ files: [URL], mode: StereoBatchPairingMode) -> [StereoBatchItem] {
+    static func pairImageFiles(
+        _ files: [URL],
+        mode: StereoBatchPairingMode,
+        rootFolder: URL? = nil,
+        folderSettingsByRelKey: [String: FolderItemSettings] = [:]
+    ) -> [StereoBatchItem] {
+        // 1. 前段（裏面分離）: 全ペアリングモード共通で、対応表面が実在する裏面および手動紐付け済み裏面を退避
+        let constraints = VersoPairMatcher.collectManualVersoConstraints(
+            rootFolder: rootFolder,
+            folderSettingsByRelKey: folderSettingsByRelKey
+        )
+        let separation = VersoPairMatcher.separateVersoFiles(
+            from: files,
+            manualDisabledRelKeys: constraints.disabledRelKeys,
+            manualAssignedVersoRelKeys: constraints.assignedVersoRelKeys,
+            relativeKeyProvider: rootFolder.map { root in
+                { url in WorkspaceFolderSettingsStore.relativeKey(for: url, in: root) }
+            }
+        )
+        let primaryFiles = separation.primaryStereoFiles
+
+        // 2. 中段（既存ペアリング）: 残余配列へ現行 sbsOnly / consecutiveLR / auto を適用
+        let baseItems: [StereoBatchItem]
         switch mode {
         case .sbsOnly:
-            return files.map { url in
+            baseItems = primaryFiles.map { url in
                 let stem = url.deletingPathExtension().lastPathComponent
                 return StereoBatchItem(baseName: stem, displayLabel: url.lastPathComponent, leftURL: url, rightURL: nil)
             }
@@ -374,13 +404,13 @@ enum WorkspaceScanner {
         case .consecutiveLR:
             var items: [StereoBatchItem] = []
             var i = 0
-            while i + 1 < files.count {
-                let l = files[i], r = files[i + 1]
+            while i + 1 < primaryFiles.count {
+                let l = primaryFiles[i], r = primaryFiles[i + 1]
                 let stem = l.deletingPathExtension().lastPathComponent
                 items.append(StereoBatchItem(baseName: stem, displayLabel: "\(l.lastPathComponent) + \(r.lastPathComponent)", leftURL: l, rightURL: r))
                 i += 2
             }
-            return items
+            baseItems = items
 
         case .auto:
             let suffixPairs: [(String, String)] = [
@@ -391,7 +421,7 @@ enum WorkspaceScanner {
             ]
             var byKey: [String: URL] = [:]
             var byLowerKey: [String: URL] = [:]
-            for f in files {
+            for f in primaryFiles {
                 let key = "\(f.deletingPathExtension().lastPathComponent).\(f.pathExtension.lowercased())"
                 byKey[key] = f
                 byLowerKey[key.lowercased()] = f
@@ -400,7 +430,7 @@ enum WorkspaceScanner {
             var used = Set<URL>()
             var items: [StereoBatchItem] = []
 
-            for f in files {
+            for f in primaryFiles {
                 if used.contains(f) { continue }
                 let stem = f.deletingPathExtension().lastPathComponent
                 let ext = f.pathExtension.lowercased()
@@ -431,7 +461,7 @@ enum WorkspaceScanner {
                 }
             }
 
-            for f in files where !used.contains(f) {
+            for f in primaryFiles where !used.contains(f) {
                 let stem = f.deletingPathExtension().lastPathComponent
                 items.append(StereoBatchItem(
                     baseName: stem,
@@ -441,8 +471,16 @@ enum WorkspaceScanner {
                 ))
             }
 
-            return items.sorted { $0.baseName.localizedStandardCompare($1.baseName) == .orderedAscending }
+            baseItems = items.sorted { $0.baseName.localizedStandardCompare($1.baseName) == .orderedAscending }
         }
+
+        // 3. 後段（裏面再結合）: 手動設定（versoRelativePath / versoPairingDisabled）を最優先評価し、未設定なら自動保留マップから接続
+        return VersoPairMatcher.attachVersoURLs(
+            to: baseItems,
+            separation: separation,
+            rootFolder: rootFolder,
+            folderSettingsByRelKey: folderSettingsByRelKey
+        )
     }
 
     /// バッチ対象アイテムを収集（選択ノード群・再帰オプション対応・ViewStereo_Output除外・重複排除）
@@ -451,7 +489,8 @@ enum WorkspaceScanner {
         rootFolder: URL?,
         pairingMode: StereoBatchPairingMode,
         includeSubfolders: Bool,
-        customOutputFolder: URL?
+        customOutputFolder: URL?,
+        folderSettingsByRelKey: [String: FolderItemSettings] = [:]
     ) -> [StereoBatchItem] {
         var collected: [StereoBatchItem] = []
         var seenIDs = Set<String>()
@@ -468,7 +507,13 @@ enum WorkspaceScanner {
             if isOutputFolder(folder, customOutputFolder: customOutputFolder) {
                 return
             }
-            let nodes = scanDirectory(folder, pairingMode: pairingMode, customOutputFolder: customOutputFolder)
+            let nodes = scanDirectory(
+                folder,
+                pairingMode: pairingMode,
+                customOutputFolder: customOutputFolder,
+                rootFolder: rootFolder ?? folder,
+                folderSettingsByRelKey: folderSettingsByRelKey
+            )
             for node in nodes {
                 if node.isReelContainer {
                     appendUnique(node.reelChildren.compactMap(\.item))
@@ -578,6 +623,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         }
     }
     /// 手動調整済みの相対キー一覧（ViewStereo_Settings.json に保存されているアイテム）
+    var folderSettingsByRelKey: [String: FolderItemSettings] = [:]
     @Published var adjustedItemKeys: Set<String> = []
 
     /// フォルダ選択・ツリー・選択状態を初期状態（フォルダ未選択）へリセットする
@@ -754,6 +800,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         let expanded = expandedFolderIDs
         let pairing = currentPairingMode
         let outDir = currentOutputFolder
+        let settingsSnapshot = folderSettingsByRelKey
         isScanning = true
 
         Task {
@@ -762,7 +809,9 @@ final class WorkspaceBrowserStore: ObservableObject {
                 map[root.standardizedFileURL.path] = WorkspaceScanner.scanDirectory(
                     root,
                     pairingMode: pairing,
-                    customOutputFolder: outDir
+                    customOutputFolder: outDir,
+                    rootFolder: root,
+                    folderSettingsByRelKey: settingsSnapshot
                 )
                 for folderID in expanded where folderID.hasPrefix("dir::") {
                     let path = String(folderID.dropFirst("dir::".count))
@@ -770,7 +819,9 @@ final class WorkspaceBrowserStore: ObservableObject {
                     map[path] = WorkspaceScanner.scanDirectory(
                         url,
                         pairingMode: pairing,
-                        customOutputFolder: outDir
+                        customOutputFolder: outDir,
+                        rootFolder: root,
+                        folderSettingsByRelKey: settingsSnapshot
                     )
                 }
                 return map
@@ -791,6 +842,8 @@ final class WorkspaceBrowserStore: ObservableObject {
         if childrenCache[path] != nil { return }
         let pairing = currentPairingMode
         let outDir = currentOutputFolder
+        let root = rootFolder
+        let settingsSnapshot = folderSettingsByRelKey
         let gen = scanGeneration
 
         // 同期展開を軽く見せるためまず空キャッシュを入れて二重起動を防止し、非同期でロード
@@ -800,7 +853,9 @@ final class WorkspaceBrowserStore: ObservableObject {
                 WorkspaceScanner.scanDirectory(
                     folderNode.url,
                     pairingMode: pairing,
-                    customOutputFolder: outDir
+                    customOutputFolder: outDir,
+                    rootFolder: root,
+                    folderSettingsByRelKey: settingsSnapshot
                 )
             }.value
             guard gen == self.scanGeneration else { return }
@@ -1114,6 +1169,7 @@ final class WorkspaceBrowserStore: ObservableObject {
         let pairing = currentPairingMode
         let rec = includeSubfolders
         let out = currentOutputFolder
+        let settingsSnapshot = folderSettingsByRelKey
         let snapshot = selectedNodeIDs
         let targetNodes = selected.isEmpty ? [] : eligibleSelected
         Task {
@@ -1123,7 +1179,8 @@ final class WorkspaceBrowserStore: ObservableObject {
                     rootFolder: root,
                     pairingMode: pairing,
                     includeSubfolders: rec,
-                    customOutputFolder: out
+                    customOutputFolder: out,
+                    folderSettingsByRelKey: settingsSnapshot
                 ).count
             }.value
             if self.batchCountGeneration == gen && self.selectedNodeIDs == snapshot && self.selectedBatchCount != count {
@@ -1158,7 +1215,8 @@ final class WorkspaceBrowserStore: ObservableObject {
             rootFolder: rootFolder,
             pairingMode: currentPairingMode,
             includeSubfolders: includeSubfolders,
-            customOutputFolder: currentOutputFolder
+            customOutputFolder: currentOutputFolder,
+            folderSettingsByRelKey: folderSettingsByRelKey
         )
     }
 
