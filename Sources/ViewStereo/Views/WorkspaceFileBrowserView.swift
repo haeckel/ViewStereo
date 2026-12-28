@@ -477,6 +477,15 @@ private struct BrowserTreeContainerView: View {
                 },
                 onExportReelPairs: { reelURL in
                     vm.exportViewMasterReelPairs(for: reelURL)
+                },
+                onShowVerso: { item in
+                    vm.openBrowserItemInVerso(item)
+                },
+                onAttachVerso: { item in
+                    vm.presentAttachVersoPanel(for: item)
+                },
+                onUnlinkVerso: { item in
+                    vm.unlinkVersoImage(for: item)
                 }
             )
 

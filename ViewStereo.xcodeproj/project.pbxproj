@@ -32,6 +32,7 @@
 		SW0100910000000000000001 /* StereoCardVersoAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200910000000000000001 /* StereoCardVersoAnalyzer.swift */; };
 		SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */; };
 		SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200230000000000000001 /* WorkspaceOutlineView.swift */; };
+		SW0100920000000000000001 /* VersoCanvasOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200920000000000000001 /* VersoCanvasOverlayView.swift */; };
 		SW0100250000000000000001 /* ViewStereoMetalDIBR.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */; };
 		SW0100260000000000000001 /* StereoCardMountAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */; };
 		SW0100310000000000000001 /* StereoCardBatchDatasetBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200310000000000000001 /* StereoCardBatchDatasetBuilder.swift */; };
@@ -156,6 +157,7 @@
 		SW0200910000000000000001 /* StereoCardVersoAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardVersoAnalyzer.swift; sourceTree = "<group>"; };
 		SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileBrowserView.swift; sourceTree = "<group>"; };
 		SW0200230000000000000001 /* WorkspaceOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOutlineView.swift; sourceTree = "<group>"; };
+		SW0200920000000000000001 /* VersoCanvasOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersoCanvasOverlayView.swift; sourceTree = "<group>"; };
 		SW0200250000000000000001 /* ViewStereoMetalDIBR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoMetalDIBR.swift; sourceTree = "<group>"; };
 		SW0200260000000000000001 /* StereoCardMountAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountAnalyzer.swift; sourceTree = "<group>"; };
 		SW0200310000000000000001 /* StereoCardBatchDatasetBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardBatchDatasetBuilder.swift; sourceTree = "<group>"; };
@@ -307,6 +309,7 @@
 				SW0200030000000000000001 /* ContentView.swift */,
 				SW0200220000000000000001 /* WorkspaceFileBrowserView.swift */,
 				SW0200230000000000000001 /* WorkspaceOutlineView.swift */,
+				SW0200920000000000000001 /* VersoCanvasOverlayView.swift */,
 				SW0200410000000000000001 /* StereoCardMaskEditorSheet.swift */,
 				SW0200420000000000000001 /* StereoCardWorkbenchView.swift */,
 				SW0200630000000000000001 /* SlideshowWindowController.swift */,
@@ -481,6 +484,7 @@
 				SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */,
 				SW0100220000000000000001 /* WorkspaceFileBrowserView.swift in Sources */,
 				SW0100230000000000000001 /* WorkspaceOutlineView.swift in Sources */,
+				SW0100920000000000000001 /* VersoCanvasOverlayView.swift in Sources */,
 				SW0100250000000000000001 /* ViewStereoMetalDIBR.swift in Sources */,
 				SW0100260000000000000001 /* StereoCardMountAnalyzer.swift in Sources */,
 				SW0100310000000000000001 /* StereoCardBatchDatasetBuilder.swift in Sources */,

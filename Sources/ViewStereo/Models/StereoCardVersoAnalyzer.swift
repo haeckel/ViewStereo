@@ -291,20 +291,153 @@ enum StereoCardVersoAnalyzer {
             }
 
             let avgConf = confSum / Double(filtered.count)
-            let reconstructed = reconstructReadingOrder(observations: filtered)
-            let alnumCount = reconstructed.text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+            let layout = reconstructReadingOrderDetailed(observations: filtered)
+
+            // 2〜3 段組で本文途中にガターを跨ぐ結合行が 1 本でも検出された場合、
+            // 本文領域をガター X 座標で物理クロップしてカラム単位で Vision OCR を再実行し左右混入を根絶する。
+            let finalText: String
+            let finalCols = layout.columnCount
+            let finalCatalog: Bool
+            if layout.columnCount >= 2 && layout.hasMidBodyGutterCrossing,
+               let splitResult = reOCRColumnsByPhysicalCrop(
+                   on: cgImage,
+                   gutterXs: layout.gutterXs,
+                   topFullWidth: layout.topFullWidth,
+                   bottomFullWidth: layout.bottomFullWidth,
+                   bodyMinY: layout.bodyMinY,
+                   bodyMaxY: layout.bodyMaxY,
+                   isCatalogListHint: layout.isLikelyCatalogList
+               ) {
+                finalText = splitResult.text
+                finalCatalog = splitResult.isLikelyCatalogList
+            } else {
+                finalText = layout.text
+                finalCatalog = layout.isLikelyCatalogList
+            }
+
+            let alnumCount = finalText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
             let quality = Double(alnumCount) * (0.4 + 0.6 * avgConf)
 
             return FullOCRPassResult(
-                text: reconstructed.text,
+                text: finalText,
                 averageConfidence: avgConf,
-                columnCount: reconstructed.columnCount,
-                isLikelyCatalogList: reconstructed.isLikelyCatalogList,
+                columnCount: finalCols,
+                isLikelyCatalogList: finalCatalog,
                 qualityScore: quality
             )
         } catch {
             return FullOCRPassResult(text: "", averageConfidence: 0, columnCount: 1, isLikelyCatalogList: false, qualityScore: 0)
         }
+    }
+
+    /// 2〜3 段組の本文領域をガター X 座標で物理クロップし、カラム単位で Vision OCR を再実行して左右混入を根絶する
+    private static func reOCRColumnsByPhysicalCrop(
+        on cgImage: CGImage,
+        gutterXs: [CGFloat],
+        topFullWidth: [VersoTextObservation],
+        bottomFullWidth: [VersoTextObservation],
+        bodyMinY: CGFloat,
+        bodyMaxY: CGFloat,
+        isCatalogListHint: Bool
+    ) -> (text: String, isLikelyCatalogList: Bool)? {
+        guard !gutterXs.isEmpty else { return nil }
+        let imgW = CGFloat(cgImage.width)
+        let imgH = CGFloat(cgImage.height)
+        guard imgW >= 64, imgH >= 64 else { return nil }
+
+        // Vision 座標（左下原点）-> CGImage クロップ座標（左上原点）
+        let padY: CGFloat = 0.015
+        let clampedTopNorm = min(1.0, bodyMaxY + padY)
+        let clampedBotNorm = max(0.0, bodyMinY - padY)
+        let cropY = max(0, Int(floor((1.0 - clampedTopNorm) * imgH)))
+        let cropBot = min(cgImage.height, Int(ceil((1.0 - clampedBotNorm) * imgH)))
+        let cropH = cropBot - cropY
+        guard cropH >= 32 else { return nil }
+
+        let boundaries: [CGFloat] = [0.0] + gutterXs + [1.0]
+        var columnObservations: [[VersoTextObservation]] = []
+
+        for c in 0..<(boundaries.count - 1) {
+            let x0 = max(0, Int(floor(boundaries[c] * imgW)))
+            let x1 = min(cgImage.width, Int(ceil(boundaries[c + 1] * imgW)))
+            let cw = x1 - x0
+            guard cw >= 32, let cropped = cgImage.cropping(to: CGRect(x: x0, y: cropY, width: cw, height: cropH)) else {
+                columnObservations.append([])
+                continue
+            }
+
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.usesLanguageCorrection = true
+            req.recognitionLanguages = ["en-US", "fr-FR", "de-DE", "es-ES", "sv-SE", "ru-RU"]
+            req.customWords = versoCustomWords
+            req.minimumTextHeight = 0.008
+
+            let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+            do {
+                try handler.perform([req])
+                var colObs: [VersoTextObservation] = []
+                for obs in req.results ?? [] {
+                    guard let cand = obs.topCandidates(1).first else { continue }
+                    let str = cand.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !str.isEmpty, Double(cand.confidence) >= 0.22 else { continue }
+                    colObs.append(VersoTextObservation(text: str, boundingBox: obs.boundingBox, confidence: cand.confidence))
+                }
+                let sortedCol = colObs.sorted { a, b in
+                    if abs(a.boundingBox.midY - b.boundingBox.midY) <= 0.012 {
+                        return a.boundingBox.minX < b.boundingBox.minX
+                    }
+                    return a.boundingBox.midY > b.boundingBox.midY
+                }
+                columnObservations.append(sortedCol)
+            } catch {
+                columnObservations.append([])
+            }
+        }
+
+        let totalColLines = columnObservations.reduce(0) { $0 + $1.count }
+        guard totalColLines >= 3 else { return nil }
+
+        // 改行保持テキストで一覧表か最終確認
+        var rawLines: [String] = topFullWidth.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for col in columnObservations {
+            rawLines.append(contentsOf: col.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+        }
+        rawLines.append(contentsOf: bottomFullWidth.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let linePreserved = rawLines.filter { !$0.isEmpty }.joined(separator: "\n")
+        let isCatalog = isCatalogListHint || ArchivalVersoTextPreprocessor.isLikelyCatalogList(linePreserved)
+
+        if isCatalog {
+            return (linePreserved, true)
+        }
+
+        var sections: [String] = []
+        if !topFullWidth.isEmpty {
+            sections.append(joinColumnObservations(topFullWidth))
+        }
+        for col in columnObservations where !col.isEmpty {
+            sections.append(joinColumnObservations(col))
+        }
+        if !bottomFullWidth.isEmpty {
+            sections.append(joinColumnObservations(bottomFullWidth))
+        }
+        let joined = sections
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        return (joined, false)
+    }
+
+    private struct ReconstructedReadingLayout {
+        let text: String
+        let columnCount: Int
+        let isLikelyCatalogList: Bool
+        let gutterXs: [CGFloat]
+        let topFullWidth: [VersoTextObservation]
+        let bottomFullWidth: [VersoTextObservation]
+        let bodyMinY: CGFloat
+        let bodyMaxY: CGFloat
+        let hasMidBodyGutterCrossing: Bool
     }
 
     // MARK: - 1 to 3 Column Reading Order Reconstruction (Pure & Unit-Testable)
@@ -315,9 +448,20 @@ enum StereoCardVersoAnalyzer {
     static func reconstructReadingOrder(
         observations: [VersoTextObservation]
     ) -> (text: String, columnCount: Int, isLikelyCatalogList: Bool) {
+        let detailed = reconstructReadingOrderDetailed(observations: observations)
+        return (detailed.text, detailed.columnCount, detailed.isLikelyCatalogList)
+    }
+
+    private static func reconstructReadingOrderDetailed(
+        observations: [VersoTextObservation]
+    ) -> ReconstructedReadingLayout {
         let cleaned = observations.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !cleaned.isEmpty else {
-            return ("", 1, false)
+            return ReconstructedReadingLayout(
+                text: "", columnCount: 1, isLikelyCatalogList: false,
+                gutterXs: [], topFullWidth: [], bottomFullWidth: [],
+                bodyMinY: 0, bodyMaxY: 1, hasMidBodyGutterCrossing: false
+            )
         }
 
         // 1. カラム候補行（幅 < 0.48）と全幅候補行の分類
@@ -393,6 +537,9 @@ enum StereoCardVersoAnalyzer {
         var topFullWidth: [VersoTextObservation] = []
         var bottomFullWidth: [VersoTextObservation] = []
         var columns: [[VersoTextObservation]] = Array(repeating: [], count: columnCount)
+        var bodyMaxY: CGFloat = 1.0
+        var bodyMinY: CGFloat = 0.0
+        var hasMidBodyGutterCrossing = false
 
         if columnCount == 1 {
             columns[0] = cleaned
@@ -411,8 +558,8 @@ enum StereoCardVersoAnalyzer {
                 }
             }
 
-            let bodyMaxY = bodyRows.map(\.boundingBox.maxY).max() ?? 1.0
-            let bodyMinY = bodyRows.map(\.boundingBox.minY).min() ?? 0.0
+            bodyMaxY = bodyRows.map(\.boundingBox.maxY).max() ?? 1.0
+            bodyMinY = bodyRows.map(\.boundingBox.minY).min() ?? 0.0
 
             for fw in fullWidthRows {
                 if fw.boundingBox.midY >= bodyMaxY - 0.025 {
@@ -420,7 +567,8 @@ enum StereoCardVersoAnalyzer {
                 } else if fw.boundingBox.midY <= bodyMinY + 0.025 {
                     bottomFullWidth.append(fw)
                 } else {
-                    // 本文領域の途中で左右行が Vision に結合された場合は左カラム（開始位置側）へ自然配置
+                    // 本文領域の途中で左右行が Vision に結合された -> 物理クロップ再 OCR 対象としてフラグを立てる
+                    hasMidBodyGutterCrossing = true
                     columns[0].append(fw)
                 }
             }
@@ -463,7 +611,17 @@ enum StereoCardVersoAnalyzer {
 
         if isCatalogList {
             // シリーズ一覧表は 1 行 1 項目構造を保持する
-            return (linePreservedText, columnCount, true)
+            return ReconstructedReadingLayout(
+                text: linePreservedText,
+                columnCount: columnCount,
+                isLikelyCatalogList: true,
+                gutterXs: gutterXs,
+                topFullWidth: sortedTop,
+                bottomFullWidth: sortedBottom,
+                bodyMinY: bodyMinY,
+                bodyMaxY: bodyMaxY,
+                hasMidBodyGutterCrossing: hasMidBodyGutterCrossing
+            )
         }
 
         // 4. 散文解説モード: 段落区切りと安全な行末ソフトハイフン結合を行う
@@ -482,7 +640,17 @@ enum StereoCardVersoAnalyzer {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
-        return (finalText, columnCount, false)
+        return ReconstructedReadingLayout(
+            text: finalText,
+            columnCount: columnCount,
+            isLikelyCatalogList: false,
+            gutterXs: gutterXs,
+            topFullWidth: sortedTop,
+            bottomFullWidth: sortedBottom,
+            bodyMinY: bodyMinY,
+            bodyMaxY: bodyMaxY,
+            hasMidBodyGutterCrossing: hasMidBodyGutterCrossing
+        )
     }
 
     /// 同一カラム内のソート済み行群を結合し、段落ギャップは空行、行末ソフトハイフンは安全結合する

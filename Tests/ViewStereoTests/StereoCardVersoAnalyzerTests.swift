@@ -286,6 +286,18 @@ final class StereoCardVersoAnalyzerTests: XCTestCase {
                 XCTAssertLessThan(leftIdx, rightIdx, "Left column must precede right column in 11138e8e")
             }
 
+            // 562320ec: 180° 正立後の 2 段組で左段と右段が 1 行結合しないこと（how many -> hands it takes が連続し、be dressed が先頭混入しない）
+            if s.filename.hasPrefix("562320ec") {
+                print("[VersoSample-562320ec-Head]\n\(result.rawText.prefix(320))")
+                let normalizedSpaces = lowerText.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                XCTAssertTrue(normalizedSpaces.contains("how many hands it takes"),
+                              "Left column lines must stay contiguous in 562320ec. Got:\n\(result.rawText.prefix(400))")
+                let leftHandsIdx = try XCTUnwrap(normalizedSpaces.range(of: "hands it takes")?.lowerBound)
+                if let rightBeDressedIdx = normalizedSpaces.range(of: "be dressed")?.lowerBound {
+                    XCTAssertLessThan(leftHandsIdx, rightBeDressedIdx, "Right column 'be dressed' must not mix into left column start")
+                }
+            }
+
             // 05e18e4b: 6 ヶ国語キリル文字タイトル帯の分離検証
             if s.filename.hasPrefix("05e18e4b") {
                 let filtered = ArchivalVersoTextPreprocessor.filterForTranslation(result.rawText)
@@ -295,5 +307,87 @@ final class StereoCardVersoAnalyzerTests: XCTestCase {
                               "Cyrillic should be stripped from primaryBody: \(filtered.primaryBody.suffix(300))")
             }
         }
+    }
+
+    // MARK: - Phase B (Step 3): Manual Attach / Orphan Absorption / Unlink / Rotation Override / Overlay Reset
+
+    @MainActor
+    func testManualAttachAbsorbsOrphanUnlinkDisablesAutoAndSwitchResetsOverlay() throws {
+        let front1 = tempWorkspaceDir.appendingPathComponent("0c17d923_3000.jpg")
+        let orphanBack = tempWorkspaceDir.appendingPathComponent("11138e8e_3000_back.jpg")
+        let front2 = tempWorkspaceDir.appendingPathComponent("card_auto.jpg")
+        let autoBack = tempWorkspaceDir.appendingPathComponent("card_auto_back.jpg")
+        for u in [front1, orphanBack, front2, autoBack] {
+            try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: u)
+        }
+
+        let vm = ViewStereoViewModel()
+        vm.browserStore.rootFolder = tempWorkspaceDir
+        vm.leftURL = front1
+
+        let item1 = StereoBatchItem(baseName: "0c17d923_3000", displayLabel: front1.lastPathComponent, leftURL: front1, rightURL: nil)
+        let item2 = StereoBatchItem(baseName: "card_auto", displayLabel: front2.lastPathComponent, leftURL: front2, rightURL: nil, versoURL: autoBack)
+
+        // 1. 孤立裏面を手動紐付け -> 同一フォルダ内スキャンで 11138e8e_3000_back.jpg が吸収され 2 アイテムになること
+        vm.attachVersoImage(for: item1, versoURL: orphanBack)
+        XCTAssertEqual(vm.activeVersoURL?.standardizedFileURL, orphanBack.standardizedFileURL)
+        XCTAssertEqual(vm.folderSettingsMap["0c17d923_3000.jpg"]?.versoRelativePath, "11138e8e_3000_back.jpg")
+
+        let scannedAfterAttach = WorkspaceScanner.scanDirectory(
+            tempWorkspaceDir,
+            pairingMode: .auto,
+            customOutputFolder: nil,
+            rootFolder: tempWorkspaceDir,
+            folderSettingsByRelKey: vm.folderSettingsMap
+        ).compactMap(\.item)
+        XCTAssertEqual(scannedAfterAttach.count, 2)
+        XCTAssertNil(scannedAfterAttach.first { $0.leftURL.lastPathComponent == "11138e8e_3000_back.jpg" })
+        XCTAssertEqual(
+            scannedAfterAttach.first { $0.leftURL.lastPathComponent == "0c17d923_3000.jpg" }?.versoURL?.standardizedFileURL,
+            orphanBack.standardizedFileURL
+        )
+
+        // 2. 90° 回転上書きが FolderItemSettings へ永続化されること
+        vm.rotateCurrentVerso(by: 90)
+        XCTAssertEqual(vm.activeVersoAppliedRotationDeg, 90)
+        XCTAssertEqual(vm.folderSettingsMap["0c17d923_3000.jpg"]?.versoRotationOverride, 90)
+
+        // 3. 裏面オーバーレイ表示中に別アイテムへ切り替えると必ず isShowingVersoOverlay == false へリセットされること
+        vm.isShowingVersoOverlay = true
+        vm.openBrowserItem(item2)
+        XCTAssertFalse(vm.isShowingVersoOverlay)
+
+        // 4. 自動ペアリング対象を unlink -> versoPairingDisabled == true が保存され再スキャンで自動復活しないこと
+        vm.unlinkVersoImage(for: item2)
+        XCTAssertEqual(vm.folderSettingsMap["card_auto.jpg"]?.versoPairingDisabled, true)
+        let scannedAfterUnlink = WorkspaceScanner.scanDirectory(
+            tempWorkspaceDir,
+            pairingMode: .auto,
+            customOutputFolder: nil,
+            rootFolder: tempWorkspaceDir,
+            folderSettingsByRelKey: vm.folderSettingsMap
+        ).compactMap(\.item)
+        let unlinkedCard = scannedAfterUnlink.first { $0.leftURL.lastPathComponent == "card_auto.jpg" }
+        XCTAssertNotNil(unlinkedCard)
+        XCTAssertNil(unlinkedCard?.versoURL)
+        // 自動解除された裏面ファイルは隠されず通常一覧へ戻る
+        XCTAssertNotNil(scannedAfterUnlink.first { $0.leftURL.lastPathComponent == "card_auto_back.jpg" })
+
+        // 5. 表面 OCR / 裏面 OCR 進行中は Stale 黄色警告を抑止すること
+        let key2 = "card_auto.jpg"
+        vm.leftURL = front2
+        vm.archivalLLMMap[key2] = ArchivalLLMCacheRecord(
+            metadata: VersoArchivalMetadata(schemaVersion: 1, titleOriginal: "Old Title"),
+            rawSourceHash: "stale-old-hash",
+            strategyRaw: StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
+            extractedAt: Date()
+        )
+        vm.isRunningCardOCR = true
+        XCTAssertFalse(vm.isCurrentArchivalCacheStale)
+        vm.isRunningCardOCR = false
+        vm.isAnalyzingVersoOCR = true
+        XCTAssertFalse(vm.isCurrentArchivalCacheStale)
+        vm.isAnalyzingVersoOCR = false
+        XCTAssertTrue(vm.isCurrentArchivalCacheStale)
     }
 }

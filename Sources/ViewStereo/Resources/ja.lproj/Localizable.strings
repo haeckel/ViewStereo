@@ -870,3 +870,23 @@
 "Stereo Depth Scale" = "視差量調整（立体感）";
 "Reset stereo depth scale to 100%" = "視差量調整を 100%（オリジナル）に戻す";
 "Stereo Depth Scale Help" = "ステレオウィンドウ面を固定したまま実写ステレオの視差量（50%〜150%）を調整します。100% 時は完全バイパスでオリジナル無劣化を維持します。";
+
+/* Verso (Card Back) Pairing, Overlay & OCR */
+"verso_toggle_front" = "表面";
+"verso_toggle_back" = "裏面";
+"verso_menu_show" = "裏面を表示";
+"verso_menu_attach" = "裏面画像を紐付け…";
+"verso_menu_change" = "裏面画像を変更…";
+"verso_menu_unlink" = "裏面の紐付けを解除";
+"verso_open_panel_message" = "このステレオカードに紐付ける裏面（Verso）画像を選択してください。";
+"verso_ocr_running_status" = "裏面テキストを読み取り中…";
+"verso_zoom_fit_button" = "全体表示";
+"verso_rotate_left_tooltip" = "裏面を左に 90° 回転して OCR を再実行";
+"verso_rotate_right_tooltip" = "裏面を右に 90° 回転して OCR を再実行";
+"verso_rerun_ocr_button" = "裏面 OCR 再実行";
+"verso_back_to_front_button" = "表面へ戻る";
+"verso_catalog_list_badge" = "シリーズ一覧表";
+"verso_catalog_list_notice" = "裏面はシリーズ全点一覧表と判定されたため、誤抽出防止のため個別タイトルの自動抽出を抑止しています。下線項目はインスペクタから手動入力できます。";
+"verso_ocr_preview_header_format" = "裏面 OCR テキスト（%lld 文字）";
+"verso_copy_ocr_button" = "テキストをコピー";
+"verso_image_load_failed" = "裏面画像を読み込めませんでした。";

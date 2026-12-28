@@ -864,3 +864,23 @@
 "Stereo Depth Scale" = "Depth Scale (Re-baseline)";
 "Reset stereo depth scale to 100%" = "Reset stereo depth scale to 100% (original)";
 "Stereo Depth Scale Help" = "Adjusts real stereo parallax range (50%–150%) while keeping the stereo window plane fixed. 100% bypasses warping completely.";
+
+/* Verso (Card Back) Pairing, Overlay & OCR */
+"verso_toggle_front" = "Front";
+"verso_toggle_back" = "Verso";
+"verso_menu_show" = "Show Verso";
+"verso_menu_attach" = "Attach Verso Image…";
+"verso_menu_change" = "Change Verso Image…";
+"verso_menu_unlink" = "Unlink Verso";
+"verso_open_panel_message" = "Select the card back (verso) image to link with this stereo card.";
+"verso_ocr_running_status" = "Reading verso text…";
+"verso_zoom_fit_button" = "Fit";
+"verso_rotate_left_tooltip" = "Rotate verso 90° counter-clockwise and re-run OCR";
+"verso_rotate_right_tooltip" = "Rotate verso 90° clockwise and re-run OCR";
+"verso_rerun_ocr_button" = "Re-run Verso OCR";
+"verso_back_to_front_button" = "Back to Front";
+"verso_catalog_list_badge" = "Catalog List";
+"verso_catalog_list_notice" = "Detected a multi-item series catalog list on the back. Automatic title extraction is suppressed to prevent mismatch; you can enter the underlined title manually in the inspector.";
+"verso_ocr_preview_header_format" = "Verso OCR Text (%lld chars)";
+"verso_copy_ocr_button" = "Copy Text";
+"verso_image_load_failed" = "Could not load the verso image.";

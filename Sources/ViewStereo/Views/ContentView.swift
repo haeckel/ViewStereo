@@ -594,7 +594,17 @@ struct ContentView: View {
                                 .padding(12)
                         }
 
-                        if vm.interactionMode == .library {
+                        if vm.isShowingVersoOverlay && vm.activeVersoURL != nil {
+                            VersoCanvasOverlayView(vm: vm)
+                                .transition(.opacity)
+                                .zIndex(50)
+                        }
+
+                        if vm.activeVersoURL != nil {
+                versoFrontBackSegmentToggle
+            }
+
+            if vm.interactionMode == .library {
                             HStack(spacing: 6) {
                                 Image(systemName: "photo")
                                     .font(.system(size: 11, weight: .bold))
@@ -740,6 +750,45 @@ struct ContentView: View {
         vm.openBrowserItem(items[nextIdx])
     }
 
+    private var versoFrontBackSegmentToggle: some View {
+        HStack(spacing: 2) {
+            Button {
+                vm.isShowingVersoOverlay = false
+            } label: {
+                Text(String(localized: "verso_toggle_front"))
+                    .appSystemFont(size: 11, weight: !vm.isShowingVersoOverlay ? .bold : .medium)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule().fill(!vm.isShowingVersoOverlay ? Color.brightAmber.opacity(0.24) : Color.clear)
+                    )
+                    .foregroundColor(!vm.isShowingVersoOverlay ? .brightAmber : .secondary)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                vm.showVersoOverlay()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "doc.text.image")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(String(localized: "verso_toggle_back"))
+                        .appSystemFont(size: 11, weight: vm.isShowingVersoOverlay ? .bold : .medium)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule().fill(vm.isShowingVersoOverlay ? Color.brightAmber.opacity(0.24) : Color.clear)
+                )
+                .foregroundColor(vm.isShowingVersoOverlay ? .brightAmber : .secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .overlay(Capsule().stroke(Color.brightAmber.opacity(0.32), lineWidth: 0.75))
+    }
+
     private var topToolbarStrip: some View {
         HStack(spacing: 12) {
             if vm.workspaceRootFolder != nil {
@@ -766,6 +815,10 @@ struct ContentView: View {
                     .disabled(vm.isProcessing || vm.isBatchRunning)
                     .customTooltip(String(localized: "Next Image") + " (→)")
                 }
+            }
+
+            if vm.activeVersoURL != nil {
+                versoFrontBackSegmentToggle
             }
 
             if vm.interactionMode == .library {
@@ -4039,9 +4092,18 @@ private struct ArchivalOCRLLMSection: View {
     let onOpenAIModelsSettings: () -> Void
 
     @State private var showEvidenceNotes: Bool = false
+    @State private var showVersoOCRText: Bool = false
 
     private var ocrInput: ArchivalOCRInput {
         vm.currentArchivalOCRInput()
+    }
+
+    private var canRunPass1: Bool {
+        vm.hasLoadedImages
+            && (!ocrInput.isEmpty || vm.activeVersoURL != nil)
+            && !vm.isRunningArchivalLLM
+            && !vm.isRunningArchivalTranslation
+            && !vm.isAnalyzingVersoOCR
     }
 
     private var strategyBadge: (text: String, color: Color)? {
@@ -4082,8 +4144,11 @@ private struct ArchivalOCRLLMSection: View {
                 }
             }
 
+            // 裏面（Verso）ステータス＆操作導線
+            versoInspectorStatusBlock
+
             HStack(spacing: 6) {
-                let pass1Disabled = !vm.hasLoadedImages || ocrInput.isEmpty || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation
+                let pass1Disabled = !canRunPass1
                 Button {
                     vm.runArchivalLLMExtraction(forceRefresh: false)
                 } label: {
@@ -4117,7 +4182,7 @@ private struct ArchivalOCRLLMSection: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(ocrInput.isEmpty || vm.isRunningArchivalTranslation)
+                    .disabled((ocrInput.isEmpty && vm.activeVersoURL == nil) || vm.isRunningArchivalTranslation)
                 }
             }
 
@@ -4192,6 +4257,8 @@ private struct ArchivalOCRLLMSection: View {
             // Pass 2: オンデマンド日本語訳ドラフト生成（空・ノイズ入力ガード付き）
             if llmService.isOSSupported && llmService.isModelInstalled {
                 let pass2Check = vm.pass2TranslationValidation
+                let pass2PendingVerso = (vm.activeVersoURL != nil) && vm.activeVersoOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let pass2Ready = pass2Check.isValid || pass2PendingVerso
                 Button {
                     vm.runArchivalTranslationPass2()
                 } label: {
@@ -4207,8 +4274,8 @@ private struct ArchivalOCRLLMSection: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(!pass2Check.isValid || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation)
-                .help(pass2Check.isValid
+                .disabled(!pass2Ready || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation || vm.isAnalyzingVersoOCR)
+                .help(pass2Ready
                       ? String(localized: "llm_pass2_ready_tooltip")
                       : ViewStereoViewModel.pass2RejectionTooltip(for: pass2Check.reason))
             }
@@ -4248,6 +4315,131 @@ private struct ArchivalOCRLLMSection: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.brightAmber.opacity(0.22), lineWidth: 0.75)
         )
+    }
+
+    @ViewBuilder
+    private var versoInspectorStatusBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let versoURL = vm.activeVersoURL {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text.image")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.brightAmber)
+                    Text(versoURL.lastPathComponent)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(vm.activeVersoAppliedRotationDeg)°")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.brightAmber.opacity(0.16), in: Capsule())
+                        .foregroundColor(.brightAmber)
+                    if vm.activeVersoIsCatalogList {
+                        Text(String(localized: "verso_catalog_list_badge"))
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.22), in: Capsule())
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 2)
+                }
+
+                HStack(spacing: 5) {
+                    Button {
+                        vm.toggleVersoOverlay()
+                    } label: {
+                        Label(
+                            vm.isShowingVersoOverlay
+                                ? String(localized: "verso_back_to_front_button")
+                                : String(localized: "verso_menu_show"),
+                            systemImage: vm.isShowingVersoOverlay ? "photo.on.rectangle" : "doc.text.image"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button {
+                        Task {
+                            await vm.ensureVersoOCRAnalyzedForCurrentItem(forceReanalyze: true)
+                        }
+                    } label: {
+                        if vm.isAnalyzingVersoOCR {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Label(String(localized: "verso_rerun_ocr_button"), systemImage: "text.viewfinder")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(vm.isAnalyzingVersoOCR)
+
+                    Spacer(minLength: 2)
+
+                    Menu {
+                        Button(String(localized: "verso_menu_change")) {
+                            vm.presentAttachVersoPanel()
+                        }
+                        Button(String(localized: "verso_menu_unlink"), role: .destructive) {
+                            vm.unlinkCurrentVersoImage()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 11))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+
+                if !vm.activeVersoOCRText.isEmpty {
+                    DisclosureGroup(isExpanded: $showVersoOCRText) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ScrollView {
+                                Text(vm.activeVersoOCRText)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 110)
+
+                            HStack {
+                                Spacer()
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(vm.activeVersoOCRText, forType: .string)
+                                } label: {
+                                    Label(String(localized: "verso_copy_ocr_button"), systemImage: "doc.on.doc")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .padding(.top, 4)
+                    } label: {
+                        Text(String(format: String(localized: "verso_ocr_preview_header_format"), Int64(vm.activeVersoOCRText.count)))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            } else if vm.hasLoadedImages {
+                HStack(spacing: 6) {
+                    Button {
+                        vm.presentAttachVersoPanel()
+                    } label: {
+                        Label(String(localized: "verso_menu_attach"), systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    Spacer()
+                }
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.03)))
     }
 
     @ViewBuilder

@@ -111,6 +111,9 @@ struct WorkspaceOutlineView: NSViewRepresentable {
     var onDisableReelDetection: (URL) -> Void = { _ in }
     var onReenableReelDetection: (URL) -> Void = { _ in }
     var onExportReelPairs: (URL) -> Void = { _ in }
+    var onShowVerso: (StereoBatchItem) -> Void = { _ in }
+    var onAttachVerso: (StereoBatchItem) -> Void = { _ in }
+    var onUnlinkVerso: (StereoBatchItem) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -693,6 +696,34 @@ struct WorkspaceOutlineView: NSViewRepresentable {
                 menu.addItem(openStereo)
             }
 
+            menu.addItem(.separator())
+
+            if item.versoURL != nil {
+                let showVerso = NSMenuItem(title: String(localized: "verso_menu_show"), action: #selector(ctxShowVerso(_:)), keyEquivalent: "")
+                showVerso.target = self
+                showVerso.representedObject = item
+                showVerso.isEnabled = !batchBusy
+                menu.addItem(showVerso)
+
+                let changeVerso = NSMenuItem(title: String(localized: "verso_menu_change"), action: #selector(ctxAttachVerso(_:)), keyEquivalent: "")
+                changeVerso.target = self
+                changeVerso.representedObject = item
+                changeVerso.isEnabled = !batchBusy
+                menu.addItem(changeVerso)
+
+                let unlinkVerso = NSMenuItem(title: String(localized: "verso_menu_unlink"), action: #selector(ctxUnlinkVerso(_:)), keyEquivalent: "")
+                unlinkVerso.target = self
+                unlinkVerso.representedObject = item
+                unlinkVerso.isEnabled = !batchBusy
+                menu.addItem(unlinkVerso)
+            } else {
+                let attachVerso = NSMenuItem(title: String(localized: "verso_menu_attach"), action: #selector(ctxAttachVerso(_:)), keyEquivalent: "")
+                attachVerso.target = self
+                attachVerso.representedObject = item
+                attachVerso.isEnabled = !batchBusy
+                menu.addItem(attachVerso)
+            }
+
             if let (l, r) = parent.store.twoSelectedUnpairedFiles() {
                 let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
                 let renamePairItem = NSMenuItem(
@@ -749,6 +780,21 @@ struct WorkspaceOutlineView: NSViewRepresentable {
         @objc private func ctxPlayReelSlideshow(_ sender: NSMenuItem) {
             guard let node = sender.representedObject as? WorkspaceBrowserNode else { return }
             parent.onPlayReelSlideshow(node)
+        }
+
+        @objc private func ctxShowVerso(_ sender: NSMenuItem) {
+            guard let item = sender.representedObject as? StereoBatchItem else { return }
+            parent.onShowVerso(item)
+        }
+
+        @objc private func ctxAttachVerso(_ sender: NSMenuItem) {
+            guard let item = sender.representedObject as? StereoBatchItem else { return }
+            parent.onAttachVerso(item)
+        }
+
+        @objc private func ctxUnlinkVerso(_ sender: NSMenuItem) {
+            guard let item = sender.representedObject as? StereoBatchItem else { return }
+            parent.onUnlinkVerso(item)
         }
 
         @objc private func ctxToggleReelBackScanned(_ sender: NSMenuItem) {
@@ -827,32 +873,41 @@ private final class PillBadgeView: NSView {
     private let dotView = NSView()
     private let label = NSTextField(labelWithString: "")
     private var dotWidthConstraint: NSLayoutConstraint?
+    private var dotSpacingConstraint: NSLayoutConstraint?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 7
         translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
 
         dotView.wantsLayer = true
         dotView.layer?.cornerRadius = 2.5
         dotView.translatesAutoresizingMaskIntoConstraints = false
 
         label.font = NSFont.monospacedSystemFont(ofSize: 9, weight: .bold)
+        label.lineBreakMode = .byClipping
+        label.maximumNumberOfLines = 1
         label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         addSubview(dotView)
         addSubview(label)
 
         let dw = dotView.widthAnchor.constraint(equalToConstant: 5)
+        let ds = label.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 3)
         dotWidthConstraint = dw
+        dotSpacingConstraint = ds
         NSLayoutConstraint.activate([
             dotView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
             dw,
             dotView.heightAnchor.constraint(equalToConstant: 5),
 
-            label.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 3),
+            ds,
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
@@ -870,6 +925,10 @@ private final class PillBadgeView: NSView {
         dotView.isHidden = !showDot
         dotView.layer?.backgroundColor = color.cgColor
         dotWidthConstraint?.constant = showDot ? 5 : 0
+        dotSpacingConstraint?.constant = showDot ? 3 : 0
+        label.invalidateIntrinsicContentSize()
+        invalidateIntrinsicContentSize()
+        needsLayout = true
     }
 }
 
@@ -1030,6 +1089,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
     private let subtitleField = NSTextField(labelWithString: "")
     private let adjustedBadge = PillBadgeView()
     private let depth3DBadge = PillBadgeView()
+    private let versoBadge = PillBadgeView()
     private let lrBadge = PillBadgeView()
     private let outputBadge = PillBadgeView()
     private let statusPill = PillBadgeView()
@@ -1062,6 +1122,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         thumbView.image = nil
         adjustedBadge.isHidden = true
         depth3DBadge.isHidden = true
+        versoBadge.isHidden = true
         warningHoverView.resetHover()
     }
 
@@ -1085,12 +1146,15 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         titleField.lineBreakMode = .byTruncatingMiddle
         titleField.maximumNumberOfLines = 1
         titleField.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleField)
+        titleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         subtitleField.lineBreakMode = .byTruncatingMiddle
         subtitleField.maximumNumberOfLines = 1
         subtitleField.textColor = .secondaryLabelColor
         subtitleField.translatesAutoresizingMaskIntoConstraints = false
+        subtitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -1099,6 +1163,10 @@ final class WorkspaceOutlineCellView: NSTableCellView {
 
         lrBadge.configure(text: "L+R", color: NSColor(calibratedRed: 0.4, green: 0.8, blue: 1.0, alpha: 1.0), showDot: false)
         outputBadge.configure(text: "Output", color: NSColor(calibratedRed: 0.0, green: 0.8, blue: 0.4, alpha: 1.0), showDot: false)
+        for badge in [adjustedBadge, depth3DBadge, versoBadge, lrBadge, outputBadge, statusPill] {
+            badge.setContentHuggingPriority(.required, for: .horizontal)
+            badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
 
         NSLayoutConstraint.activate([
             activeBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
@@ -1110,6 +1178,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
         switch mode {
         case .folder:
             thumbView.imageScaling = .scaleProportionallyDown
+            addSubview(titleField)
             addSubview(outputBadge)
             NSLayoutConstraint.activate([
                 thumbView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
@@ -1128,30 +1197,28 @@ final class WorkspaceOutlineCellView: NSTableCellView {
 
         case .compact:
             thumbView.imageScaling = .scaleProportionallyUpOrDown
-            addSubview(subtitleField)
-            addSubview(adjustedBadge)
-            addSubview(lrBadge)
-            addSubview(statusPill)
-            addSubview(spinner)
-            addSubview(warningHoverView)
 
             let textStack = NSStackView(views: [titleField, subtitleField])
             textStack.orientation = .vertical
             textStack.alignment = .leading
             textStack.spacing = 1
+            textStack.detachesHiddenViews = true
             textStack.translatesAutoresizingMaskIntoConstraints = false
             addSubview(textStack)
 
-            let rightAccessoryStack = NSStackView(views: [adjustedBadge, depth3DBadge, lrBadge, statusPill, spinner, warningHoverView])
+            let rightAccessoryStack = NSStackView(views: [adjustedBadge, depth3DBadge, versoBadge, lrBadge, statusPill, spinner, warningHoverView])
             rightAccessoryStack.orientation = .horizontal
             rightAccessoryStack.spacing = 4
             rightAccessoryStack.alignment = .centerY
+            rightAccessoryStack.detachesHiddenViews = true
             rightAccessoryStack.translatesAutoresizingMaskIntoConstraints = false
             addSubview(rightAccessoryStack)
 
+            textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
             textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             rightAccessoryStack.setContentHuggingPriority(.required, for: .horizontal)
             rightAccessoryStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+            rightAccessoryStack.setClippingResistancePriority(.required, for: .horizontal)
 
             NSLayoutConstraint.activate([
                 thumbView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -1169,17 +1236,15 @@ final class WorkspaceOutlineCellView: NSTableCellView {
 
         case .largeThumbnail:
             thumbView.imageScaling = .scaleProportionallyUpOrDown
-            addSubview(adjustedBadge)
-            addSubview(depth3DBadge)
-            addSubview(lrBadge)
-            addSubview(statusPill)
-            addSubview(spinner)
-            addSubview(warningHoverView)
+            addSubview(titleField)
 
-            let overlayBadges = NSStackView(views: [adjustedBadge, depth3DBadge, lrBadge, statusPill, spinner, warningHoverView])
+            let overlayBadges = NSStackView(views: [adjustedBadge, depth3DBadge, versoBadge, lrBadge, statusPill, spinner, warningHoverView])
             overlayBadges.orientation = .horizontal
             overlayBadges.spacing = 4
             overlayBadges.alignment = .centerY
+            overlayBadges.detachesHiddenViews = true
+            overlayBadges.setHuggingPriority(.required, for: .horizontal)
+            overlayBadges.setClippingResistancePriority(.required, for: .horizontal)
             overlayBadges.translatesAutoresizingMaskIntoConstraints = false
             addSubview(overlayBadges)
 
@@ -1233,6 +1298,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
             activeBar.isHidden = true
             adjustedBadge.isHidden = true
             depth3DBadge.isHidden = true
+            versoBadge.isHidden = true
             return
         }
 
@@ -1241,12 +1307,26 @@ final class WorkspaceOutlineCellView: NSTableCellView {
 
         if mode == .compact {
             if let item = node.item, let rURL = item.rightURL {
-                subtitleField.stringValue = "\(item.leftURL.lastPathComponent) + \(rURL.lastPathComponent)"
+                // 1 行目は代表ベース名、2 行目は左右差分サフィックスを表示し、長い UUID でも L/R 識別と Verso/L+R バッジ幅を両立
+                titleField.stringValue = item.baseName
+                let leftName = item.leftURL.lastPathComponent
+                let rightName = rURL.lastPathComponent
+                let leftTail = leftName.hasPrefix(item.baseName) ? String(leftName.dropFirst(item.baseName.count)) : leftName
+                let rightTail = rightName.hasPrefix(item.baseName) ? String(rightName.dropFirst(item.baseName.count)) : rightName
+                subtitleField.stringValue = "\(leftTail) + \(rightTail)"
                 subtitleField.font = NSFont.monospacedSystemFont(ofSize: 9.5 * fontScale, weight: .regular)
                 subtitleField.isHidden = false
             } else {
                 subtitleField.isHidden = true
             }
+        }
+
+        if let versoURL = node.item?.versoURL {
+            versoBadge.configure(text: "Verso", color: NSColor(calibratedRed: 0.96, green: 0.66, blue: 0.18, alpha: 1.0), showDot: false)
+            versoBadge.toolTip = versoURL.lastPathComponent
+            versoBadge.isHidden = false
+        } else {
+            versoBadge.isHidden = true
         }
 
         if node.item?.rightURL != nil {
@@ -1256,6 +1336,7 @@ final class WorkspaceOutlineCellView: NSTableCellView {
             lrBadge.isHidden = true
         }
         updateVisualState(isActive: isActive, status: status, isAdjusted: isAdjusted, reconstructionMode: reconstructionMode)
+        needsLayout = true
 
         if currentURL != node.url {
             thumbnailOp?.cancel()

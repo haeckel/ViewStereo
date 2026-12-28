@@ -454,6 +454,8 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var activeVersoIsCatalogList: Bool = false
     /// 裏面 OCR のオンデマンド実行中フラグ
     @Published var isAnalyzingVersoOCR: Bool = false
+    /// メインキャンバス上に軽量 2D 裏面オーバーレイを表示中か（立体視状態・cachedRAFTFlow 非破壊）
+    @Published var isShowingVersoOverlay: Bool = false
     @Published var isRunningInitialVerification: Bool = false
     @Published var initialVerificationCompletedCount: Int = 0
     @Published var initialVerificationTotalCount: Int = 0
@@ -5743,7 +5745,8 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     func snapshotCurrentItemSettings() -> FolderItemSettings {
-        FolderItemSettings(
+        let existingVerso = currentFolderItemKey().flatMap { folderSettingsMap[$0] }
+        return FolderItemSettings(
             updatedAt: Date(),
             stereoCardModeRaw: stereoCardMode.rawValue,
             useCoreMLCardSegmentation: useCoreMLCardSegmentation,
@@ -5797,7 +5800,10 @@ final class ViewStereoViewModel: ObservableObject {
             inputInterpretationRaw: inputInterpretation.rawValue,
             stereoReconstructionModeRaw: stereoReconstructionMode.storageKey,
             archivalMetadataOverride: activeArchivalMetadataOverride,
-            archivalTranslationJa: activeArchivalTranslationJa.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : activeArchivalTranslationJa
+            archivalTranslationJa: activeArchivalTranslationJa.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : activeArchivalTranslationJa,
+            versoRelativePath: existingVerso?.versoRelativePath,
+            versoPairingDisabled: existingVerso?.versoPairingDisabled,
+            versoRotationOverride: existingVerso?.versoRotationOverride
         )
     }
 
@@ -6982,10 +6988,16 @@ final class ViewStereoViewModel: ObservableObject {
         activeArchivalMetadataOverride != nil
     }
 
-    /// 現在の編集画面 4 欄テキストと、保存されている `auto/<itemHash>.json` キャッシュの入力元ハッシュが異なるか。
-    /// （例: 4 欄が空のまま過去キャッシュだけ残っている場合に、ユーザーへ誤認させないための透明化フラグ）
+    /// 現在の編集画面 4 欄テキスト＋裏面 OCR テキストと、保存されている `auto/<itemHash>.json` キャッシュの入力元ハッシュが異なるか。
+    /// （表面 OCR または裏面 OCR が進行中の間は不要な点滅・誤警告を防ぐため `false` を返す）
     var isCurrentArchivalCacheStale: Bool {
-        guard !hasManualArchivalOverride, let cached = currentArchivalLLMCache else { return false }
+        guard !hasManualArchivalOverride,
+              !isRunningCardOCR,
+              !isAnalyzingVersoOCR,
+              !isProcessing,
+              let cached = currentArchivalLLMCache else {
+            return false
+        }
         let input = currentArchivalOCRInput()
         if input.isEmpty { return true }
         return cached.rawSourceHash != input.rawSourceHash()
@@ -7730,6 +7742,10 @@ final class ViewStereoViewModel: ObservableObject {
 
     func openBrowserItem(_ item: StereoBatchItem) {
         guard !isBatchRunning else { return }
+        // 別アイテムへ切り替えた際は必ず表面表示へリセットする
+        isShowingVersoOverlay = false
+        syncActiveVersoState(versoURL: item.versoURL, frontURL: item.leftURL)
+
         if slideshowController.isActive && slideshowController.isExternalDisplayMode {
             slideshowController.jumpToSlide(matchingItemID: item.id)
         }
@@ -7743,6 +7759,239 @@ final class ViewStereoViewModel: ObservableObject {
             loadSeparateImages(left: item.leftURL, right: rURL)
         } else {
             loadSingleSBSImage(url: item.leftURL)
+        }
+    }
+
+    // MARK: - Verso (Card Back) UI State, Manual Pairing & Rotation Actions
+
+    /// アイテム切替・紐付け変更時に `activeVersoURL` およびキャッシュ済み裏面 OCR 状態を同期する
+    func syncActiveVersoState(versoURL: URL?, frontURL: URL) {
+        activeVersoURL = versoURL?.standardizedFileURL
+        guard let versoURL else {
+            activeVersoOCRText = ""
+            activeVersoDetectedRotationDeg = 0
+            activeVersoAppliedRotationDeg = 0
+            activeVersoIsCatalogList = false
+            return
+        }
+        let root = currentFolderRootURL()
+        let key = currentFolderItemKey(for: frontURL)
+        let manualRot = key.flatMap { folderSettingsMap[$0]?.versoRotationOverride }
+            .map { StereoCardVersoAnalyzer.normalizedRotationDegrees($0) }
+        if let key, let cached = versoOCRMap[key] {
+            let fp = Self.versoFingerprint(for: versoURL, rootFolder: root)
+            if cached.versoFingerprint == fp {
+                activeVersoOCRText = cached.extractedText
+                activeVersoDetectedRotationDeg = cached.detectedRotationDeg
+                activeVersoAppliedRotationDeg = manualRot ?? cached.appliedRotationDeg
+                activeVersoIsCatalogList = cached.isLikelyCatalogList
+                return
+            }
+        }
+        activeVersoOCRText = ""
+        activeVersoDetectedRotationDeg = 0
+        activeVersoAppliedRotationDeg = manualRot ?? 0
+        activeVersoIsCatalogList = false
+    }
+
+    /// 表面 / 裏面オーバーレイを切り替える（立体視状態・`cachedRAFTFlow` は一切破棄しない）
+    func toggleVersoOverlay() {
+        guard activeVersoURL != nil else {
+            isShowingVersoOverlay = false
+            return
+        }
+        if isShowingVersoOverlay {
+            isShowingVersoOverlay = false
+        } else {
+            showVersoOverlay()
+        }
+    }
+
+    /// 裏面オーバーレイを表示し、未解析または指紋不一致ならオンデマンドで Vision OCR を実行する
+    func showVersoOverlay() {
+        guard activeVersoURL != nil else { return }
+        isShowingVersoOverlay = true
+        if activeVersoOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Task {
+                _ = await self.ensureVersoOCRAnalyzedForCurrentItem()
+            }
+        }
+    }
+
+    /// ブラウザの右クリックメニュー「裏面を表示」から該当カードを開き、そのまま裏面オーバーレイへ遷移する
+    func openBrowserItemInVerso(_ item: StereoBatchItem) {
+        guard item.versoURL != nil else { return }
+        let alreadyLoaded = (leftURL?.standardizedFileURL == item.leftURL.standardizedFileURL &&
+                             rightURL?.standardizedFileURL == item.rightURL?.standardizedFileURL &&
+                             hasLoadedImages)
+        if !alreadyLoaded {
+            openBrowserItem(item)
+        } else {
+            syncActiveVersoState(versoURL: item.versoURL, frontURL: item.leftURL)
+        }
+        showVersoOverlay()
+    }
+
+    /// フォルダ基準の相対パス（同一フォルダ内・サブフォルダ・`../` 含むフォルダ外にも対応・NFC 正規化）を算出する
+    nonisolated static func computeRelativePath(from baseFolder: URL, to targetURL: URL) -> String {
+        let baseComps = baseFolder.standardizedFileURL.pathComponents.map { $0.precomposedStringWithCanonicalMapping }
+        let targetComps = targetURL.standardizedFileURL.pathComponents.map { $0.precomposedStringWithCanonicalMapping }
+        var common = 0
+        while common < baseComps.count && common < targetComps.count && baseComps[common] == targetComps[common] {
+            common += 1
+        }
+        let upCount = baseComps.count - common
+        var parts = Array(repeating: "..", count: max(0, upCount))
+        parts.append(contentsOf: targetComps[common...])
+        return parts.joined(separator: "/")
+    }
+
+    /// 指定アイテム（ブラウザ行または現在表示中カード）へ任意の裏面画像を手動紐付けする。
+    /// - `itemHash` 不変・`archivalMetadataOverride` 非上書き。
+    /// - 同一フォルダ内の孤立裏面を紐付けた場合、再スキャンで左ツリー・バッチ対象から即吸収する。
+    func attachVersoImage(for item: StereoBatchItem, versoURL: URL) {
+        let stdVerso = versoURL.standardizedFileURL
+        guard stdVerso.path != item.leftURL.standardizedFileURL.path,
+              stdVerso.path != item.rightURL?.standardizedFileURL.path else {
+            return
+        }
+        let root = currentFolderRootURL() ?? item.leftURL.deletingLastPathComponent()
+        guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) else {
+            // ワークスペース外の単体ドロップ画像の場合はメモリ上のみ即時反映
+            if leftURL?.standardizedFileURL == item.leftURL.standardizedFileURL {
+                syncActiveVersoState(versoURL: stdVerso, frontURL: item.leftURL)
+            }
+            return
+        }
+
+        let versoRel = Self.computeRelativePath(from: root, to: stdVerso)
+        var settings = folderSettingsMap[relKey] ?? snapshotCurrentItemSettings()
+        settings.updatedAt = Date()
+        settings.versoRelativePath = versoRel
+        settings.versoPairingDisabled = nil
+        settings.versoRotationOverride = nil
+        folderSettingsMap[relKey] = settings
+
+        try? WorkspaceFolderSettingsStore.saveItem(
+            relKey: relKey,
+            settings: settings,
+            initialVerification: initialVerificationsMap[relKey],
+            archivalLLM: archivalLLMMap[relKey],
+            versoOCR: nil,
+            in: root
+        )
+        browserStore.folderSettingsByRelKey = folderSettingsMap
+        browserStore.adjustedItemKeys.insert(relKey)
+        browserStore.refreshAsync()
+
+        if leftURL?.standardizedFileURL == item.leftURL.standardizedFileURL {
+            syncActiveVersoState(versoURL: stdVerso, frontURL: item.leftURL)
+        }
+    }
+
+    /// 現在開いているカードへ裏面画像を手動紐付けするラッパー
+    func attachVersoImageToCurrentItem(versoURL: URL) {
+        guard let left = leftURL else { return }
+        let currentItem = StereoBatchItem(
+            baseName: left.deletingPathExtension().lastPathComponent,
+            displayLabel: left.lastPathComponent,
+            leftURL: left,
+            rightURL: rightURL,
+            versoURL: activeVersoURL
+        )
+        attachVersoImage(for: currentItem, versoURL: versoURL)
+    }
+
+    /// `NSOpenPanel` を開いて裏面画像を選択し、指定アイテム（省略時は現在カード）へ手動紐付けする
+    func presentAttachVersoPanel(for item: StereoBatchItem? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.message = String(localized: "verso_open_panel_message")
+        if let dir = item?.leftURL.deletingLastPathComponent() ?? leftURL?.deletingLastPathComponent() ?? currentFolderRootURL() {
+            panel.directoryURL = dir
+        }
+        guard panel.runModal() == .OK, let chosenURL = panel.url else { return }
+        if let item {
+            attachVersoImage(for: item, versoURL: chosenURL)
+        } else {
+            attachVersoImageToCurrentItem(versoURL: chosenURL)
+        }
+    }
+
+    /// 指定アイテムの裏面紐付けを解除する（自動ペアリング復活防止のため `versoPairingDisabled = true` を保存）
+    func unlinkVersoImage(for item: StereoBatchItem) {
+        let root = currentFolderRootURL() ?? item.leftURL.deletingLastPathComponent()
+        if let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root) {
+            var settings = folderSettingsMap[relKey] ?? snapshotCurrentItemSettings()
+            settings.updatedAt = Date()
+            settings.versoRelativePath = nil
+            settings.versoPairingDisabled = true
+            settings.versoRotationOverride = nil
+            folderSettingsMap[relKey] = settings
+
+            try? WorkspaceFolderSettingsStore.saveItem(
+                relKey: relKey,
+                settings: settings,
+                initialVerification: initialVerificationsMap[relKey],
+                archivalLLM: archivalLLMMap[relKey],
+                versoOCR: nil,
+                in: root
+            )
+            browserStore.folderSettingsByRelKey = folderSettingsMap
+            browserStore.adjustedItemKeys.insert(relKey)
+            browserStore.refreshAsync()
+        }
+
+        if leftURL?.standardizedFileURL == item.leftURL.standardizedFileURL {
+            isShowingVersoOverlay = false
+            syncActiveVersoState(versoURL: nil, frontURL: item.leftURL)
+        }
+    }
+
+    /// 現在開いているカードの裏面紐付けを解除するラッパー
+    func unlinkCurrentVersoImage() {
+        guard let left = leftURL else { return }
+        let currentItem = StereoBatchItem(
+            baseName: left.deletingPathExtension().lastPathComponent,
+            displayLabel: left.lastPathComponent,
+            leftURL: left,
+            rightURL: rightURL,
+            versoURL: activeVersoURL
+        )
+        unlinkVersoImage(for: currentItem)
+    }
+
+    /// 現在開いているカードの裏面を ±90° 回転し、`versoRotationOverride` へ永続化＋即座に再 OCR する
+    func rotateCurrentVerso(by deltaDeg: Int) {
+        guard activeVersoURL != nil else { return }
+        let newDeg = StereoCardVersoAnalyzer.normalizedRotationDegrees(activeVersoAppliedRotationDeg + deltaDeg)
+        activeVersoAppliedRotationDeg = newDeg
+
+        if let key = currentFolderItemKey(), let root = currentFolderRootURL() {
+            var settings = folderSettingsMap[key] ?? snapshotCurrentItemSettings()
+            settings.updatedAt = Date()
+            settings.versoRotationOverride = newDeg
+            folderSettingsMap[key] = settings
+            try? WorkspaceFolderSettingsStore.saveItem(
+                relKey: key,
+                settings: settings,
+                initialVerification: initialVerificationsMap[key],
+                archivalLLM: archivalLLMMap[key],
+                versoOCR: versoOCRMap[key],
+                in: root
+            )
+            browserStore.folderSettingsByRelKey = folderSettingsMap
+            browserStore.adjustedItemKeys.insert(key)
+        }
+
+        Task {
+            _ = await self.ensureVersoOCRAnalyzedForCurrentItem(
+                forceReanalyze: true,
+                rotationOverrideDeg: newDeg
+            )
         }
     }
 
