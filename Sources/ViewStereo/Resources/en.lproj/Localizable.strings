@@ -906,3 +906,18 @@
 "Requires stereo pair" = "Requires stereo pair";
 "No candidates found (0 px)" = "No candidates found (0 px)";
 "Candidates: L %d px / R %d px" = "Candidates: L %d px / R %d px";
+/* Cross-Eye Patching (Step 2) */
+"Cross-Eye Apply" = "Apply";
+"Cross-Eye Reset" = "Reset";
+"Edit Brush..." = "Edit Brush...";
+"Cross-Eye Brush" = "Cross-Eye Brush";
+"Drag on Left or Right photo to paint mask" = "Drag on Left or Right photo to paint mask";
+"Left Eye" = "Left Eye";
+"Right Eye" = "Right Eye";
+"Include (Repair)" = "Include (Repair)";
+"Exclude (Protect)" = "Exclude (Protect)";
+"Brush Size" = "Brush Size";
+"Undo Stroke" = "Undo Stroke";
+"Clear Strokes" = "Clear Strokes";
+"Apply Cross-Eye Brush" = "Apply Cross-Eye Brush";
+"Manual brush strokes: %d" = "Manual brush strokes: %d";

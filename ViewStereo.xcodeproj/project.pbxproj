@@ -55,6 +55,7 @@
 		SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200550000000000000001 /* StereoCardMountRenderer.swift */; };
 		SW0100990000000000000001 /* ViewStereoLibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200990000000000000001 /* ViewStereoLibraryManager.swift */; };
 		SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW1100000000000000000001 /* StereoRedStampRemover.swift */; };
+		SW1200000000000000000002 /* StereoCrossEyePatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW1200000000000000000001 /* StereoCrossEyePatcher.swift */; };
 		SW0100610000000000000001 /* SlideshowModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200610000000000000001 /* SlideshowModels.swift */; };
 		SW0100620000000000000001 /* SlideshowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200620000000000000001 /* SlideshowController.swift */; };
 		SW0100630000000000000001 /* SlideshowWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200630000000000000001 /* SlideshowWindowController.swift */; };
@@ -180,6 +181,7 @@
 		SW0200550000000000000001 /* StereoCardMountRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCardMountRenderer.swift; sourceTree = "<group>"; };
 		SW0200990000000000000001 /* ViewStereoLibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoLibraryManager.swift; sourceTree = "<group>"; };
 		SW1100000000000000000001 /* StereoRedStampRemover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoRedStampRemover.swift; sourceTree = "<group>"; };
+		SW1200000000000000000001 /* StereoCrossEyePatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoCrossEyePatcher.swift; sourceTree = "<group>"; };
 		SW0200610000000000000001 /* SlideshowModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowModels.swift; sourceTree = "<group>"; };
 		SW0200620000000000000001 /* SlideshowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowController.swift; sourceTree = "<group>"; };
 		SW0200630000000000000001 /* SlideshowWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlideshowWindowController.swift; sourceTree = "<group>"; };
@@ -278,6 +280,7 @@
 				SW0200540000000000000001 /* StereoCardSegmenter+ArchMask.swift */,
 				SW0200550000000000000001 /* StereoCardMountRenderer.swift */,
 				SW1100000000000000000001 /* StereoRedStampRemover.swift */,
+				SW1200000000000000000001 /* StereoCrossEyePatcher.swift */,
 				SW0200200000000000000001 /* ViewStereoDepthSynthesizer.swift */,
 				SW0200210000000000000001 /* WorkspaceBrowserModels.swift */,
 				SW0200900000000000000001 /* VersoPairMatcher.swift */,
@@ -477,6 +480,7 @@
 				SW0100540000000000000001 /* StereoCardSegmenter+ArchMask.swift in Sources */,
 				SW0100550000000000000001 /* StereoCardMountRenderer.swift in Sources */,
 				SW1100000000000000000002 /* StereoRedStampRemover.swift in Sources */,
+				SW1200000000000000000002 /* StereoCrossEyePatcher.swift in Sources */,
 				SW0100200000000000000001 /* ViewStereoDepthSynthesizer.swift in Sources */,
 				SW0100210000000000000001 /* WorkspaceBrowserModels.swift in Sources */,
 				SW0100900000000000000001 /* VersoPairMatcher.swift in Sources */,

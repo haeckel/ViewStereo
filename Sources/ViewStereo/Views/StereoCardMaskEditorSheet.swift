@@ -16,6 +16,7 @@ enum MaskEditorToolMode: String, CaseIterable, Identifiable {
     case positivePoint
     case negativePoint
     case adjustGuides
+    case crossEyeBrush
 
     var id: String { rawValue }
 }
@@ -117,6 +118,14 @@ struct StereoCardMaskEditorSheet: View {
     @State private var statusBanner: (text: String, isError: Bool)? = nil
     @State private var inferenceTask: Task<Void, Never>? = nil
 
+    // Cross-Eye Patching 手動ブラシ状態（Step 2）
+    @State private var crossEyeBrushSide: StereoCrossEyeEyeSide = .right
+    @State private var crossEyeBrushMode: StereoCrossEyeBrushMode = .include
+    @State private var crossEyeBrushRadiusNorm: Double = 0.035
+    @State private var crossEyeStrokes: [StereoCrossEyeStroke] = []
+    @State private var activeCrossEyeStrokePoints: [StereoCrossEyeStrokePoint] = []
+    @State private var activeCrossEyeStrokeSide: StereoCrossEyeEyeSide? = nil
+
     private var defaultSheetSize: CGSize {
         let visible = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -145,6 +154,8 @@ struct StereoCardMaskEditorSheet: View {
         .background(SheetWindowSizer(targetSize: defaultSheetSize))
         .background(Color(nsColor: .windowBackgroundColor))
         .task {
+            toolMode = vm.maskEditorInitialToolMode
+            crossEyeStrokes = vm.crossEyePatchStrokes
             await initializeEditorSession()
         }
         .onDisappear {
@@ -178,16 +189,20 @@ struct StereoCardMaskEditorSheet: View {
                         .tag(MaskEditorToolMode.positivePoint)
                     Label(String(localized: "- Mount"), systemImage: "minus.circle.fill")
                         .tag(MaskEditorToolMode.negativePoint)
+                    Label(String(localized: "Cross-Eye Brush"), systemImage: "paintbrush.pointed.fill")
+                        .tag(MaskEditorToolMode.crossEyeBrush)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 295)
+                .frame(width: 410)
 
                 Text(toolMode == .adjustGuides
                      ? String(localized: "Outer: sync W · Inner: move · ⌥: single")
-                     : String(localized: "⌥+Click: Invert"))
+                     : (toolMode == .crossEyeBrush
+                        ? String(localized: "Drag on Left or Right photo to paint mask")
+                        : String(localized: "⌥+Click: Invert")))
                     .appSystemFont(size: 10.5)
-                    .foregroundColor(toolMode == .adjustGuides ? .brightBlue : .secondary)
+                    .foregroundColor(toolMode == .adjustGuides ? .brightBlue : (toolMode == .crossEyeBrush ? .brightPink : .secondary))
                     .lineLimit(1)
 
                 Spacer()
@@ -398,10 +413,199 @@ struct StereoCardMaskEditorSheet: View {
                 .controlSize(.small)
                 .disabled((points.isEmpty && !hasCustomBoxL && !hasCustomBoxR && !isDirectGuideMaskActive && undoStack.isEmpty) || isInferring || isPreparingEmbedding)
             }
+
+            if toolMode == .crossEyeBrush {
+                Divider().opacity(0.25)
+                crossEyeBrushSubBar
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color.black.opacity(0.25))
+    }
+
+    private var crossEyeBrushSubBar: some View {
+        HStack(spacing: 12) {
+            Picker("Eye Side", selection: $crossEyeBrushSide) {
+                Text(LocalizedStringKey("Left Eye")).tag(StereoCrossEyeEyeSide.left)
+                Text(LocalizedStringKey("Right Eye")).tag(StereoCrossEyeEyeSide.right)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 150)
+
+            Picker("Brush Mode", selection: $crossEyeBrushMode) {
+                Text(LocalizedStringKey("Include (Repair)")).tag(StereoCrossEyeBrushMode.include)
+                Text(LocalizedStringKey("Exclude (Protect)")).tag(StereoCrossEyeBrushMode.exclude)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 220)
+
+            HStack(spacing: 6) {
+                Text(LocalizedStringKey("Brush Size"))
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .foregroundColor(.secondary)
+                Slider(value: $crossEyeBrushRadiusNorm, in: 0.008...0.12)
+                    .frame(width: 110)
+                    .tint(.brightPink)
+                Text("\(Int((crossEyeBrushRadiusNorm * 1000).rounded()))")
+                    .appSystemFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .frame(width: 28, alignment: .trailing)
+            }
+
+            Spacer()
+
+            Button {
+                if !crossEyeStrokes.isEmpty {
+                    crossEyeStrokes.removeLast()
+                }
+            } label: {
+                Label(String(localized: "Undo Stroke"), systemImage: "arrow.uturn.backward")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(crossEyeStrokes.isEmpty)
+
+            Button {
+                crossEyeStrokes.removeAll()
+                activeCrossEyeStrokePoints.removeAll()
+                activeCrossEyeStrokeSide = nil
+            } label: {
+                Text(LocalizedStringKey("Clear Strokes"))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(crossEyeStrokes.isEmpty)
+
+            Button {
+                vm.commitCrossEyeManualStrokes(crossEyeStrokes)
+                vm.maskEditorInitialToolMode = .adjustGuides
+                dismiss()
+            } label: {
+                Label(String(localized: "Apply Cross-Eye Brush"), systemImage: "checkmark.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.brightPink)
+            .controlSize(.small)
+        }
+    }
+
+    private func crossEyeEyeBox(for side: StereoCrossEyeEyeSide) -> InteractivePromptBox {
+        if side == .left {
+            return effectiveBoxL ?? baseAnchorBoxL
+        } else {
+            return effectiveBoxR ?? baseAnchorBoxR
+        }
+    }
+
+    private func crossEyeBrushOverlayCanvas(size: CGSize) -> some View {
+        Canvas { context, canvasSize in
+            func drawStroke(_ stroke: StereoCrossEyeStroke) {
+                guard !stroke.points.isEmpty else { return }
+                let box = crossEyeEyeBox(for: stroke.side)
+                let xOrigin = CGFloat(box.normMinX) * canvasSize.width
+                let yOrigin = CGFloat(box.normMinY) * canvasSize.height
+                let boxW = max(1.0, CGFloat(box.normMaxX - box.normMinX) * canvasSize.width)
+                let boxH = max(1.0, CGFloat(box.normMaxY - box.normMinY) * canvasSize.height)
+                let shortSide = min(boxW, boxH)
+                let radiusPx = max(2.0, CGFloat(stroke.radiusNorm) * shortSide)
+                let color: Color = {
+                    switch stroke.mode {
+                    case .include:
+                        return stroke.side == .left ? Color.cyan.opacity(0.48) : Color.pink.opacity(0.48)
+                    case .exclude:
+                        return Color.green.opacity(0.48)
+                    }
+                }()
+
+                if stroke.points.count == 1 {
+                    let p = stroke.points[0]
+                    let cx = xOrigin + CGFloat(p.x) * boxW
+                    let cy = yOrigin + CGFloat(p.y) * boxH
+                    let rect = CGRect(x: cx - radiusPx, y: cy - radiusPx, width: radiusPx * 2, height: radiusPx * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(color))
+                } else {
+                    var path = Path()
+                    for (idx, p) in stroke.points.enumerated() {
+                        let pt = CGPoint(x: xOrigin + CGFloat(p.x) * boxW, y: yOrigin + CGFloat(p.y) * boxH)
+                        if idx == 0 {
+                            path.move(to: pt)
+                        } else {
+                            path.addLine(to: pt)
+                        }
+                    }
+                    context.stroke(
+                        path,
+                        with: .color(color),
+                        style: StrokeStyle(lineWidth: radiusPx * 2, lineCap: .round, lineJoin: .round)
+                    )
+                }
+            }
+
+            for s in crossEyeStrokes {
+                drawStroke(s)
+            }
+            if let side = activeCrossEyeStrokeSide, !activeCrossEyeStrokePoints.isEmpty {
+                let live = StereoCrossEyeStroke(
+                    side: side,
+                    mode: crossEyeBrushMode,
+                    radiusNorm: crossEyeBrushRadiusNorm,
+                    points: activeCrossEyeStrokePoints
+                )
+                drawStroke(live)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func normalizedCrossEyePoint(at location: CGPoint, in size: CGSize, side: StereoCrossEyeEyeSide) -> StereoCrossEyeStrokePoint {
+        let box = crossEyeEyeBox(for: side)
+        let xOrigin = CGFloat(box.normMinX) * size.width
+        let yOrigin = CGFloat(box.normMinY) * size.height
+        let boxW = max(1.0, CGFloat(box.normMaxX - box.normMinX) * size.width)
+        let boxH = max(1.0, CGFloat(box.normMaxY - box.normMinY) * size.height)
+        let nx = min(max(Double((location.x - xOrigin) / boxW), 0.0), 1.0)
+        let ny = min(max(Double((location.y - yOrigin) / boxH), 0.0), 1.0)
+        return StereoCrossEyeStrokePoint(x: nx, y: ny)
+    }
+
+    private func handleCrossEyeBrushDragChanged(value: DragGesture.Value, in size: CGSize) {
+        let halfW = size.width * 0.5
+        if activeCrossEyeStrokeSide == nil {
+            let detectedSide: StereoCrossEyeEyeSide = (value.startLocation.x < halfW) ? .left : .right
+            activeCrossEyeStrokeSide = detectedSide
+            crossEyeBrushSide = detectedSide
+            activeCrossEyeStrokePoints = []
+        }
+        guard let side = activeCrossEyeStrokeSide else { return }
+        let pt = normalizedCrossEyePoint(at: value.location, in: size, side: side)
+        if let last = activeCrossEyeStrokePoints.last {
+            if hypot(pt.x - last.x, pt.y - last.y) < 0.004 {
+                return
+            }
+        }
+        activeCrossEyeStrokePoints.append(pt)
+    }
+
+    private func handleCrossEyeBrushDragEnded(in size: CGSize, endLocation: CGPoint) {
+        let halfW = size.width * 0.5
+        let side = activeCrossEyeStrokeSide ?? ((endLocation.x < halfW) ? .left : .right)
+        let pt = normalizedCrossEyePoint(at: endLocation, in: size, side: side)
+        var pts = activeCrossEyeStrokePoints
+        if pts.isEmpty {
+            pts.append(pt)
+        }
+        crossEyeStrokes.append(
+            StereoCrossEyeStroke(
+                side: side,
+                mode: crossEyeBrushMode,
+                radiusNorm: crossEyeBrushRadiusNorm,
+                points: pts
+            )
+        )
+        activeCrossEyeStrokePoints.removeAll()
+        activeCrossEyeStrokeSide = nil
     }
 
     // MARK: - Interactive Canvas Area
@@ -451,6 +655,12 @@ struct StereoCardMaskEditorSheet: View {
                                 .allowsHitTesting(false)
                         }
 
+                        // Cross-Eye Patching 手動 Include / Exclude ブラシオーバーレイ
+                        if toolMode == .crossEyeBrush || !crossEyeStrokes.isEmpty {
+                            crossEyeBrushOverlayCanvas(size: imgRect.size)
+                                .allowsHitTesting(false)
+                        }
+
                         // 透明クリック＆ドラッグヒット領域（画像ローカル座標系）
                         Color.clear
                             .contentShape(Rectangle())
@@ -461,12 +671,16 @@ struct StereoCardMaskEditorSheet: View {
                                         guard !isPreparingEmbedding, !isSavingOrApplying else { return }
                                         if toolMode == .adjustGuides {
                                             handleGuideDragChanged(value: value, in: imgRect.size)
+                                        } else if toolMode == .crossEyeBrush {
+                                            handleCrossEyeBrushDragChanged(value: value, in: imgRect.size)
                                         }
                                     }
                                     .onEnded { value in
                                         guard !isPreparingEmbedding, !isSavingOrApplying else { return }
                                         if toolMode == .adjustGuides {
                                             handleGuideDragEnded(in: imgRect.size, endLocation: value.location)
+                                        } else if toolMode == .crossEyeBrush {
+                                            handleCrossEyeBrushDragEnded(in: imgRect.size, endLocation: value.location)
                                         } else {
                                             let dist = hypot(value.location.x - value.startLocation.x, value.location.y - value.startLocation.y)
                                             if dist < 12.0 {
@@ -1170,7 +1384,48 @@ struct StereoCardMaskEditorSheet: View {
     // MARK: - Initialization & Inference Logic
 
     private func initializeEditorSession() async {
+        // [PreviewCache] HIT 直後は currentMountContext が未生成のため、先にフル解像度同期を実行して復元する
+        if vm.currentMountContext == nil && vm.isLoadedFromPreviewCache {
+            isPreparingEmbedding = true
+            _ = await vm.ensureFullResAlignedSynced()
+            isPreparingEmbedding = false
+        }
+
         guard let ctx = vm.currentMountContext else {
+            // Cross-Eye ブラシモード時は、カードコンテキストが無い SBS / L/R ペアでも現在プレビューから SBS を合成して編集可能にする
+            if toolMode == .crossEyeBrush,
+               let lRGB = vm.activePreviewLeftRGB,
+               let rRGB = vm.activePreviewRightRGB,
+               vm.activePreviewWidth >= 16,
+               vm.activePreviewHeight >= 16,
+               lRGB.count == vm.activePreviewWidth * vm.activePreviewHeight * 3,
+               rRGB.count == vm.activePreviewWidth * vm.activePreviewHeight * 3 {
+                let eyeW = vm.activePreviewWidth
+                let eyeH = vm.activePreviewHeight
+                let sbsW = eyeW * 2
+                var sbs = [UInt8](repeating: 0, count: sbsW * eyeH * 3)
+                for y in 0..<eyeH {
+                    let srcRow = y * eyeW * 3
+                    let dstRowL = y * sbsW * 3
+                    let dstRowR = dstRowL + eyeW * 3
+                    sbs.replaceSubrange(dstRowL..<(dstRowL + eyeW * 3), with: lRGB[srcRow..<(srcRow + eyeW * 3)])
+                    sbs.replaceSubrange(dstRowR..<(dstRowR + eyeW * 3), with: rRGB[srcRow..<(srcRow + eyeW * 3)])
+                }
+                baseAnchorBoxL = InteractivePromptBox(normMinX: 0.0, normMinY: 0.0, normMaxX: 0.5, normMaxY: 1.0)
+                baseAnchorBoxR = InteractivePromptBox(normMinX: 0.5, normMinY: 0.0, normMaxX: 1.0, normMaxY: 1.0)
+                initialAnchorBoxL = baseAnchorBoxL
+                initialAnchorBoxR = baseAnchorBoxR
+                effectiveBoxL = baseAnchorBoxL
+                effectiveBoxR = baseAnchorBoxR
+                previewBaseRGB = sbs
+                previewBaseW = sbsW
+                previewBaseH = eyeH
+                if let cg = StereoImageIO.makeCGImage(from: sbs, width: sbsW, height: eyeH) {
+                    renderedPreviewImage = NSImage(cgImage: cg, size: NSSize(width: sbsW, height: eyeH))
+                }
+                statusBanner = nil
+                return
+            }
             statusBanner = (String(localized: "No source stereoview card context available."), true)
             return
         }

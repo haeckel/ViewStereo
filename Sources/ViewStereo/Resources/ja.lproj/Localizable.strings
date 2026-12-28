@@ -912,3 +912,18 @@
 "Requires stereo pair" = "実写ステレオペアが必要です";
 "No candidates found (0 px)" = "候補なし (0 px)";
 "Candidates: L %d px / R %d px" = "候補: 左 %d px / 右 %d px";
+/* Cross-Eye Patching (Step 2) */
+"Cross-Eye Apply" = "適用";
+"Cross-Eye Reset" = "リセット";
+"Edit Brush..." = "手動ブラシ...";
+"Cross-Eye Brush" = "Cross-Eye ブラシ";
+"Drag on Left or Right photo to paint mask" = "左または右の写真上をドラッグしてマスクを描画";
+"Left Eye" = "左眼";
+"Right Eye" = "右眼";
+"Include (Repair)" = "修復対象 (Include)";
+"Exclude (Protect)" = "保護除外 (Exclude)";
+"Brush Size" = "ブラシ半径";
+"Undo Stroke" = "1手戻す";
+"Clear Strokes" = "全消去";
+"Apply Cross-Eye Brush" = "手動ブラシを適用";
+"Manual brush strokes: %d" = "手動ブラシ: %d 本";

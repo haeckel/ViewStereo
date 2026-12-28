@@ -130,6 +130,10 @@ enum StereoCrossEyePatcher {
               leftRGB.count == pixelCount * 3,
               rightRGB.count == pixelCount * 3,
               let flow else {
+            if options.isEnabled {
+                NSLog("[CrossEye] patch bypassed early: size=%dx%d hasFlow=%@ strokes=%d",
+                      width, height, flow != nil ? "Y" : "N", options.manualStrokes.count)
+            }
             return StereoCrossEyePatchResult(
                 leftRGB: leftRGB,
                 rightRGB: rightRGB,
@@ -203,6 +207,9 @@ enum StereoCrossEyePatcher {
         }
 
         let bypassed = (patchedL == 0 && patchedR == 0)
+        NSLog("[CrossEye] patch done: size=%dx%d strokes=%d maskL=%d maskR=%d skipped=%d patchedL=%d patchedR=%d bypassed=%@",
+              width, height, options.manualStrokes.count, masks.leftPixelCount, masks.rightPixelCount,
+              masks.occludedSkippedCount, patchedL, patchedR, bypassed ? "Y" : "N")
         return StereoCrossEyePatchResult(
             leftRGB: bypassed ? leftRGB : outL,
             rightRGB: bypassed ? rightRGB : outR,
@@ -330,6 +337,7 @@ enum StereoCrossEyePatcher {
             skipped += applyOcclusionAndBilateralGate(
                 targetMask: &finalL,
                 sourceMask: rawR,
+                manualIncludeMask: manualIncL,
                 width: width,
                 height: height,
                 flow: flow,
@@ -342,6 +350,7 @@ enum StereoCrossEyePatcher {
             skipped += applyOcclusionAndBilateralGate(
                 targetMask: &finalR,
                 sourceMask: rawL,
+                manualIncludeMask: manualIncR,
                 width: width,
                 height: height,
                 flow: flow,
@@ -835,6 +844,7 @@ enum StereoCrossEyePatcher {
     private static func applyOcclusionAndBilateralGate(
         targetMask: inout [UInt8],
         sourceMask: [UInt8],
+        manualIncludeMask: [UInt8],
         width: Int,
         height: Int,
         flow: StudioRAFTFlowResult,
@@ -848,8 +858,9 @@ enum StereoCrossEyePatcher {
         var skipped = 0
 
         for comp in components {
+            let hasManualInclude = manualIncludeMask.count == pixelCount && comp.pixels.contains { manualIncludeMask[$0] != 0 }
             // 外周ドーナツ帯から有効フロー（FB <= fbThresh）の中央値を推定
-            let donut = estimateDonutFlow(
+            var donut = estimateDonutFlow(
                 comp: comp,
                 targetMask: targetMask,
                 width: width,
@@ -861,7 +872,31 @@ enum StereoCrossEyePatcher {
                 cardMask: cardMask
             )
 
-            // ドーナツ帯自体がオクルージョン境界（有効フロー率 < 30%）なら連結成分ごと安全スキップ
+            // 手動 Include 成分は低テクスチャ空や画像端でも確実に補完できるよう、緩和 FB → グローバル中央値へフォールバック
+            if !donut.isReliable && hasManualInclude {
+                donut = estimateDonutFlow(
+                    comp: comp,
+                    targetMask: targetMask,
+                    width: width,
+                    height: height,
+                    flow: flow,
+                    targetIsLeft: targetIsLeft,
+                    shiftDeltaX: shiftDeltaX,
+                    fbThresh: fbThresh * 6.0,
+                    cardMask: cardMask
+                )
+                if !donut.isReliable {
+                    donut = estimateGlobalMedianFlow(
+                        flow: flow,
+                        width: width,
+                        height: height,
+                        targetIsLeft: targetIsLeft,
+                        shiftDeltaX: shiftDeltaX
+                    )
+                }
+            }
+
+            // 自動候補のみ: ドーナツ帯自体がオクルージョン境界（有効フロー率 < 30%）なら連結成分ごと安全スキップ
             if !donut.isReliable {
                 for idx in comp.pixels {
                     targetMask[idx] = 0
@@ -928,7 +963,7 @@ enum StereoCrossEyePatcher {
         let featherRadius = max(2, min(6, min(width, height) / 160))
 
         for comp in components {
-            let donut = estimateDonutFlow(
+            var donut = estimateDonutFlow(
                 comp: comp,
                 targetMask: targetMask,
                 width: width,
@@ -939,6 +974,15 @@ enum StereoCrossEyePatcher {
                 fbThresh: fbThresh,
                 cardMask: cardMask
             )
+            if !donut.isReliable {
+                donut = estimateGlobalMedianFlow(
+                    flow: flow,
+                    width: width,
+                    height: height,
+                    targetIsLeft: targetIsLeft,
+                    shiftDeltaX: shiftDeltaX
+                )
+            }
             guard donut.isReliable else { continue }
 
             // ドーナツ帯（内 2px〜外 12px）で Lab オフセット (target - warpedSource) のロバスト中央値を算出
@@ -1107,6 +1151,40 @@ enum StereoCrossEyePatcher {
         )
     }
 
+    private static func estimateGlobalMedianFlow(
+        flow: StudioRAFTFlowResult,
+        width: Int,
+        height: Int,
+        targetIsLeft: Bool,
+        shiftDeltaX: Double
+    ) -> DonutFlowEstimate {
+        let stepX = max(4, width / 32)
+        let stepY = max(4, height / 32)
+        var dxs: [Double] = []
+        var dys: [Double] = []
+        dxs.reserveCapacity(1024)
+        dys.reserveCapacity(1024)
+        for y in stride(from: 0, to: height, by: stepY) {
+            for x in stride(from: 0, to: width, by: stepX) {
+                let f = sampleFlow(flow: flow, x: x, y: y, width: width, height: height, targetIsLeft: targetIsLeft, shiftDeltaX: shiftDeltaX)
+                if f.dx.isFinite && f.dy.isFinite {
+                    dxs.append(f.dx)
+                    dys.append(f.dy)
+                }
+            }
+        }
+        guard !dxs.isEmpty else {
+            return DonutFlowEstimate(medianDX: 0.0, medianDY: 0.0, isReliable: false)
+        }
+        dxs.sort()
+        dys.sort()
+        return DonutFlowEstimate(
+            medianDX: dxs[dxs.count / 2],
+            medianDY: dys[dys.count / 2],
+            isReliable: true
+        )
+    }
+
     private static func estimateDonutLabOffset(
         comp: Component,
         targetRGB: [UInt8],
@@ -1169,10 +1247,11 @@ enum StereoCrossEyePatcher {
         das.sort()
         dbs.sort()
         let mid = dLs.count / 2
+        // 過度な赤／マゼンタ色かぶりを防ぐため、色度オフセット (da, db) は ±6.0、輝度 (dL) は ±12.0 に厳格クランプ
         return (
-            dL: min(30.0, max(-30.0, dLs[mid])),
-            da: min(20.0, max(-20.0, das[mid])),
-            db: min(20.0, max(-20.0, dbs[mid]))
+            dL: min(12.0, max(-12.0, dLs[mid])),
+            da: min(6.0, max(-6.0, das[mid])),
+            db: min(6.0, max(-6.0, dbs[mid]))
         )
     }
 

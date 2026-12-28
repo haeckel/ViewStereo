@@ -2756,7 +2756,7 @@ struct ContentView: View {
             .disabled(vm.isProcessing || !vm.hasLoadedImages)
 
             HStack(spacing: 6) {
-                Button("Apply") {
+                Button(LocalizedStringKey("Cross-Eye Apply")) {
                     vm.applyCrossEyePatching()
                 }
                 .buttonStyle(.borderedProminent)
@@ -2764,12 +2764,30 @@ struct ContentView: View {
                 .controlSize(.small)
                 .disabled(vm.isProcessing || !vm.hasLoadedImages)
 
-                Button("Reset") {
+                Button(LocalizedStringKey("Cross-Eye Reset")) {
                     vm.resetCrossEyePatching()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(vm.isProcessing || (!vm.crossEyePatchEnabled && !vm.showCrossEyeCandidateOverlay && vm.crossEyePatchTargetEye == .auto && vm.crossEyePatchStrokes.isEmpty))
+
+                Spacer()
+
+                Button {
+                    vm.openCrossEyeBrushEditor()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "paintbrush.pointed.fill")
+                        Text(LocalizedStringKey("Edit Brush..."))
+                        if !vm.crossEyePatchStrokes.isEmpty {
+                            Text("(\(vm.crossEyePatchStrokes.count))")
+                                .appSystemFont(size: 10, weight: .semibold, design: .monospaced)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(vm.isProcessing || !vm.hasLoadedImages)
             }
         }
         .padding(8)

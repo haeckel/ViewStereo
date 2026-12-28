@@ -1352,6 +1352,7 @@ final class ViewStereoViewModel: ObservableObject {
     }
 
     // Cross-Eye Patching（片側破損の相互補完）
+    @Published var maskEditorInitialToolMode: MaskEditorToolMode = .adjustGuides
     @Published var crossEyePatchEnabled: Bool = false
     @Published var crossEyePatchTargetEye: StereoCrossEyeTargetEye = .auto {
         didSet {
@@ -1410,7 +1411,7 @@ final class ViewStereoViewModel: ObservableObject {
 
     private func triggerOnDemandRAFTFlowForCrossEye() {
         crossEyeFlowTask?.cancel()
-        let snapshotGen = raftFlowGeneration
+        let snapshotURL = leftURL
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         isAnalyzingCrossEyeFlow = true
         crossEyeCandidateStatusText = String(localized: "Analyzing flow...")
@@ -1418,19 +1419,69 @@ final class ViewStereoViewModel: ObservableObject {
             guard let self else { return }
             defer { self.isAnalyzingCrossEyeFlow = false }
             if self.isLoadedFromPreviewCache {
+                NSLog("[CrossEye] triggerOnDemandRAFTFlow: syncing full-res from preview cache...")
                 _ = await self.ensureFullResAlignedSynced()
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.leftURL == snapshotURL else {
+                NSLog("[CrossEye] triggerOnDemandRAFTFlow: aborted after sync (cancelled=%@)", Task.isCancelled ? "Y" : "N")
+                return
+            }
             if self.cachedRAFTFlow == nil {
+                NSLog("[CrossEye] triggerOnDemandRAFTFlow: estimating RAFT flow on-demand...")
                 _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
             }
-            guard !Task.isCancelled else { return }
-            // 画像切替による大幅な世代変化のみ除外（ensureFullResAlignedSynced + storeCachedRAFTFlow の進行は許容）
-            guard self.raftFlowGeneration <= snapshotGen + 2 else { return }
+            guard !Task.isCancelled, self.leftURL == snapshotURL else {
+                NSLog("[CrossEye] triggerOnDemandRAFTFlow: aborted after flow (cancelled=%@)", Task.isCancelled ? "Y" : "N")
+                return
+            }
+            NSLog("[CrossEye] triggerOnDemandRAFTFlow done: hasFlow=%@ strokes=%d overlay=%@",
+                  self.cachedRAFTFlow != nil ? "Y" : "N", self.crossEyePatchStrokes.count, self.showCrossEyeCandidateOverlay ? "Y" : "N")
             if self.cachedRAFTFlow == nil {
                 self.crossEyeCandidateStatusText = String(localized: "Flow unavailable")
+            } else if !self.showCrossEyeCandidateOverlay {
+                if !self.crossEyePatchStrokes.isEmpty {
+                    let fmt = String(localized: "Manual brush strokes: %d")
+                    self.crossEyeCandidateStatusText = String(format: fmt, self.crossEyePatchStrokes.count)
+                } else {
+                    self.crossEyeCandidateStatusText = ""
+                }
             }
             self.renderDisplayPreview()
+        }
+    }
+
+    /// Cross-Eye Patching の手動ブラシ編集シートを開く
+    func openCrossEyeBrushEditor() {
+        guard hasLoadedImages, !isProcessing else { return }
+        maskEditorInitialToolMode = .crossEyeBrush
+        isShowingMaskEditor = true
+    }
+
+    /// 手動ブラシストロークを確定して Cross-Eye Patching に適用・永続化・キャッシュ無効化
+    func commitCrossEyeManualStrokes(_ strokes: [StereoCrossEyeStroke]) {
+        NSLog("[CrossEye] commitCrossEyeManualStrokes enter: strokes=%d hasLoaded=%@ isPreviewCache=%@ hasFlow=%@",
+              strokes.count, hasLoadedImages ? "Y" : "N", isLoadedFromPreviewCache ? "Y" : "N", cachedRAFTFlow != nil ? "Y" : "N")
+        guard hasLoadedImages else { return }
+        pushRecipeUndoSnapshot(actionName: String(localized: "Apply Cross-Eye Brush"))
+        crossEyePatchStrokes = strokes
+        if !strokes.isEmpty {
+            isRestorationEnabled = true
+            crossEyePatchEnabled = true
+            showCrossEyeCandidateOverlay = false
+            let fmt = String(localized: "Manual brush strokes: %d")
+            crossEyeCandidateStatusText = String(format: fmt, strokes.count)
+        } else {
+            crossEyeCandidateStatusText = ""
+        }
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings(silent: true)
+        invalidatePreviewCacheForCurrentItem()
+        NSLog("[CrossEye] commitCrossEyeManualStrokes saved & cache invalidated: enabled=%@ strokes=%d",
+              crossEyePatchEnabled ? "Y" : "N", crossEyePatchStrokes.count)
+        if crossEyePatchEnabled && (cachedRAFTFlow == nil || isLoadedFromPreviewCache) && !stereoReconstructionMode.isDepthSynthesized {
+            triggerOnDemandRAFTFlowForCrossEye()
+        } else {
+            renderDisplayPreview()
         }
     }
 
@@ -2552,11 +2603,11 @@ final class ViewStereoViewModel: ObservableObject {
     var activeWidth: Int { isAligned ? croppedWidth : imageWidth }
     var activeHeight: Int { isAligned ? croppedHeight : imageHeight }
 
-    private var activePreviewLeftRGB: [UInt8]? { previewAlignedLeftRGB ?? previewRawLeftRGB }
-    private var activePreviewRightRGB: [UInt8]? { previewAlignedRightRGB ?? previewRawRightRGB }
+    var activePreviewLeftRGB: [UInt8]? { previewAlignedLeftRGB ?? previewRawLeftRGB }
+    var activePreviewRightRGB: [UInt8]? { previewAlignedRightRGB ?? previewRawRightRGB }
     private var activePreviewCardMask: [UInt8]? { isAligned ? previewAlignedCardMask : nil }
-    private var activePreviewWidth: Int { isAligned ? previewCroppedWidth : previewWidth }
-    private var activePreviewHeight: Int { isAligned ? previewCroppedHeight : previewHeight }
+    var activePreviewWidth: Int { isAligned ? previewCroppedWidth : previewWidth }
+    var activePreviewHeight: Int { isAligned ? previewCroppedHeight : previewHeight }
 
     // MARK: - Image Loading (EXIF Orientation Normalized)
 
@@ -6645,8 +6696,10 @@ final class ViewStereoViewModel: ObservableObject {
                 let monoW = self.cachedDepthW
                 let monoH = self.cachedDepthH
                 let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
                 let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-                let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+                let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
+                let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
                     ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
                     : self.cachedRAFTFlow
                 let flowToUse = cachedFlowForExport?.flow
@@ -6815,8 +6868,10 @@ final class ViewStereoViewModel: ObservableObject {
                 let monoW = self.cachedDepthW
                 let monoH = self.cachedDepthH
                 let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
                 let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-                let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+                let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
+                let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
                     ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
                     : self.cachedRAFTFlow
                 let flowToUse = cachedFlowForExport?.flow
@@ -6831,6 +6886,7 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
                         isNegativeInverted: negInverted,
                         archivalMetadata: exportArchivalMeta,
                         precomputedDepthValues: monoDepth,
@@ -6915,7 +6971,8 @@ final class ViewStereoViewModel: ObservableObject {
         let monoH = self.cachedDepthH
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-        let cachedFlowForExport: CachedStereoRAFTFlow? = (needsDepth && !isDepthSynth)
+        let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
+        let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
             ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
             : self.cachedRAFTFlow
         let flowToUse = cachedFlowForExport?.flow

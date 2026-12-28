@@ -138,6 +138,7 @@ enum StereoPreviewCache {
         }
         if let cepFrag = crossEyeOptions?.recipeSignatureFragment, !cepFrag.isEmpty {
             sig += "|\(cepFrag)"
+            NSLog("[CrossEye] makeRecipeSignature fragment=%@", cepFrag)
         }
         return sig
     }

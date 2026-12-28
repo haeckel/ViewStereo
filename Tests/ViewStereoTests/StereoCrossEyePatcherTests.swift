@@ -346,4 +346,247 @@ final class StereoCrossEyePatcherTests: XCTestCase {
         XCTAssertEqual(sigBase, sigOff)
         XCTAssertNotEqual(sigBase, sigOn)
     }
+
+    func testManualIncludeRepairsLowContrastCircularStain() {
+        let w = 128, h = 128
+        let disp = 4
+        let (cleanL, cleanR) = makeSepiaBasePair(width: w, height: h, disparityX: disp)
+        var stainedR = cleanR
+
+        // 3484daa5 の右上空相当: 低コントラストなセピア円形シミ（ΔL ≒ 14 程度）
+        let cx = 92, cy = 36, rPx = 10
+        for y in (cy - rPx)...(cy + rPx) {
+            for x in (cx - rPx)...(cx + rPx) {
+                let dx = x - cx, dy = y - cy
+                guard dx * dx + dy * dy <= rPx * rPx else { continue }
+                let p = (y * w + x) * 3
+                stainedR[p] = UInt8(max(0, Int(stainedR[p]) - 18))
+                stainedR[p + 1] = UInt8(max(0, Int(stainedR[p + 1]) - 22))
+                stainedR[p + 2] = UInt8(max(0, Int(stainedR[p + 2]) - 20))
+            }
+        }
+
+        let flow = makeUniformFlow(width: w, height: h, dxLR: Float(disp))
+        let stainX = (cx - 6)..<(cx + 6)
+        let stainY = (cy - 6)..<(cy + 6)
+        let beforeDE = meanDeltaE76(stainedR, cleanR, width: w, xRange: stainX, yRange: stainY)
+        XCTAssertGreaterThan(beforeDE, 6.0)
+
+        // 自動検出のみでは低コントラストのため 0 px（正常な空への誤爆防止）
+        let autoOnly = StereoCrossEyePatcher.buildMasks(
+            leftRGB: cleanL, rightRGB: stainedR, width: w, height: h,
+            flow: flow, options: StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto)
+        )
+        XCTAssertEqual(autoOnly.rightPixelCount, 0)
+
+        // 手動 Include ストロークで円形シミを指定すると綺麗に補完される
+        let stroke = StereoCrossEyeStroke(
+            side: .right,
+            mode: .include,
+            radiusNorm: Double(rPx + 2) / Double(min(w, h)),
+            points: [StereoCrossEyeStrokePoint(x: Double(cx) / Double(w - 1), y: Double(cy) / Double(h - 1))]
+        )
+        let res = StereoCrossEyePatcher.patch(
+            leftRGB: cleanL, rightRGB: stainedR, width: w, height: h,
+            flow: flow,
+            options: StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [stroke])
+        )
+        XCTAssertFalse(res.wasBypassed)
+        XCTAssertGreaterThan(res.patchedRightPixels, 100)
+        let afterDE = meanDeltaE76(res.rightRGB, cleanR, width: w, xRange: stainX, yRange: stainY)
+        XCTAssertLessThan(afterDE, 3.0, "Manual Include stroke must cleanly restore low-contrast stain")
+    }
+
+    func testPreviewCacheSignatureChangesOnStrokeAddUndoAndReset() {
+        let s1 = StereoCrossEyeStroke(
+            side: .right, mode: .include, radiusNorm: 0.04,
+            points: [StereoCrossEyeStrokePoint(x: 0.7, y: 0.3)]
+        )
+        let s2 = StereoCrossEyeStroke(
+            side: .left, mode: .exclude, radiusNorm: 0.03,
+            points: [StereoCrossEyeStrokePoint(x: 0.2, y: 0.4), StereoCrossEyeStrokePoint(x: 0.25, y: 0.45)]
+        )
+
+        func sig(_ opts: StereoCrossEyePatchOptions) -> String {
+            StereoPreviewCache.makeRecipeSignature(
+                cardModeRaw: "Stereoview Card", useCoreML: true, colorModeRaw: "Symmetric",
+                keepAR: true, useMask: false, useSaliency: false, removeNoise: false,
+                reconstructionKey: "trueStereo", maskGuideOverride: nil,
+                crossEyeOptions: opts
+            )
+        }
+
+        let sigEmpty = sig(StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: []))
+        let sigOne = sig(StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [s1]))
+        let sigTwo = sig(StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [s1, s2]))
+        let sigUndo = sig(StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [s1]))
+        let sigReset = sig(StereoCrossEyePatchOptions(isEnabled: false, targetEye: .auto, manualStrokes: []))
+
+        XCTAssertNotEqual(sigEmpty, sigOne)
+        XCTAssertNotEqual(sigOne, sigTwo)
+        XCTAssertEqual(sigOne, sigUndo)
+        XCTAssertNotEqual(sigEmpty, sigReset)
+    }
+
+    func testSidecarV2RoundTripPreservesCrossEyeStrokes() throws {
+        let stroke = StereoCrossEyeStroke(
+            side: .right,
+            mode: .include,
+            radiusNorm: 0.045,
+            points: [
+                StereoCrossEyeStrokePoint(x: 0.72, y: 0.28),
+                StereoCrossEyeStrokePoint(x: 0.75, y: 0.31)
+            ]
+        )
+        var settings = try JSONDecoder().decode(
+            FolderItemSettings.self,
+            from: Data("""
+            {
+              "updatedAt": 0,
+              "stereoCardModeRaw": "Stereoview Card",
+              "useCoreMLCardSegmentation": true,
+              "frameStyleRaw": "None",
+              "autoAlignOnLoad": true,
+              "autoColorModeRaw": "Symmetric",
+              "keepOriginalAspectRatio": true,
+              "usePersonMotionMask": false,
+              "useAttentionSaliency": false,
+              "removeUnilateralNoise": false,
+              "isSwapped": false,
+              "windowShiftX": 0.0,
+              "cardMountPresetRaw": "Classic",
+              "cardSizeSpecRaw": "Standard",
+              "cardPrintCutStyleRaw": "Arch",
+              "cardCenterGapStyleRaw": "Standard",
+              "cardTextModeRaw": "None",
+              "cardBottomCaption": "",
+              "cardTopCenterText": "",
+              "cardLeftMarginText": "",
+              "cardRightMarginText": "",
+              "cardUseFilenameAsCaption": false,
+              "isRestorationEnabled": true,
+              "restorationPrintToneRaw": "Original",
+              "restorationAutoLevel": 0.0,
+              "restorationLocalContrast": 0.0,
+              "restorationDeblurStrength": 0.0,
+              "restorationTextureProtection": 60.0,
+              "restorationColorizationModeRaw": "Off",
+              "restorationColorStrength": 70.0,
+              "restorationPaperWarmth": 30.0,
+              "virtualDepthBasePercent": 3.0,
+              "depthGamma": 1.0,
+              "exportLayoutRaw": "Side-by-Side",
+              "exportImageFormatRaw": "JPEG"
+            }
+            """.utf8)
+        )
+        settings.crossEyePatchEnabled = true
+        settings.crossEyePatchTargetEyeRaw = StereoCrossEyeTargetEye.leftToRight.rawValue
+        settings.crossEyePatchStrokes = [stroke]
+
+        let doc = ViewStereoSidecarDocumentV2(
+            appVersion: "1.3.0",
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            sourceFilename: "3484daa5.jpg",
+            settings: settings
+        )
+        let data = try StereoSidecarCodec.makeEncoder().encode(doc)
+        let decoded = try StereoSidecarCodec.makeDecoder().decode(DecodedStereoSidecar.self, from: data)
+        let restored = decoded.merged(into: nil)
+
+        XCTAssertEqual(restored.crossEyePatchEnabled, true)
+        XCTAssertEqual(restored.crossEyePatchTargetEyeRaw, StereoCrossEyeTargetEye.leftToRight.rawValue)
+        XCTAssertEqual(restored.crossEyePatchStrokes, [stroke])
+        XCTAssertTrue(restored.resolvedCrossEyePatchOptions.isEnabled)
+        XCTAssertEqual(restored.resolvedCrossEyePatchOptions.targetEye, .leftToRight)
+        XCTAssertEqual(restored.resolvedCrossEyePatchOptions.manualStrokes, [stroke])
+    }
+
+    func testManualIncludeFallsBackToGlobalMedianFlowOnHighFBErrorRegion() {
+        let w = 128, h = 128
+        let disp = 4
+        let (cleanL, cleanR) = makeSepiaBasePair(width: w, height: h, disparityX: disp)
+        var stainedR = cleanR
+        let cx = 96, cy = 24, rPx = 8
+        for y in (cy - rPx)...(cy + rPx) {
+            for x in (cx - rPx)...(cx + rPx) {
+                let dx = x - cx, dy = y - cy
+                guard dx * dx + dy * dy <= rPx * rPx else { continue }
+                let p = (y * w + x) * 3
+                stainedR[p] = 110; stainedR[p + 1] = 95; stainedR[p + 2] = 80
+            }
+        }
+        // 低テクスチャ空等で FB 誤差が高いフロー（fbError = 20.0）を模擬
+        let noisyFlow = makeUniformFlow(width: w, height: h, dxLR: Float(disp), fbError: 20.0)
+        let stroke = StereoCrossEyeStroke(
+            side: .right,
+            mode: .include,
+            radiusNorm: Double(rPx + 2) / Double(min(w, h)),
+            points: [StereoCrossEyeStrokePoint(x: Double(cx) / Double(w - 1), y: Double(cy) / Double(h - 1))]
+        )
+        let res = StereoCrossEyePatcher.patch(
+            leftRGB: cleanL, rightRGB: stainedR, width: w, height: h,
+            flow: noisyFlow,
+            options: StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [stroke])
+        )
+        XCTAssertFalse(res.wasBypassed, "Manual Include must not be discarded by strict FB error gate")
+        XCTAssertGreaterThan(res.patchedRightPixels, 100)
+        let afterDE = meanDeltaE76(res.rightRGB, cleanR, width: w, xRange: (cx - 5)..<(cx + 5), yRange: (cy - 5)..<(cy + 5))
+        XCTAssertLessThan(afterDE, 3.0)
+    }
+
+    func testPreviewAndFullResExportConsistencyWithoutColorCast() {
+        // プレビュー解像度 (128x128) とフル解像度 (256x256) で同一正規化ストロークを適用し、
+        // 赤／マゼンタ色かぶりなく一致した修復結果が得られることを検証
+        let stroke = StereoCrossEyeStroke(
+            side: .right,
+            mode: .include,
+            radiusNorm: 0.08,
+            points: [StereoCrossEyeStrokePoint(x: 0.72, y: 0.28)]
+        )
+        let opts = StereoCrossEyePatchOptions(isEnabled: true, targetEye: .auto, manualStrokes: [stroke])
+
+        func runAt(size: Int, disp: Int) -> (meanDE: Double, maxA: Double, patched: Int) {
+            let (cleanL, cleanR) = makeSepiaBasePair(width: size, height: size, disparityX: disp)
+            var stainedR = cleanR
+            let cx = Int(0.72 * Double(size - 1))
+            let cy = Int(0.28 * Double(size - 1))
+            let rPx = max(4, Int(0.06 * Double(size)))
+            for y in max(0, cy - rPx)...min(size - 1, cy + rPx) {
+                for x in max(0, cx - rPx)...min(size - 1, cx + rPx) {
+                    if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= rPx * rPx {
+                        let p = (y * size + x) * 3
+                        stainedR[p] = 100; stainedR[p + 1] = 85; stainedR[p + 2] = 75
+                    }
+                }
+            }
+            let flow = makeUniformFlow(width: size, height: size, dxLR: Float(disp))
+            let res = StereoCrossEyePatcher.patch(
+                leftRGB: cleanL, rightRGB: stainedR, width: size, height: size,
+                flow: flow, options: opts
+            )
+            let xr = max(0, cx - rPx / 2)..<min(size, cx + rPx / 2)
+            let yr = max(0, cy - rPx / 2)..<min(size, cy + rPx / 2)
+            let de = meanDeltaE76(res.rightRGB, cleanR, width: size, xRange: xr, yRange: yr)
+            var maxA = -999.0
+            for y in yr {
+                for x in xr {
+                    let p = (y * size + x) * 3
+                    let a = StereoRAFTColorMatcher.rgb8ToLab(res.rightRGB[p], res.rightRGB[p + 1], res.rightRGB[p + 2]).a
+                    if a > maxA { maxA = a }
+                }
+            }
+            return (de, maxA, res.patchedRightPixels)
+        }
+
+        let prev = runAt(size: 128, disp: 4)
+        let full = runAt(size: 256, disp: 8)
+        XCTAssertGreaterThan(prev.patched, 100)
+        XCTAssertGreaterThan(full.patched, 400)
+        XCTAssertLessThan(prev.meanDE, 3.0)
+        XCTAssertLessThan(full.meanDE, 3.0)
+        XCTAssertLessThan(prev.maxA, 12.0, "Preview must not have red/magenta color cast")
+        XCTAssertLessThan(full.maxA, 12.0, "Full-res export must not have red/magenta color cast")
+        XCTAssertLessThan(abs(prev.meanDE - full.meanDE), 1.5, "Preview and full-res export must match closely")
+    }
 }
