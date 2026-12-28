@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.6.0)</title>
+<title>ViewStereo Quick Reference (v0.7.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.6.0</span>
+        <span class="ver-pill">v0.7.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -706,6 +706,16 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b000. v0.7.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.7.0</span> Archival "Bottom Digest" Remount Default, Refreshed Classic 3-Zone Letterpress &amp; Spatial Photo (MV-HEVC HEIC) IPTC/EXIF Metadata</h2>
+      <ul>
+        <li><strong>Bottom Digest (AI / OCR) Default &amp; Retirement of Top-Center Number</strong>: Retired the legacy Top-Center Number across UI, OCR, and rendering to eliminate false sign-text captures inside the photo area. Introduced <code>Bottom Digest (AI / OCR)</code> as the new default, typesetting a 1–2 line archival digest (title, translation, publisher / location / date) in the bottom mount margin (auto-selecting <code>Original + Japanese</code> on Japanese locales and <code>Original</code> elsewhere), with narrow-margin auto-shrinking, 1-line fallback, <code>·</code>-delimiter tail truncation, print-area non-intrusion, multi-line wrapping inputs, and backward-compatible stale-cache detection.</li>
+        <li><strong>Refreshed Classic 3-Zone Letterpress</strong>: Preserved the classic 3-zone layout (without top-center) as <code>Classic 3-Zone Letterpress</code> with enhanced typography scale and readability.</li>
+        <li><strong>Spatial Photo (MV-HEVC HEIC) IPTC/EXIF Archival Metadata Embedding</strong>: Added a non-destructive 2-level whitelist merge in <code>SpatialPhotoExporter</code>, preserving <code>kCGImagePropertyGroups</code> and <code>kCGImagePropertyHEIFDictionary</code> while embedding IPTC/EXIF/TIFF on the primary left eye (index 0). Writes both <code>IPTC DateCreated</code> and <code>EXIF DateTimeOriginal</code> for exact single years (<code>circa: false</code>, <code>1840...1960</code>) so Apple Photos and Apple Vision Pro display capture dates and index keywords cleanly (<code>circa: true</code> leaves date tags empty). Unified <code>cardConfig</code>, <code>archivalMetadata</code>, and <code>embedArchivalMetadataOnExport</code> across Single Save, Quick Export, Photos/Share, and Batch exports.</li>
+      </ul>
     </section>
 
     <!-- 5b00. v0.6.0 -->

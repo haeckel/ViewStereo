@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.6.0)</title>
+<title>ViewStereo クイックリファレンス (v0.7.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.6.0</span>
+        <span class="ver-pill">v0.7.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -761,6 +761,16 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b000. v0.7.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.7.0</span> 台紙「下部ダイジェスト」新デフォルト ＆ クラシック 3 面活版刷新 ＆ Spatial Photo (MV-HEVC HEIC) IPTC/EXIF メタデータ埋め込み</h2>
+      <ul>
+        <li><strong>台紙「下部ダイジェスト (AI / OCR)」新デフォルト ＆ 中央上番号の廃止</strong>：写真内部の看板文字誤採取を起こしていた「中央上番号」を UI・OCR・描画すべてから廃止し、下部余白 1 ヶ所へ 1〜2 行の書誌ダイジェスト（タイトル＋日本語訳＋出版社／撮影地／年代）を活版印字する <code>下部ダイジェスト (AI / OCR)</code> を新デフォルト化（日本語起動時は <code>原文 + 日本語</code>、他言語は <code>原文</code> を自動選択）。狭余白時の自動縮小＆1 行フォールバック・<code>·</code> 区切り末尾からの省略優先・印画紙領域非侵入・複数行折返し入力欄・旧キャッシュの Stale 後方互換判定を実装しました。</li>
+        <li><strong>クラシック 3 面活版の刷新</strong>：従来の 3 面配置（中央上なし）も <code>クラシック 3 面活版</code> として任意選択でき、文字サイズ・視認性を実物活版に近づけて強化しました。</li>
+        <li><strong>Spatial Photo (MV-HEVC HEIC) への IPTC/EXIF アーカイブメタデータ埋め込み</strong>：<code>SpatialPhotoExporter</code> へ非破壊ホワイトリスト 2 階層マージを追加し、<code>kCGImagePropertyGroups</code> / <code>kCGImagePropertyHEIFDictionary</code>（空間写真コンテナ構造）を完全保護しつつ左目（index 0）へ IPTC/EXIF/TIFF を付与。確定年（<code>circa: false</code> かつ <code>1840...1960</code>）では <code>IPTC DateCreated</code> に加えて <code>EXIF DateTimeOriginal</code> も併記し、macOS「写真」アプリ・Apple Vision Pro での撮影日表示とキーワード検索に対応（<code>circa: true</code> は日付フィールド非記録）。単枚・Quick Export・Photos/Share・バッチ書き出しの全経路で <code>cardConfig</code>・<code>archivalMetadata</code>・<code>embedArchivalMetadataOnExport</code> トグルを統一しました。</li>
+      </ul>
     </section>
 
     <!-- 5b00. v0.6.0 -->

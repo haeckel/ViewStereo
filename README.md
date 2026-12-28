@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.6.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.7.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,15 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 ---
 
 ## 🚀 Key Features
+
+### 🏛️ v0.7.0 New: Archival Bottom Digest Remount, Classic 3-Zone Letterpress & Spatial Photo (MV-HEVC HEIC) IPTC/EXIF Metadata
+- **台紙「下部ダイジェスト (AI / OCR)」新デフォルト ＆ クラシック 3 面活版刷新**:
+  - 写真内部の看板文字誤採取を起こしていた「中央上番号」を UI・OCR・描画すべてから廃止しました。
+  - 下部余白 1 ヶ所へ 1〜2 行の書誌ダイジェスト（タイトル＋日本語訳＋出版社／撮影地／年代）を活版印字する **`下部ダイジェスト (AI / OCR)`** を新デフォルト化（日本語起動時は `原文 + 日本語`、他言語は `原文` を自動選択）。狭余白時の自動縮小＆1 行フォールバック・`·` 区切り末尾からの省略優先・印画紙領域非侵入・複数行折返し入力欄・旧キャッシュの Stale 後方互換判定を実装しています。
+  - 従来の 3 面配置（中央上なし）も **`クラシック 3 面活版`** として任意選択でき、文字サイズ・視認性を実物活版に近づけて強化しました。
+- **Spatial Photo (MV-HEVC HEIC) への IPTC/EXIF アーカイブメタデータ埋め込み（Track 2）**:
+  - `SpatialPhotoExporter` へ非破壊ホワイトリスト 2 階層マージを追加し、`kCGImagePropertyGroups` / `kCGImagePropertyHEIFDictionary`（空間写真コンテナ構造）を完全保護しつつ左目（index 0・Primary Image）へ IPTC/EXIF/TIFF を付与。
+  - 確定年（`circa: false` かつ `1840...1960`）では `IPTC DateCreated` に加えて `EXIF DateTimeOriginal` も併記し、macOS「写真」アプリ・Apple Vision Pro での撮影日表示とキーワード検索に対応（`circa: true` は日付フィールド非記録）。単枚・Quick Export・Photos/Share・バッチ書き出しの全経路で `cardConfig`・`archivalMetadata`・`embedArchivalMetadataOnExport` トグルを統一しました。
 
 ### 📜 v0.6.0 New: Verso (Card Back) Pairing, Dedicated Verso Vision OCR, Gemma 4 E2B `[CARD SIDE: VERSO_BODY]` Integration & 2D Verso Overlay
 - **英語標準の裏面（Verso）自動ペアリング ＆ 手動紐付け（`.vslib` 2 層保存・`itemHash` 不変）**:

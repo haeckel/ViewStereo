@@ -4,6 +4,32 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.7.0 リリースノート / Release Notes (2026.12.28)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.7.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- 台紙「下部ダイジェスト (AI / OCR)」新デフォルト ＆ クラシック 3 面活版刷新:
+  - 写真内部の看板文字誤採取を起こしていた「中央上番号」を UI・OCR・描画すべてから廃止しました。
+  - 下部余白 1 ヶ所へ 1〜2 行の書誌ダイジェスト（タイトル＋日本語訳＋出版社／撮影地／年代）を活版印字する「下部ダイジェスト (AI / OCR)」を新デフォルト化（日本語起動時は「原文 + 日本語」、他言語は「原文」を自動選択）。狭余白時の自動縮小＆1 行フォールバック・`·` 区切り末尾からの省略優先・印画紙領域非侵入・複数行折返し入力欄・旧キャッシュの Stale 後方互換判定を実装しました。
+  - 従来の 3 面配置（中央上なし）も「クラシック 3 面活版」として任意選択でき、文字サイズ・視認性を実物活版に近づけて強化しました。
+- Spatial Photo (MV-HEVC HEIC) への IPTC/EXIF アーカイブメタデータ埋め込み:
+  - `SpatialPhotoExporter` へ非破壊ホワイトリスト 2 階層マージを追加し、`kCGImagePropertyGroups` / `kCGImagePropertyHEIFDictionary`（空間写真構造）を完全保護しつつ左目（index 0）へ IPTC/EXIF/TIFF を付与します。
+  - 確定年（`circa: false` かつ `1840...1960`）では `IPTC DateCreated` に加えて `EXIF DateTimeOriginal` も併記し、macOS「写真」アプリ・Apple Vision Pro での撮影日表示とキーワード検索に対応（`circa: true` は日付フィールド非記録）。単枚・Quick Export・Photos/Share・バッチ書き出しの全経路で `cardConfig`・`archivalMetadata`・`embedArchivalMetadataOnExport` トグルを統一しました。
+
+--------------------------------------------------
+[v0.7.0 New Features & Highlights]
+- Archival "Bottom Digest (AI / OCR)" Default & Refreshed Classic 3-Zone Letterpress:
+  - Retired the legacy "Top-Center Number" across UI, OCR, and rendering to eliminate false sign-text captures inside the photo area.
+  - Made "Bottom Digest (AI / OCR)" the new default, printing a 1–2 line archival digest (title, translation, publisher / location / date) in the bottom mount margin (auto-selecting "Original + Japanese" on Japanese locales and "Original" elsewhere), with narrow-margin auto-shrinking, 1-line fallback, `·`-delimiter tail truncation, print-area non-intrusion, multi-line wrapping inputs, and backward-compatible stale-cache checks.
+  - Preserved the classic 3-zone layout (without top-center) as "Classic 3-Zone Letterpress" with enhanced typography scale and readability.
+- Spatial Photo (MV-HEVC HEIC) IPTC/EXIF Archival Metadata Embedding:
+  - Added a non-destructive 2-level whitelist merge in `SpatialPhotoExporter`, preserving `kCGImagePropertyGroups` and `kCGImagePropertyHEIFDictionary` while embedding IPTC/EXIF/TIFF on the primary left eye (index 0).
+  - Writes both `IPTC DateCreated` and `EXIF DateTimeOriginal` only for exact single years (`circa: false` within `1840...1960`) so Apple Photos and Apple Vision Pro display capture dates and index keywords cleanly (`circa: true` leaves date tags empty). Unified `cardConfig`, `archivalMetadata`, and the `embedArchivalMetadataOnExport` toggle across Single Save, Quick Export, Photos/Share, and Batch exports.
+
+==================================================
+
 ViewStereo v0.6.0 リリースノート / Release Notes (2026.12.28)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 
