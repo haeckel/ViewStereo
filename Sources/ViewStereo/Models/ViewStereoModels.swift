@@ -1419,23 +1419,13 @@ final class ViewStereoViewModel: ObservableObject {
             guard let self else { return }
             defer { self.isAnalyzingCrossEyeFlow = false }
             if self.isLoadedFromPreviewCache {
-                NSLog("[CrossEye] triggerOnDemandRAFTFlow: syncing full-res from preview cache...")
                 _ = await self.ensureFullResAlignedSynced()
             }
-            guard !Task.isCancelled, self.leftURL == snapshotURL else {
-                NSLog("[CrossEye] triggerOnDemandRAFTFlow: aborted after sync (cancelled=%@)", Task.isCancelled ? "Y" : "N")
-                return
-            }
+            guard !Task.isCancelled, self.leftURL == snapshotURL else { return }
             if self.cachedRAFTFlow == nil {
-                NSLog("[CrossEye] triggerOnDemandRAFTFlow: estimating RAFT flow on-demand...")
                 _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
             }
-            guard !Task.isCancelled, self.leftURL == snapshotURL else {
-                NSLog("[CrossEye] triggerOnDemandRAFTFlow: aborted after flow (cancelled=%@)", Task.isCancelled ? "Y" : "N")
-                return
-            }
-            NSLog("[CrossEye] triggerOnDemandRAFTFlow done: hasFlow=%@ strokes=%d overlay=%@",
-                  self.cachedRAFTFlow != nil ? "Y" : "N", self.crossEyePatchStrokes.count, self.showCrossEyeCandidateOverlay ? "Y" : "N")
+            guard !Task.isCancelled, self.leftURL == snapshotURL else { return }
             if self.cachedRAFTFlow == nil {
                 self.crossEyeCandidateStatusText = String(localized: "Flow unavailable")
             } else if !self.showCrossEyeCandidateOverlay {
@@ -1459,8 +1449,6 @@ final class ViewStereoViewModel: ObservableObject {
 
     /// 手動ブラシストロークを確定して Cross-Eye Patching に適用・永続化・キャッシュ無効化
     func commitCrossEyeManualStrokes(_ strokes: [StereoCrossEyeStroke]) {
-        NSLog("[CrossEye] commitCrossEyeManualStrokes enter: strokes=%d hasLoaded=%@ isPreviewCache=%@ hasFlow=%@",
-              strokes.count, hasLoadedImages ? "Y" : "N", isLoadedFromPreviewCache ? "Y" : "N", cachedRAFTFlow != nil ? "Y" : "N")
         guard hasLoadedImages else { return }
         pushRecipeUndoSnapshot(actionName: String(localized: "Apply Cross-Eye Brush"))
         crossEyePatchStrokes = strokes
@@ -1476,8 +1464,6 @@ final class ViewStereoViewModel: ObservableObject {
         captureActiveItemSettingsToFolderMap(force: true)
         saveWorkspaceFolderSettings(silent: true)
         invalidatePreviewCacheForCurrentItem()
-        NSLog("[CrossEye] commitCrossEyeManualStrokes saved & cache invalidated: enabled=%@ strokes=%d",
-              crossEyePatchEnabled ? "Y" : "N", crossEyePatchStrokes.count)
         if crossEyePatchEnabled && (cachedRAFTFlow == nil || isLoadedFromPreviewCache) && !stereoReconstructionMode.isDepthSynthesized {
             triggerOnDemandRAFTFlowForCrossEye()
         } else {

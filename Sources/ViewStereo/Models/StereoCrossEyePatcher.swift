@@ -130,10 +130,12 @@ enum StereoCrossEyePatcher {
               leftRGB.count == pixelCount * 3,
               rightRGB.count == pixelCount * 3,
               let flow else {
+            #if DEBUG
             if options.isEnabled {
                 NSLog("[CrossEye] patch bypassed early: size=%dx%d hasFlow=%@ strokes=%d",
                       width, height, flow != nil ? "Y" : "N", options.manualStrokes.count)
             }
+            #endif
             return StereoCrossEyePatchResult(
                 leftRGB: leftRGB,
                 rightRGB: rightRGB,
@@ -207,9 +209,6 @@ enum StereoCrossEyePatcher {
         }
 
         let bypassed = (patchedL == 0 && patchedR == 0)
-        NSLog("[CrossEye] patch done: size=%dx%d strokes=%d maskL=%d maskR=%d skipped=%d patchedL=%d patchedR=%d bypassed=%@",
-              width, height, options.manualStrokes.count, masks.leftPixelCount, masks.rightPixelCount,
-              masks.occludedSkippedCount, patchedL, patchedR, bypassed ? "Y" : "N")
         return StereoCrossEyePatchResult(
             leftRGB: bypassed ? leftRGB : outL,
             rightRGB: bypassed ? rightRGB : outR,
