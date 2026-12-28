@@ -442,6 +442,18 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var archivalTranslationScriptWarnings: [String] = []
     /// 現在開いているカードに紐づく裏面（Verso）画像 URL（表裏 2 枚ドロップ・手動/自動ペアリングで設定）
     @Published var activeVersoURL: URL? = nil
+    /// フォルダ内の裏面 OCR 自動キャッシュ（`auto/<itemHash>.json`）
+    @Published var versoOCRMap: [String: VersoOCRCacheRecord] = [:]
+    /// 現在開いているカードの裏面 OCR 本文テキスト
+    @Published var activeVersoOCRText: String = ""
+    /// 裏面 OCR で自動検出された正立回転角（0 / 90 / 180 / 270）
+    @Published var activeVersoDetectedRotationDeg: Int = 0
+    /// 実際に適用されている裏面回転角（手動上書き反映後）
+    @Published var activeVersoAppliedRotationDeg: Int = 0
+    /// 裏面がシリーズ全点一覧表と判定されたか
+    @Published var activeVersoIsCatalogList: Bool = false
+    /// 裏面 OCR のオンデマンド実行中フラグ
+    @Published var isAnalyzingVersoOCR: Bool = false
     @Published var isRunningInitialVerification: Bool = false
     @Published var initialVerificationCompletedCount: Int = 0
     @Published var initialVerificationTotalCount: Int = 0
@@ -5946,6 +5958,10 @@ final class ViewStereoViewModel: ObservableObject {
                 if let ai = doc.archivalLLMByKey {
                     archivalLLMMap = ai
                 }
+                if let verso = doc.versoOCRByKey {
+                    versoOCRMap = verso
+                }
+                browserStore.folderSettingsByRelKey = folderSettingsMap
                 browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
                 syncBrowserReconstructionModes()
                 syncBrowserOCRSearchIndex()
@@ -6756,13 +6772,16 @@ final class ViewStereoViewModel: ObservableObject {
             folderSettingsMap = doc.items
             initialVerificationsMap = doc.initialVerifications ?? [:]
             archivalLLMMap = doc.archivalLLMByKey ?? [:]
+            versoOCRMap = doc.versoOCRByKey ?? [:]
         } else {
             archivalLLMMap = [:]
+            versoOCRMap = [:]
         }
         if ViewStereoLibraryManager.shared.useCentralLibrary {
             ViewStereoLibraryManager.shared.recordFolderAccess(stdFolder)
         }
         migrateLegacySidecarsIntoFolderSettings(folder: stdFolder)
+        browserStore.folderSettingsByRelKey = folderSettingsMap
         browserStore.adjustedItemKeys = Set(folderSettingsMap.keys)
         syncBrowserReconstructionModes()
         syncBrowserOCRSearchIndex()
@@ -6868,12 +6887,13 @@ final class ViewStereoViewModel: ObservableObject {
         browserStore.itemReconstructionModes = modes
     }
 
-    /// 表面 OCR 生テキストおよび AI 構造化メタデータ（自動キャッシュ・手動確定値）から
+    /// 表面 OCR 生テキスト・裏面 OCR 本文および AI 構造化メタデータ（自動キャッシュ・手動確定値）から
     /// ファイルブラウザ検索用の小文字化インデックスを構築する純粋関数。
     nonisolated static func buildOCRSearchIndex(
         initialVerifications: [String: InitialStereoVerificationRecord],
         folderSettings: [String: FolderItemSettings],
-        archivalLLM: [String: ArchivalLLMCacheRecord]
+        archivalLLM: [String: ArchivalLLMCacheRecord],
+        versoOCR: [String: VersoOCRCacheRecord] = [:]
     ) -> [String: String] {
         func metadataTokens(_ meta: VersoArchivalMetadata?) -> [String] {
             guard let m = meta else { return [] }
@@ -6907,6 +6927,7 @@ final class ViewStereoViewModel: ObservableObject {
         let allKeys = Set(initialVerifications.keys)
             .union(folderSettings.keys)
             .union(archivalLLM.keys)
+            .union(versoOCR.keys)
 
         var index: [String: String] = [:]
         for key in allKeys {
@@ -6919,6 +6940,9 @@ final class ViewStereoViewModel: ObservableObject {
                 }
             } else if let rec = initialVerifications[key] {
                 tokens.append(contentsOf: [rec.ocrBottomCaption, rec.ocrTopCenter, rec.ocrLeftMargin, rec.ocrRightMargin].compactMap { $0 }.filter { !$0.isEmpty })
+            }
+            if let verso = versoOCR[key], !verso.extractedText.isEmpty {
+                tokens.append(verso.extractedText)
             }
             if let autoAI = archivalLLM[key] {
                 tokens.append(contentsOf: metadataTokens(autoAI.metadata))
@@ -6938,7 +6962,8 @@ final class ViewStereoViewModel: ObservableObject {
         browserStore.ocrSearchTextsByKey = Self.buildOCRSearchIndex(
             initialVerifications: initialVerificationsMap,
             folderSettings: folderSettingsMap,
-            archivalLLM: archivalLLMMap
+            archivalLLM: archivalLLMMap,
+            versoOCR: versoOCRMap
         )
     }
 
@@ -6983,7 +7008,96 @@ final class ViewStereoViewModel: ObservableObject {
         )
     }
 
-    /// 現在のアイテム（画面上の表面 4 領域入力欄 ＋ View-Master リール由来テキスト）から `ArchivalOCRInput` を構築する。
+    // MARK: - On-Demand Verso OCR & Fingerprint Cache
+
+    /// 裏面ファイルの指紋（NFC 正規化相対パス＋ファイルサイズ＋更新日時）を生成する
+    nonisolated static func versoFingerprint(for versoURL: URL, rootFolder: URL?) -> String {
+        let stdURL = versoURL.standardizedFileURL
+        let pathKey: String
+        if let root = rootFolder, let rel = WorkspaceFolderSettingsStore.relativeKey(for: stdURL, in: root) {
+            pathKey = rel.precomposedStringWithCanonicalMapping
+        } else {
+            pathKey = stdURL.path.precomposedStringWithCanonicalMapping
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: stdURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let mtimeMs = Int64(((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000.0)
+        return "\(pathKey)|\(size)|\(mtimeMs)"
+    }
+
+    /// 現在開いているカードの裏面（`activeVersoURL`）に対してオンデマンド Vision OCR を実行する。
+    /// - `auto/<itemHash>.json` の指紋および適用回転角が一致し `forceReanalyze == false` なら推論をスキップして即再利用する。
+    @discardableResult
+    func ensureVersoOCRAnalyzedForCurrentItem(
+        forceReanalyze: Bool = false,
+        rotationOverrideDeg: Int? = nil
+    ) async -> VersoOCRCacheRecord? {
+        guard let versoURL = activeVersoURL else { return nil }
+        let targetKey = currentFolderItemKey()
+        let targetFolder = currentFolderRootURL()
+        let fp = Self.versoFingerprint(for: versoURL, rootFolder: targetFolder)
+        let manualOverride = rotationOverrideDeg ?? targetKey.flatMap { folderSettingsMap[$0]?.versoRotationOverride }
+        let normalizedOverride = manualOverride.map { StereoCardVersoAnalyzer.normalizedRotationDegrees($0) }
+
+        if !forceReanalyze,
+           let key = targetKey,
+           let cached = versoOCRMap[key],
+           cached.versoFingerprint == fp {
+            let rotationMatches: Bool
+            if let ov = normalizedOverride {
+                rotationMatches = (cached.appliedRotationDeg == ov)
+            } else {
+                rotationMatches = (cached.appliedRotationDeg == cached.detectedRotationDeg)
+            }
+            if rotationMatches {
+                activeVersoOCRText = cached.extractedText
+                activeVersoDetectedRotationDeg = cached.detectedRotationDeg
+                activeVersoAppliedRotationDeg = cached.appliedRotationDeg
+                activeVersoIsCatalogList = cached.isLikelyCatalogList
+                return cached
+            }
+        }
+
+        isAnalyzingVersoOCR = true
+        defer { isAnalyzingVersoOCR = false }
+
+        do {
+            let analysis = try await StereoCardVersoAnalyzer.analyze(
+                versoURL: versoURL,
+                rotationOverrideDeg: normalizedOverride
+            )
+            let record = VersoOCRCacheRecord(
+                extractedText: analysis.rawText,
+                detectedRotationDeg: analysis.detectedRotationDeg,
+                appliedRotationDeg: analysis.appliedRotationDeg,
+                isLikelyCatalogList: analysis.isLikelyCatalogList,
+                versoFingerprint: fp,
+                extractedAt: Date()
+            )
+            activeVersoOCRText = record.extractedText
+            activeVersoDetectedRotationDeg = record.detectedRotationDeg
+            activeVersoAppliedRotationDeg = record.appliedRotationDeg
+            activeVersoIsCatalogList = record.isLikelyCatalogList
+
+            if let key = targetKey {
+                versoOCRMap[key] = record
+                if let folder = targetFolder {
+                    try? WorkspaceFolderSettingsStore.saveVersoOCRCache(
+                        relKey: key,
+                        record: record,
+                        in: folder
+                    )
+                }
+                syncBrowserOCRSearchIndex()
+            }
+            return record
+        } catch {
+            NSLog("[VersoOCR] Failed to analyze %@: %@", versoURL.lastPathComponent, error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// 現在のアイテム（画面上の表面 4 領域入力欄 ＋ 裏面 OCR 本文 ＋ View-Master リール由来テキスト）から `ArchivalOCRInput` を構築する。
     /// 4 欄が空のまま裏の `initialVerificationsMap` の別テキストを無断混入させないことで透明性を担保する。
     func currentArchivalOCRInput() -> ArchivalOCRInput {
         return ViewStereoLLMService.makeOCRInput(
@@ -6991,21 +7105,25 @@ final class ViewStereoViewModel: ObservableObject {
             topCenter: cardTopCenterText,
             leftMargin: cardLeftMarginText,
             rightMargin: cardRightMarginText,
+            versoBody: activeVersoOCRText,
             sourceURL: leftURL
         )
     }
 
-    /// 単枚 Pass 1: 表面 OCR テキストを言語 AI（またはルールベースフォールバック）で構造化し、
+    /// 単枚 Pass 1: 表面・裏面 OCR テキストを言語 AI（またはルールベースフォールバック）で構造化し、
     /// `.vslib` の `auto/<itemHash>.json` のみを更新する（`FolderItemSettings` のユーザー手動値は絶対に上書きしない）。
     func runArchivalLLMExtraction(
         forceRefresh: Bool = false,
         service: ViewStereoLLMService? = nil
     ) {
         let llmService = service ?? .shared
-        let input = currentArchivalOCRInput()
-        guard !input.isEmpty else {
-            archivalLLMWarningMessage = String(localized: "llm_no_ocr_text_warning")
-            return
+        let needsVersoOCR = (activeVersoURL != nil) && activeVersoOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !needsVersoOCR {
+            let initialInput = currentArchivalOCRInput()
+            guard !initialInput.isEmpty else {
+                archivalLLMWarningMessage = String(localized: "llm_no_ocr_text_warning")
+                return
+            }
         }
         let targetKey = currentFolderItemKey()
         let targetFolder = currentFolderRootURL()
@@ -7014,6 +7132,15 @@ final class ViewStereoViewModel: ObservableObject {
         isRunningArchivalLLM = true
         archivalLLMWarningMessage = nil
         Task {
+            if needsVersoOCR {
+                _ = await self.ensureVersoOCRAnalyzedForCurrentItem()
+            }
+            let input = self.currentArchivalOCRInput()
+            guard !input.isEmpty else {
+                self.isRunningArchivalLLM = false
+                self.archivalLLMWarningMessage = String(localized: "llm_no_ocr_text_warning")
+                return
+            }
             let outcome = await llmService.extractArchivalMetadata(
                 input: input,
                 existingCache: existingCache,
@@ -7075,25 +7202,40 @@ final class ViewStereoViewModel: ObservableObject {
     /// Pass 2: 現在の OCR 原文からオンデマンドで日本語訳ドラフトを生成する（空・ノイズ入力ガード＋拒否文フィルタ＋想定外 Unicode スクリプト検出付き）
     func runArchivalTranslationPass2(service: ViewStereoLLMService? = nil) {
         let llmService = service ?? .shared
-        let input = currentArchivalOCRInput()
-        let validation = ArchivalTranslationInputValidator.validate(
-            input: input,
-            metadata: displayedArchivalMetadata
-        )
-        guard validation.isValid else {
-            archivalLLMWarningMessage = Self.pass2RejectionTooltip(for: validation.reason)
-            return
+        let needsVersoOCR = (activeVersoURL != nil) && activeVersoOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !needsVersoOCR {
+            let initialValidation = ArchivalTranslationInputValidator.validate(
+                input: currentArchivalOCRInput(),
+                metadata: displayedArchivalMetadata
+            )
+            guard initialValidation.isValid else {
+                archivalLLMWarningMessage = Self.pass2RejectionTooltip(for: initialValidation.reason)
+                return
+            }
         }
 
         let targetKey = currentFolderItemKey()
         let targetFolder = currentFolderRootURL()
-        let sourceHash = input.rawSourceHash()
 
         isRunningArchivalTranslation = true
         archivalLLMWarningMessage = nil
         archivalTranslationScriptWarnings = []
 
         Task {
+            if needsVersoOCR {
+                _ = await self.ensureVersoOCRAnalyzedForCurrentItem()
+            }
+            let input = self.currentArchivalOCRInput()
+            let validation = ArchivalTranslationInputValidator.validate(
+                input: input,
+                metadata: self.displayedArchivalMetadata
+            )
+            guard validation.isValid else {
+                self.isRunningArchivalTranslation = false
+                self.archivalLLMWarningMessage = Self.pass2RejectionTooltip(for: validation.reason)
+                return
+            }
+            let sourceHash = input.rawSourceHash()
             do {
                 let result = try await llmService.translateToJapanese(rawText: validation.effectiveText)
                 self.isRunningArchivalTranslation = false

@@ -1557,110 +1557,26 @@ enum StereoCardMountRenderer {
         minLineConfidence: Double = 0.28,
         allowInverted: Bool = false
     ) -> (text: String, score: Double) {
-        guard width >= 8, height >= 8, rgb.count >= width * height * 3 else { return ("", 0) }
+        guard let stats = StereoCardOCRPreprocessor.analyzeMountAndRedWatermark(rgb: rgb, width: width, height: height) else {
+            return ("", 0)
+        }
         let count = width * height
-        var luma = [Double](repeating: 0, count: count)
-        var rArr = [Double](repeating: 0, count: count)
-        var gArr = [Double](repeating: 0, count: count)
-        var bArr = [Double](repeating: 0, count: count)
-
-        for i in 0..<count {
-            let si = i * 3
-            let r = Double(rgb[si])
-            let g = Double(rgb[si + 1])
-            let b = Double(rgb[si + 2])
-            rArr[i] = r
-            gArr[i] = g
-            bArr[i] = b
-            luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
-        }
-
-        // 先に内部ピクセルのサブサンプルから台紙の代表 RGB（中央値）を推定する。
-        // 19 世紀のバフ・サーモン・黄土色・黄色台紙自体を赤透かしと誤認しないため、
-        // 赤透かし検出は「台紙中央値からの明確な赤色偏差」かつ「高彩度赤」かつ「面積比 12% 未満」に厳格限定する。
-        let mx = max(1, width / 20)
-        let my = max(1, height / 10)
-        let sampleStride = max(1, Int(sqrt(Double(count) / 16000.0)))
-        var sampleRs: [Double] = []
-        var sampleGs: [Double] = []
-        var sy0 = my
-        while sy0 < height - my {
-            var sx0 = mx
-            while sx0 < width - mx {
-                let idx = sy0 * width + sx0
-                if luma[idx] > 36.0 {
-                    sampleRs.append(rArr[idx])
-                    sampleGs.append(gArr[idx])
-                }
-                sx0 += sampleStride
-            }
-            sy0 += sampleStride
-        }
-        let prelimBgR = sampleRs.isEmpty ? 200.0 : sampleRs.sorted()[sampleRs.count / 2]
-        let prelimBgG = sampleGs.isEmpty ? 190.0 : sampleGs.sorted()[sampleGs.count / 2]
-
-        var isRedWatermark = [Bool](repeating: false, count: count)
-        var redHitCount = 0
-        for i in 0..<count {
-            let r = rArr[i], g = gArr[i], b = bArr[i]
-            let isVividRed = r >= 150.0 && (r - g) >= 75.0 && (r - b) >= 75.0 && g <= 125.0
-            let isRedShiftFromMount = (r - prelimBgR) >= 20.0 && (prelimBgG - g) >= 45.0
-            if isVividRed && isRedShiftFromMount {
-                isRedWatermark[i] = true
-                redHitCount += 1
-            }
-        }
-        // 面積比が 12% 以上なら台紙そのものの色の可能性が高いため透かしマスクを無効化する
-        var watermarkMask = [Bool](repeating: false, count: count)
-        if redHitCount > 0 && Double(redHitCount) / Double(max(1, count)) < 0.12 {
-            watermarkMask = isRedWatermark
-            for y in 0..<height {
-                let y0 = max(0, y - 2), y1 = min(height - 1, y + 2)
-                for x in 0..<width {
-                    guard isRedWatermark[y * width + x] else { continue }
-                    let x0 = max(0, x - 2), x1 = min(width - 1, x + 2)
-                    for ny in y0...y1 {
-                        let rowOff = ny * width
-                        for nx in x0...x1 {
-                            watermarkMask[rowOff + nx] = true
-                        }
-                    }
-                }
-            }
-        }
-
-        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景RGB・背景輝度（75%tile）と文字輝度（2%tile）を推定
-        var innerLumas: [Double] = []
-        var innerRs: [Double] = []
-        var innerGs: [Double] = []
-        var innerBs: [Double] = []
-        var sy = my
-        while sy < height - my {
-            var sx = mx
-            while sx < width - mx {
-                let idx = sy * width + sx
-                if !watermarkMask[idx] {
-                    let v = luma[idx]
-                    if v > 36.0 {
-                        innerLumas.append(v)
-                        innerRs.append(rArr[idx])
-                        innerGs.append(gArr[idx])
-                        innerBs.append(bArr[idx])
-                    }
-                }
-                sx += sampleStride
-            }
-            sy += sampleStride
-        }
-        let sorted = (innerLumas.isEmpty ? luma.filter { $0 > 12.0 } : innerLumas).sorted()
-        let fallbackLuma = sorted.isEmpty ? [180.0] : sorted
-        let bg = fallbackLuma[min(fallbackLuma.count - 1, Int(Double(fallbackLuma.count) * 0.75))]
-        let fg = fallbackLuma[max(0, Int(Double(fallbackLuma.count) * 0.02))]
-        let span = max(20.0, bg - fg)
-
-        let bgR = innerRs.isEmpty ? bg : innerRs.sorted()[innerRs.count / 2]
-        let bgG = innerGs.isEmpty ? bg : innerGs.sorted()[innerGs.count / 2]
-        let bgB = innerBs.isEmpty ? bg : innerBs.sorted()[innerBs.count / 2]
+        let luma = stats.luma
+        let rArr = stats.rArr
+        let gArr = stats.gArr
+        let bArr = stats.bArr
+        let watermarkMask = stats.watermarkMask
+        let my = stats.marginY
+        let mx = stats.marginX
+        let sampleStride = stats.sampleStride
+        let fallbackLuma = stats.sortedInnerLuma
+        let bg = stats.bgLuma
+        let fg = stats.fgLuma
+        let span = stats.span
+        let bgR = stats.bgR
+        let bgG = stats.bgG
+        let bgB = stats.bgB
+        let fillBG = stats.fillBG
 
         // 十分な余白を付与して細長アスペクト比による Vision テキスト検出失敗を防ぐ
         let padX = max(40, min(100, height / 3))
@@ -1764,12 +1680,6 @@ enum StereoCardMountRenderer {
                 return ("", 0)
             }
         }
-
-        let fillBG = (
-            UInt8(min(255, max(0, Int(bgR.rounded())))),
-            UInt8(min(255, max(0, Int(bgG.rounded())))),
-            UInt8(min(255, max(0, Int(bgB.rounded()))))
-        )
 
         var bestText = ""
         var bestScore = -1.0
@@ -2136,5 +2046,234 @@ enum StereoCardMountRenderer {
             }
         }
         return dst
+    }
+}
+
+// MARK: - Shared Warm-Mount-Safe OCR Preprocessor (Front & Verso)
+
+/// 表面 4 領域 OCR と裏面専用 OCR（`StereoCardVersoAnalyzer`）で共有する
+/// 暖色台紙セーフ赤透かし除去（台紙中央値偏差＋面積比 12% 未満ガード）および穏やか輝度正規化ユーティリティ。
+enum StereoCardOCRPreprocessor {
+    struct MountStats {
+        let luma: [Double]
+        let rArr: [Double]
+        let gArr: [Double]
+        let bArr: [Double]
+        let watermarkMask: [Bool]
+        let marginX: Int
+        let marginY: Int
+        let sampleStride: Int
+        let sortedInnerLuma: [Double]
+        let bgLuma: Double
+        let fgLuma: Double
+        let span: Double
+        let bgR: Double
+        let bgG: Double
+        let bgB: Double
+        let fillBG: (UInt8, UInt8, UInt8)
+    }
+
+    static func analyzeMountAndRedWatermark(
+        rgb: [UInt8],
+        width: Int,
+        height: Int
+    ) -> MountStats? {
+        guard width >= 8, height >= 8, rgb.count >= width * height * 3 else { return nil }
+        let count = width * height
+        var luma = [Double](repeating: 0, count: count)
+        var rArr = [Double](repeating: 0, count: count)
+        var gArr = [Double](repeating: 0, count: count)
+        var bArr = [Double](repeating: 0, count: count)
+
+        for i in 0..<count {
+            let si = i * 3
+            let r = Double(rgb[si])
+            let g = Double(rgb[si + 1])
+            let b = Double(rgb[si + 2])
+            rArr[i] = r
+            gArr[i] = g
+            bArr[i] = b
+            luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
+        }
+
+        // 先に内部ピクセルのサブサンプルから台紙の代表 RGB（中央値）を推定する。
+        // 19 世紀のバフ・サーモン・黄土色・黄色・ピンク台紙自体を赤透かしと誤認しないため、
+        // 赤透かし検出は「台紙中央値からの明確な赤色偏差」かつ「高彩度赤」かつ「面積比 12% 未満」に厳格限定する。
+        let mx = max(1, width / 20)
+        let my = max(1, height / 10)
+        let sampleStride = max(1, Int(sqrt(Double(count) / 16000.0)))
+        var sampleRs: [Double] = []
+        var sampleGs: [Double] = []
+        var sy0 = my
+        while sy0 < height - my {
+            var sx0 = mx
+            while sx0 < width - mx {
+                let idx = sy0 * width + sx0
+                if luma[idx] > 36.0 {
+                    sampleRs.append(rArr[idx])
+                    sampleGs.append(gArr[idx])
+                }
+                sx0 += sampleStride
+            }
+            sy0 += sampleStride
+        }
+        let prelimBgR = sampleRs.isEmpty ? 200.0 : sampleRs.sorted()[sampleRs.count / 2]
+        let prelimBgG = sampleGs.isEmpty ? 190.0 : sampleGs.sorted()[sampleGs.count / 2]
+
+        var isRedWatermark = [Bool](repeating: false, count: count)
+        var redHitCount = 0
+        for i in 0..<count {
+            let r = rArr[i], g = gArr[i], b = bArr[i]
+            let isVividRed = r >= 150.0 && (r - g) >= 75.0 && (r - b) >= 75.0 && g <= 125.0
+            let isRedShiftFromMount = (r - prelimBgR) >= 20.0 && (prelimBgG - g) >= 45.0
+            if isVividRed && isRedShiftFromMount {
+                isRedWatermark[i] = true
+                redHitCount += 1
+            }
+        }
+        // 面積比が 12% 以上なら台紙そのものの色の可能性が高いため透かしマスクを無効化する
+        var watermarkMask = [Bool](repeating: false, count: count)
+        if redHitCount > 0 && Double(redHitCount) / Double(max(1, count)) < 0.12 {
+            watermarkMask = isRedWatermark
+            for y in 0..<height {
+                let y0 = max(0, y - 2), y1 = min(height - 1, y + 2)
+                for x in 0..<width {
+                    guard isRedWatermark[y * width + x] else { continue }
+                    let x0 = max(0, x - 2), x1 = min(width - 1, x + 2)
+                    for ny in y0...y1 {
+                        let rowOff = ny * width
+                        for nx in x0...x1 {
+                            watermarkMask[rowOff + nx] = true
+                        }
+                    }
+                }
+            }
+        }
+
+        // 外周の黒フチ・赤透かしを除いた内部ピクセルから背景RGB・背景輝度（75%tile）と文字輝度（2%tile）を推定
+        var innerLumas: [Double] = []
+        var innerRs: [Double] = []
+        var innerGs: [Double] = []
+        var innerBs: [Double] = []
+        var sy = my
+        while sy < height - my {
+            var sx = mx
+            while sx < width - mx {
+                let idx = sy * width + sx
+                if !watermarkMask[idx] {
+                    let v = luma[idx]
+                    if v > 36.0 {
+                        innerLumas.append(v)
+                        innerRs.append(rArr[idx])
+                        innerGs.append(gArr[idx])
+                        innerBs.append(bArr[idx])
+                    }
+                }
+                sx += sampleStride
+            }
+            sy += sampleStride
+        }
+        let sorted = (innerLumas.isEmpty ? luma.filter { $0 > 12.0 } : innerLumas).sorted()
+        let fallbackLuma = sorted.isEmpty ? [180.0] : sorted
+        let bg = fallbackLuma[min(fallbackLuma.count - 1, Int(Double(fallbackLuma.count) * 0.75))]
+        let fg = fallbackLuma[max(0, Int(Double(fallbackLuma.count) * 0.02))]
+        let span = max(20.0, bg - fg)
+
+        let bgR = innerRs.isEmpty ? bg : innerRs.sorted()[innerRs.count / 2]
+        let bgG = innerGs.isEmpty ? bg : innerGs.sorted()[innerGs.count / 2]
+        let bgB = innerBs.isEmpty ? bg : innerBs.sorted()[innerBs.count / 2]
+        let fillBG = (
+            UInt8(min(255, max(0, Int(bgR.rounded())))),
+            UInt8(min(255, max(0, Int(bgG.rounded())))),
+            UInt8(min(255, max(0, Int(bgB.rounded()))))
+        )
+
+        return MountStats(
+            luma: luma,
+            rArr: rArr,
+            gArr: gArr,
+            bArr: bArr,
+            watermarkMask: watermarkMask,
+            marginX: mx,
+            marginY: my,
+            sampleStride: sampleStride,
+            sortedInnerLuma: fallbackLuma,
+            bgLuma: bg,
+            fgLuma: fg,
+            span: span,
+            bgR: bgR,
+            bgG: bgG,
+            bgB: bgB,
+            fillBG: fillBG
+        )
+    }
+
+    /// 赤透かし・赤スタンプのみ台紙色で安全に埋めた自然カラー CGImage を生成する
+    static func makeWatermarkCleanedNaturalCGImage(
+        rgb: [UInt8],
+        stats: MountStats,
+        width: Int,
+        height: Int
+    ) -> CGImage? {
+        let count = width * height
+        guard rgb.count >= count * 3 else { return nil }
+        var rgba = [UInt8](repeating: 255, count: count * 4)
+        let fill = stats.fillBG
+        for i in 0..<count {
+            let d = i * 4
+            if stats.watermarkMask[i] {
+                rgba[d]     = fill.0
+                rgba[d + 1] = fill.1
+                rgba[d + 2] = fill.2
+            } else {
+                let s = i * 3
+                rgba[d]     = rgb[s]
+                rgba[d + 1] = rgb[s + 1]
+                rgba[d + 2] = rgb[s + 2]
+            }
+            rgba[d + 3] = 255
+        }
+        return makeCGImage(fromRGBA: rgba, width: width, height: height)
+    }
+
+    /// 穏やか輝度正規化（γ=1.15・赤透かし背景埋め済み）のグレースケール風 CGImage を生成する
+    static func makeNormalizedLumaCGImage(
+        stats: MountStats,
+        width: Int,
+        height: Int,
+        gamma: Double = 1.15
+    ) -> CGImage? {
+        let count = width * height
+        guard stats.luma.count >= count else { return nil }
+        var rgba = [UInt8](repeating: 255, count: count * 4)
+        for i in 0..<count {
+            let v = stats.watermarkMask[i] ? stats.bgLuma : stats.luma[i]
+            let norm = min(1.0, max(0.0, (v - stats.fgLuma) / stats.span))
+            let u8 = UInt8(min(248.0, max(0.0, pow(norm, gamma) * 248.0)))
+            let d = i * 4
+            rgba[d]     = u8
+            rgba[d + 1] = u8
+            rgba[d + 2] = u8
+            rgba[d + 3] = 255
+        }
+        return makeCGImage(fromRGBA: rgba, width: width, height: height)
+    }
+
+    private static func makeCGImage(fromRGBA rgba: [UInt8], width: Int, height: Int) -> CGImage? {
+        guard let cfData = CFDataCreate(kCFAllocatorDefault, rgba, rgba.count),
+              let provider = CGDataProvider(data: cfData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 }

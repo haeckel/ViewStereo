@@ -209,12 +209,13 @@ final class ViewStereoLLMService: ObservableObject {
 
     // MARK: - OCR Input Construction (Front 4 Regions + View-Master Reel)
 
-    /// 表面 4 領域 OCR 結果および View-Master リール由来メタ情報から `ArchivalOCRInput` を構築する純粋関数
+    /// 表面 4 領域 OCR 結果・裏面（Verso）OCR 本文および View-Master リール由来メタ情報から `ArchivalOCRInput` を構築する純粋関数
     nonisolated static func makeOCRInput(
         bottomCaption: String,
         topCenter: String,
         leftMargin: String,
         rightMargin: String,
+        versoBody: String = "",
         sourceURL: URL? = nil
     ) -> ArchivalOCRInput {
         var effectiveTop = topCenter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -243,7 +244,7 @@ final class ViewStereoLLMService: ObservableObject {
             frontMarginRight: rightMargin.trimmingCharacters(in: .whitespacesAndNewlines),
             frontTopCenter: effectiveTop,
             frontCaption: effectiveCaption,
-            versoBody: ""
+            versoBody: versoBody.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 
