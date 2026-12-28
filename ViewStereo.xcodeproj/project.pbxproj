@@ -613,7 +613,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -638,7 +638,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -664,7 +664,7 @@
 					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
 				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";
@@ -692,7 +692,7 @@
 					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.5.3;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
 				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";

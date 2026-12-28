@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.5.3-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.6.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -11,11 +11,24 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 4-region front-face Vision OCR, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**191 MiB / 201 MB**, ~**256 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 4-region front-face Vision OCR, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**192 MiB / 201 MB**, ~**257 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
 ## 🚀 Key Features
+
+### 📜 v0.6.0 New: Verso (Card Back) Pairing, Dedicated Verso Vision OCR, Gemma 4 E2B `[CARD SIDE: VERSO_BODY]` Integration & 2D Verso Overlay
+- **英語標準の裏面（Verso）自動ペアリング ＆ 手動紐付け（`.vslib` 2 層保存・`itemHash` 不変）**:
+  - 同一フォルダ内の表面・裏面を拡張子違い（例：`.tif`＋`_verso.jpg`）も含めて自動ペアリング（公式推奨 `<base>_back` / `<base>_verso`、明示 `<base>_front`/`_back`・`_recto`/`_verso`、L/R 分離 3 ファイル `<base>_L` + `_R` + `_back`/`_verso`、厳格 1 文字 `_f`/`_a`/`_b`）。既存の `_L`/`_R`・`consecutiveLR`・バッチ処理と競合しない前段分離 3 段階構造を採用し、相方不在の孤立裏面は隠さず通常一覧へ残置します。
+  - 左ファイルブラウザの `Verso` バッジおよび右クリックメニュー（「裏面画像を紐付け…」「裏面を表示」「裏面画像を変更…」「裏面の紐付けを解除」）から、サブフォルダを含む任意画像の手動紐付け・解除（自動復活防止）に対応。表面基準の `itemHash` は不変で、既存の整準・マスク・`.vstereo` v2 と完全両立します。
+- **裏面専用 Vision OCR（`StereoCardVersoAnalyzer`）＆ 左ブラウザ全文検索統合**:
+  - 長辺 1024px 縮小画像での 4 方向自動正立プローブ（0°/90°/180°/270°、4 頂点進行ベクトル評価）→ 元解像度マルチパス本 OCR の 2 段構成を実装。暖色（黄・ピンク・オレンジ）台紙セーフな前処理を表面 OCR と共有し、1〜3 段組の自動検出およびガター跨ぎ時のカラム別物理クロップ再 OCR により 2 段組の左右混入を根絶します。
+  - 裏面 OCR はオンデマンド実行＋指紋キャッシュ（`auto/<itemHash>.json`）で管理し、抽出本文を左ブラウザ検索インデックスへ自動統合します。
+- **Gemma 4 E2B `[CARD SIDE: VERSO_BODY]` 統合 ＆ 品質ガード強化**:
+  - Pass 1 投入前処理により、Keystone / Underwood の 6 ヶ国語タイトル帯（キリル文字含む）分離、美術館アクセッション番号（`84.XC.*` 等）・現代図書館スタンプ（`Glencoe Public Library` 等）の事前除去、シリーズ全点一覧表（番号付き／番号なし 3 段組・ditto 記号）の誤タイトル抽出ガード＆圧縮、長文 1,400 文字安全トリムを実現。表面キャプションが空のカードでも単独解説・紙ラベルの裏面からタイトル抽出が可能です。
+  - Pass 2 は最大出力トークンを `2048` へ拡張し、2,200 文字超の長文を空行区切り 2 チャンク分割翻訳＋結合後 Unicode スクリプト検証へ対応しました。
+- **立体視状態非破壊の軽量 2D 裏面オーバーレイ ＆ 表裏切替 UI**:
+  - キャンバス上部の `[ 表面 | 裏面 ]` 切替で、`cachedRAFTFlow`・7-DoF 整準・Workbench 状態を一切破棄・再計算せずに裏面を 2D オーバーレイ表示（ズーム・パン・左/右 90° 手動回転＆再 OCR・一覧表チップ・インスペクタ内 OCR 折りたたみプレビュー＆コピー）。
 
 ### 🌈 v0.5.3 New: RAFT AI Spatial Color Matching, Depth Scale (Re-baseline), 16-bit Depth/RGB+D Export & IPTC Archival Metadata
 - **RAFT AI 空間カラーマッチング**: カラーマッチング方式に「RAFT AI（空間変動・高精度）」を追加（従来の「高速ヒストグラム」と選択式・補正強度スライダー／対称モード付き）。同梱の RAFT-Large（768×768 Core ML、BSD-3-Clause）による密オプティカルフローで左右の対応点を抽出し、片側だけのカビやシミを除外しながら露光差・退色・日焼けムラを空間的に統一します（単眼 2D→3D モードではスキップ）。

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.5.3)</title>
+<title>ViewStereo Quick Reference (v0.6.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.5.3</span>
+        <span class="ver-pill">v0.6.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -706,6 +706,17 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b00. v0.6.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.6.0</span> Verso (Card Back) Pairing, Dedicated Verso Vision OCR, Gemma 4 E2B [VERSO_BODY] Integration &amp; 2D Verso Overlay</h2>
+      <ul>
+        <li><strong>Standard English Verso Auto-Pairing &amp; Manual Linking</strong>: Automatically pairs <code>*_back</code> / <code>*_verso</code>, <code>*_front</code>/<code>*_back</code>, <code>*_recto</code>/<code>*_verso</code>, 3-file <code>*_L</code> + <code>*_R</code> + <code>*_back</code>/<code>*_verso</code>, and cross-extension pairs (<code>.tif</code> + <code>.jpg</code>) via 3-stage pre-separation (never colliding with <code>_L</code>/<code>_R</code>, <code>consecutiveLR</code>, or batch processing). Compact <code>Verso</code> badges and right-click menus support manual linking (including subfolders) and unlinking with invariant <code>itemHash</code> 2-layer <code>.vslib</code> persistence.</li>
+        <li><strong>Dedicated Verso Vision OCR (<code>StereoCardVersoAnalyzer</code>) &amp; Browser Search</strong>: 4-way upright auto-rotation (0°/90°/180°/270°), warm-mount-safe preprocessing, 1–3 column detection with physical column crop re-OCR, on-demand fingerprint caching, and browser full-text search integration.</li>
+        <li><strong>Gemma 4 E2B <code>[CARD SIDE: VERSO_BODY]</code> Integration &amp; Quality Guards</strong>: Separates 6-language title bands (including Cyrillic), strips museum accession numbers (<code>84.XC.*</code>) and modern library stamps before LLM inference, guards/compresses series catalog lists, extracts headings from standalone verso descriptions when front captions are absent, and supports 2,048-token / 2-chunk Pass 2 translation.</li>
+        <li><strong>Non-Destructive 2D Verso Overlay</strong>: <code>[ Front | Verso ]</code> canvas toggle displays upright card backs without resetting alignment or <code>cachedRAFTFlow</code>, with zoom/pan, ±90° rotation + re-OCR, catalog-list chips, and a collapsible inspector OCR preview.</li>
+      </ul>
     </section>
 
     <!-- 5b0. v0.5.3 -->

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.5.3)</title>
+<title>ViewStereo クイックリファレンス (v0.6.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.5.3</span>
+        <span class="ver-pill">v0.6.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -761,6 +761,17 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b00. v0.6.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.6.0</span> 裏面（Verso）ペアリング ＆ 裏面専用 Vision OCR ＆ Gemma 4 E2B [VERSO_BODY] 統合 ＆ 表裏 2D オーバーレイ</h2>
+      <ul>
+        <li><strong>英語標準の裏面（Verso）自動ペアリング ＆ 手動紐付け</strong>：公式推奨 <code>*_back</code> / <code>*_verso</code>、明示 <code>*_front</code>/<code>*_back</code>・<code>*_recto</code>/<code>*_verso</code>、L/R 分離 3 ファイル（<code>*_L</code> + <code>*_R</code> + <code>*_back</code>/<code>*_verso</code>）、拡張子違い（<code>.tif</code>＋<code>.jpg</code>）を前段分離 3 段階構造で自動ペアリング（<code>_L</code>/<code>_R</code>・<code>consecutiveLR</code>・バッチ非競合）。左ブラウザの <code>Verso</code> バッジ・右クリックメニューから任意パスの手動紐付け／解除に対応（<code>.vslib</code> 2 層保存・<code>itemHash</code> 不変）。</li>
+        <li><strong>裏面専用 Vision OCR（<code>StereoCardVersoAnalyzer</code>）＆ 全文検索統合</strong>：4 方向自動正立（0°/90°/180°/270°）、暖色台紙セーフ前処理、1〜3 段組自動検出＆ガター物理クロップ再 OCR、オンデマンド指紋キャッシュ、左ブラウザ検索インデックス統合を実装。</li>
+        <li><strong>Gemma 4 E2B <code>[CARD SIDE: VERSO_BODY]</code> 統合 ＆ 品質ガード</strong>：6 ヶ国語タイトル帯（キリル文字含む）分離、美術館収蔵番号（<code>84.XC.*</code>）・現代図書館スタンプの事前除去、シリーズ一覧表ガード＆圧縮、表面空カードの裏面見出し抽出、Pass 2 の 2048 トークン＆2 チャンク分割翻訳に対応。</li>
+        <li><strong>軽量 2D 裏面オーバーレイ</strong>：<code>[ 表面 | 裏面 ]</code> 切替で既存の立体視整準・<code>cachedRAFTFlow</code> を破棄せず裏面を正立表示（ズーム・パン・手動 ±90° 回転＆再 OCR・インスペクタ内 OCR 折りたたみプレビュー）。</li>
+      </ul>
     </section>
 
     <!-- 5b0. v0.5.3 -->

@@ -4,6 +4,36 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.6.0 リリースノート / Release Notes (2026.12.28)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.6.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- 裏面（Verso）自動ペアリング ＆ 手動紐付け（`.vslib` 2 層保存・`itemHash` 不変）:
+  - 英語標準サフィックス（公式推奨 `*_back` / `*_verso`、`*_front`/`*_back`、`*_recto`/`*_verso`、L/R 分離 3 ファイル `*_L` + `*_R` + `*_back`/`*_verso`、拡張子違い `.tif`＋`.jpg` 許容）による自動ペアリングを前段分離 3 段階構造で実装（`_L`/`_R`・`consecutiveLR`・バッチ処理と非競合、孤立裏面は隠さず残置）。
+  - 左ファイルブラウザの `Verso` バッジ＆右クリックメニューから任意画像（サブフォルダ含む）の手動紐付け・解除に対応し、表面基準の `itemHash` を変えずに 2 層永続化します。
+- 裏面専用 Vision OCR（`StereoCardVersoAnalyzer`）＆ 全文検索統合:
+  - 4 方向自動正立（0°/90°/180°/270°）、暖色台紙セーフ前処理、1〜3 段組自動検出＆ガター物理クロップ再 OCR による 2 段組左右混入根絶、オンデマンド指紋キャッシュ（`auto/<itemHash>.json`）、左ブラウザ横断検索統合を実装。
+- Gemma 4 E2B `[CARD SIDE: VERSO_BODY]` 統合 ＆ 品質ガード強化:
+  - 6 ヶ国語タイトル帯（キリル文字含む）分離、美術館アクセッション番号（`84.XC.*` 等）・現代図書館スタンプの事前除去、シリーズ一覧表（番号付き／番号なし 3 段組）の誤タイトル抽出ガード＆圧縮、表面空カードの裏面見出し抽出、Pass 2 の 2048 トークン拡張＆超長文 2 チャンク分割翻訳を実装。
+- 軽量 2D 裏面オーバーレイ ＆ 表裏切替 UI:
+  - 既存の 7-DoF 整準結果や `cachedRAFTFlow` を一切破棄せず `[ 表面 | 裏面 ]` を切替表示（ズーム・パン・手動 90° 回転＆再 OCR・インスペクタ内裏面 OCR 折りたたみプレビュー＆コピー）。
+
+--------------------------------------------------
+[v0.6.0 New Features & Highlights]
+- Verso (Card Back) Automatic Pairing & Manual Linking (`.vslib` 2-Layer Persistence, Invariant `itemHash`):
+  - Standard English verso pairing (`*_back` / `*_verso`, `*_front`/`*_back`, `*_recto`/`*_verso`, 3-file `*_L` + `*_R` + `*_back`/`*_verso`, cross-extension `.tif` + `.jpg`) via a 3-stage pre-separation scanner that never collides with `_L`/`_R`, `consecutiveLR`, or batch processing; orphan verso files remain visible.
+  - Compact `Verso` browser badges and right-click menus for manual linking (including subfolders) and unlinking with auto-pairing opt-out while keeping the front-based `itemHash` invariant.
+- Dedicated Verso Vision OCR (`StereoCardVersoAnalyzer`) & Browser Full-Text Search Integration:
+  - 2-stage 4-way upright auto-rotation (0°/90°/180°/270°), shared warm-mount-safe preprocessing, 1–3 column layout detection with physical column crop re-OCR to prevent cross-column line merges, on-demand fingerprint caching in `auto/<itemHash>.json`, and full-text browser search integration.
+- Gemma 4 E2B `[CARD SIDE: VERSO_BODY]` Integration & Quality Guards:
+  - Pass 1 preprocessor strips modern museum accession numbers (`84.XC.*`) and library stamps before LLM inference, separates 6-language title bands (including Cyrillic), guards/compresses series catalog lists, extracts titles from standalone verso descriptions when front captions are absent, and expands Pass 2 to 2,048 tokens with 2-chunk long-text translation.
+- Non-Destructive 2D Verso Overlay & Front/Verso Switcher UI:
+  - Instant `[ Front | Verso ]` canvas toggle preserving alignment and `cachedRAFTFlow`, featuring zoom/pan, manual ±90° rotation with instant re-OCR, catalog-list notice chips, and a collapsible verso OCR preview in the inspector.
+
+==================================================
+
 ViewStereo v0.5.3 リリースノート / Release Notes (2026.12.28)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 
