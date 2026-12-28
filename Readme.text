@@ -4,6 +4,26 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.7.1 リリースノート / Release Notes (2026.12.28)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.7.1 新機能・改善点 / New Features & Improvements】
+==================================================
+- 片側破損の相互補完 (Cross-Eye Patching · Step 1):
+  - 共有 RAFT 密オプティカルフローによる対応点照合とオクルージョン除外ガードレールを用いて、左右どちらか一方のみに存在する赤透かし・シミ・カビ・物理的欠損を自動検出し、反対側の健常な眼から補完します。「自動候補オーバーレイを表示」、対象眼切替（`Auto` / `左 → 右` / `右 → 左`）、`適用` / `リセット` に対応し、プレビューキャッシュ・一括処理・書き出し・`.vstereo` 永続化へ統合しました。
+- 手動ブラシ補正 ＆ コンテキストフォールバック (Step 2):
+  - `手動ブラシ...` から専用エディタ（`Cross-Eye ブラシ`）を開き、左眼・右眼それぞれへ `修復対象 (Include)` / `保護除外 (Exclude)` ストロークを解像度非依存の正規化座標で描画できます（優先順位：`Exclude > Include > Auto`、ブラシ半径・1手戻す・全消去対応）。
+
+--------------------------------------------------
+[v0.7.1 New Features & Highlights]
+- Cross-Eye Patching Auto Detection & Guardrails (Step 1):
+  - Uses shared RAFT dense optical flow correspondence with occlusion-exclusion guardrails to automatically detect unilateral red watermarks, stains, mold, or physical damage on one eye and patch them from the healthy opposite eye. Includes "Show Candidate Overlay", Target Eye switching (`Auto` / `Left → Right` / `Right → Left`), and `Apply` / `Reset`, integrated across preview cache, batch processing, exports, and `.vstereo` persistence.
+- Manual Brush Editor & Context Fallback (Step 2):
+  - Opens the dedicated `Cross-Eye Brush` editor via `Edit Brush...` to paint resolution-independent normalized strokes on the Left or Right eye in `Include (Repair)` or `Exclude (Protect)` mode (priority: `Exclude > Include > Auto`, with Brush Size, Undo Stroke, and Clear Strokes).
+
+==================================================
+
 ViewStereo v0.7.0 リリースノート / Release Notes (2026.12.28)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 

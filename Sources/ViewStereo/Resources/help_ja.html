@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.7.0)</title>
+<title>ViewStereo クイックリファレンス (v0.7.1)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.7.0</span>
+        <span class="ver-pill">v0.7.1</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -694,12 +694,12 @@
         </div>
 
         <div class="card" data-searchable>
-          <div class="card-title">Tab 1：デジタル・リマウント &amp; 4領域 OCR / 言語 AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
+          <div class="card-title">Tab 1：デジタル・リマウント &amp; 表裏 OCR / 言語 AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
           <ul>
             <li><strong>表示切替：</strong> <kbd>⌘</kbd><kbd>1</kbd>（StereoView）でリマウント結果をリアルタイム確認。</li>
             <li><strong>時代別台紙プリセット（8種）：</strong> Original / Auto Sample / 1900s Keystone Dark / 1880s Buff / 1870s Terracotta・Victorian Green / 1860s Chrome Yellow / 1850s Ivory。</li>
             <li><strong>物理仕様：</strong> Standard (7×3.5 in) / Cabinet / Imperial、印画カット（Arched Top / Rounded / Square）。</li>
-            <li><strong>表面 4 領域 Vision OCR ＆ 再読み取り：</strong> 暖色台紙での誤爆を抑え、下部キャプション分割スキャンと左右マージン全高 ±90° 自動回転で高精度抽出。「OCR 再読み取り」ボタンで再実行でき、活版風再印字＋EXIF/IPTC 埋込に対応。</li>
+            <li><strong>表面 3 領域・裏面 Vision OCR ＆ 再読み取り：</strong> 暖色台紙での誤爆を抑え、下部キャプション分割スキャンと左右マージン全高 ±90° 自動回転で高精度抽出。「OCR 再読み取り」ボタンで再実行でき、活版風再印字＋EXIF/IPTC 埋込に対応。</li>
             <li><strong>AI アーカイブ構造化 ＆ 日本語訳ドラフト（macOS 27.0+）：</strong> 独立 XPC 上の Gemma 4 E2B（ANE / 完全オフライン）で Pass 1 構造化抽出（<code>Original Title</code> 主表示＋日本語タイトル AI ドラフト・ブラウザ検索索引連携・<code>.vslib</code> 2層キャッシュ <code>auto/</code> 保存＆手動 <code>items/</code> 非上書き保護）とオンデマンド Pass 2 日本語訳ドラフト生成を実行。macOS 14〜26 ではルールベース簡易抽出で安全動作。</li>
           </ul>
         </div>
@@ -761,6 +761,15 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b0000. v0.7.1 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.7.1</span> 片側破損の相互補完 (Cross-Eye Patching) 自動候補オーバーレイ ＆ 手動ブラシ補正</h2>
+      <ul>
+        <li><strong>片側破損の相互補完 (Cross-Eye Patching · Step 1)</strong>：共有 RAFT 密オプティカルフローによる対応点照合とオクルージョン除外ガードレールを用いて、左右どちらか一方のみに存在する赤透かし・シミ・カビ・物理的欠損を自動検出し、反対側の健常な眼から補完します。「自動候補オーバーレイを表示」、対象眼切替（<code>Auto</code> / <code>左 → 右</code> / <code>右 → 左</code>）、<code>適用</code> / <code>リセット</code> に対応し、プレビューキャッシュ・一括処理・書き出し・<code>.vstereo</code> 永続化へ統合しました。</li>
+        <li><strong>手動ブラシ補正 ＆ コンテキストフォールバック (Step 2)</strong>：<code>手動ブラシ...</code> から専用エディタ（<code>Cross-Eye ブラシ</code>）を開き、左眼・右眼それぞれへ <code>修復対象 (Include)</code> / <code>保護除外 (Exclude)</code> ストロークを解像度非依存の正規化座標で描画できます（優先順位：<code>Exclude &gt; Include &gt; Auto</code>、ブラシ半径・1手戻す・全消去対応）。</li>
+      </ul>
     </section>
 
     <!-- 5b000. v0.7.0 -->

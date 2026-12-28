@@ -1,7 +1,7 @@
-# ViewStereo Technical Specification (v0.7.0)
+# ViewStereo Technical Specification (v0.7.1)
 
 ## 1. System Overview
-**ViewStereo** is a native macOS 14.0+ (SwiftUI / AppKit) application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 4-region front-face OCR, Verso (card back) pairing & dedicated 4-way/multi-column Vision OCR (`StereoCardVersoAnalyzer`), on-device Language AI archival structuring (Gemma 4 E2B on macOS 27.0+ Apple Silicon via isolated XPC with `[CARD SIDE: VERSO_BODY]` support), and modern spatial photo export. It builds upon `StereoStudioCore` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), Vision, and Accelerate (LAPACK). Distribution footprint: `ViewStereo.dmg` ~**192 MiB (201 MB)**, ~**257 MB** expanded (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).
+**ViewStereo** is a native macOS 14.0+ (SwiftUI / AppKit) application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 3-region front-face OCR, Verso (card back) pairing & dedicated 4-way/multi-column Vision OCR (`StereoCardVersoAnalyzer`), on-device Language AI archival structuring (Gemma 4 E2B on macOS 27.0+ Apple Silicon via isolated XPC with `[CARD SIDE: VERSO_BODY]` support), and modern spatial photo export. It builds upon `StereoStudioCore` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), Vision, and Accelerate (LAPACK). Distribution footprint: `ViewStereo.dmg` ~**192 MiB (201 MB)**, ~**257 MB** expanded (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).
 
 ---
 
@@ -57,8 +57,8 @@ When `StereoCardMode` is `.cropInner` or `.keepArchBlack`:
 - **Physical Geometry**:
   - 7-inch standard card dimensions: `Standard (7 × 3.5 in)`, `Cabinet (7 × 4.0 in)`, `Imperial (7 × 4.5 in)`.
   - Curved mount shading (post-1879 convex card simulation), rounded vs. square mount corners, print cut styles (`archTop`, `roundedCorners`, `square`), and center gap (`joined` vs. `separated` 3mm).
-- **4-Region Front-Face Vision OCR Typography**:
-  - Asynchronous OCR extracts top-center catalog numbers, bottom captions (tiled scan with white-text inner scan), and full-height left/right margin publisher credits (automatic `+90°` / `-90°` rotation selection), guarded against red-watermark false positives on warm-toned mounts (buff, salmon, ochre). Supports automatic OCR trigger on preview-cache loads, manual **Re-read OCR** in the Mount tab, and `CoreText` letterpress re-typesetting.
+- **3-Region Front-Face Vision OCR Typography (Bottom Digest & Classic 3-Zone Letterpress)**:
+  - Asynchronous OCR extracts bottom captions (tiled scan with white-text inner scan), and full-height left/right margin publisher credits (automatic `+90°` / `-90°` rotation selection), guarded against red-watermark false positives on warm-toned mounts (buff, salmon, ochre). Supports automatic OCR trigger on preview-cache loads, manual **Re-read OCR** in the Mount tab, and `CoreText` letterpress re-typesetting.
 
 ### Stage 6: On-Device Language AI Archival Structuring & Translation (`ViewStereoLLMService.xpc`)
 - **OS Isolation & Runtime**:

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.7.0)</title>
+<title>ViewStereo Quick Reference (v0.7.1)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.7.0</span>
+        <span class="ver-pill">v0.7.1</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -639,12 +639,12 @@
         </div>
 
         <div class="card" data-searchable>
-          <div class="card-title">Tab 1: Digital Remount, 4-Region OCR &amp; Language AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
+          <div class="card-title">Tab 1: Digital Remount, Front &amp; Verso OCR &amp; Language AI <span><kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>2</kbd></span></div>
           <ul>
             <li><strong>Live Preview:</strong> Press <kbd>⌘</kbd><kbd>1</kbd> (StereoView) to preview remounted cards live.</li>
             <li><strong>8 Era Mount Presets:</strong> Original, Auto Sample, 1900s Keystone Dark, 1880s Buff, 1870s Terracotta / Victorian Green, 1860s Chrome Yellow, 1850s Ivory.</li>
             <li><strong>Physical Specs:</strong> Standard (7×3.5 in), Cabinet, Imperial; Arched Top / Rounded / Square cuts.</li>
-            <li><strong>4-Region Front-Face Vision OCR &amp; Re-read:</strong> Avoids warm-mount false positives with tiled bottom-caption inner scanning and full-height ±90° side-margin auto-rotation; includes a "Re-read OCR" button alongside letterpress reprinting and EXIF/IPTC metadata embedding.</li>
+            <li><strong>3-Region Front-Face &amp; Verso Vision OCR &amp; Re-read:</strong> Avoids warm-mount false positives with tiled bottom-caption inner scanning and full-height ±90° side-margin auto-rotation; includes a "Re-read OCR" button alongside letterpress reprinting and EXIF/IPTC metadata embedding.</li>
             <li><strong>AI Archival Structuring &amp; Japanese Draft (macOS 27.0+):</strong> Runs Gemma 4 E2B (ANE / 100% offline) inside an isolated XPC worker for Pass 1 structured extraction (<code>Original Title</code> primary display + Japanese AI title draft, File Browser search indexing, <code>.vslib</code> 2-layer cache saving to <code>auto/</code> without overwriting manual <code>items/</code>) and on-demand Pass 2 Japanese translation drafting. On macOS 14–26, rule-based parsing runs safely with guidance.</li>
           </ul>
         </div>
@@ -706,6 +706,15 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b0000. v0.7.1 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.7.1</span> Cross-Eye Patching: Automated Candidate Overlay, Guardrails &amp; Manual Brush Editor</h2>
+      <ul>
+        <li><strong>Cross-Eye Patching Auto Detection &amp; Guardrails (Step 1)</strong>: Uses shared RAFT dense optical flow correspondence with occlusion-exclusion guardrails to automatically detect unilateral red watermarks, stains, mold, or physical damage on one eye and patch them from the healthy opposite eye. Includes "Show Candidate Overlay", Target Eye switching (<code>Auto</code> / <code>Left → Right</code> / <code>Right → Left</code>), and <code>Apply</code> / <code>Reset</code>, integrated across preview cache, batch processing, exports, and <code>.vstereo</code> persistence.</li>
+        <li><strong>Manual Brush Editor &amp; Context Fallback (Step 2)</strong>: Opens the dedicated <code>Cross-Eye Brush</code> editor via <code>Edit Brush...</code> to paint resolution-independent normalized strokes on the Left or Right eye in <code>Include (Repair)</code> or <code>Exclude (Protect)</code> mode (priority: <code>Exclude &gt; Include &gt; Auto</code>, with Brush Size, Undo Stroke, and Clear Strokes).</li>
+      </ul>
     </section>
 
     <!-- 5b000. v0.7.0 -->
