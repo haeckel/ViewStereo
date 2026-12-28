@@ -2710,6 +2710,73 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Cross-Eye Patching Control Card (Step 1 最小 UI)
+
+    private var crossEyePatchingControlCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Cross-Eye Patching")
+                    .appSystemFont(size: 11, weight: .semibold)
+                    .foregroundColor(.secondary)
+                Spacer()
+                if vm.crossEyePatchEnabled {
+                    Text("Applied")
+                        .appSystemFont(size: 10, weight: .semibold)
+                        .foregroundColor(.brightPink)
+                }
+            }
+
+            Toggle("Show Candidate Overlay", isOn: $vm.showCrossEyeCandidateOverlay)
+                .appSystemFont(size: 11.5)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(.brightPink)
+                .disabled(vm.isProcessing || !vm.hasLoadedImages)
+
+            if vm.isAnalyzingCrossEyeFlow || !vm.crossEyeCandidateStatusText.isEmpty {
+                HStack(spacing: 6) {
+                    if vm.isAnalyzingCrossEyeFlow {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    Text(vm.crossEyeCandidateStatusText)
+                        .appSystemFont(size: 10.5)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Picker("Target Eye", selection: $vm.crossEyePatchTargetEye) {
+                ForEach(StereoCrossEyeTargetEye.allCases) { target in
+                    Text(LocalizedStringKey(target.rawValue)).tag(target)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .disabled(vm.isProcessing || !vm.hasLoadedImages)
+
+            HStack(spacing: 6) {
+                Button("Apply") {
+                    vm.applyCrossEyePatching()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.brightPink)
+                .controlSize(.small)
+                .disabled(vm.isProcessing || !vm.hasLoadedImages)
+
+                Button("Reset") {
+                    vm.resetCrossEyePatching()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(vm.isProcessing || (!vm.crossEyePatchEnabled && !vm.showCrossEyeCandidateOverlay && vm.crossEyePatchTargetEye == .auto && vm.crossEyePatchStrokes.isEmpty))
+            }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04))
+        .cornerRadius(6)
+    }
+
     // MARK: - Section 3.8: Vintage Photo Restoration (Collapsible)
 
     private var vintageRestorationSummaryText: String {
@@ -2798,6 +2865,8 @@ struct ContentView: View {
                         .tint(.brightPink)
                         .disabled(vm.isProcessing)
                         .customTooltip(String(localized: "Auto-Remove Red Stamps (Stereo Restore · Beta)"))
+
+                    crossEyePatchingControlCard
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Print Tone")
@@ -3397,6 +3466,8 @@ struct ContentView: View {
                             .disabled(!vm.hasLoadedImages || vm.isProcessing)
                         }
                     }
+
+                    crossEyePatchingControlCard
                 }
 
                 Divider().opacity(0.3)

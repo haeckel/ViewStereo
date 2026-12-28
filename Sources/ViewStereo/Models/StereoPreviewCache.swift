@@ -113,7 +113,8 @@ enum StereoPreviewCache {
         reconstructionKey: String,
         maskGuideOverride: FolderMaskGuideOverride?,
         cardDewarpParams: CardDewarpParams? = nil,
-        baselineScale: Double = 1.0
+        baselineScale: Double = 1.0,
+        crossEyeOptions: StereoCrossEyePatchOptions? = nil
     ) -> String {
         let maskSig: String
         if let ov = maskGuideOverride {
@@ -134,6 +135,9 @@ enum StereoPreviewCache {
         let clampedBase = min(max(baselineScale, 0.50), 1.50)
         if abs(clampedBase - 1.0) >= 1e-4 {
             sig += String(format: "|base:%.2f", clampedBase)
+        }
+        if let cepFrag = crossEyeOptions?.recipeSignatureFragment, !cepFrag.isEmpty {
+            sig += "|\(cepFrag)"
         }
         return sig
     }

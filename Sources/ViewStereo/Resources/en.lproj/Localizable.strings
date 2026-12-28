@@ -891,3 +891,18 @@
 "verso_ocr_preview_header_format" = "Verso OCR Text (%lld chars)";
 "verso_copy_ocr_button" = "Copy Text";
 "verso_image_load_failed" = "Could not load the verso image.";
+
+/* Cross-Eye Patching (Step 1) */
+"Cross-Eye Patching" = "Cross-Eye Patching";
+"Show Candidate Overlay" = "Show Candidate Overlay";
+"Target Eye" = "Target Eye";
+"Left → Right" = "Left → Right";
+"Right → Left" = "Right → Left";
+"Apply Cross-Eye Patching" = "Apply Cross-Eye Patching";
+"Reset Cross-Eye Patching" = "Reset Cross-Eye Patching";
+"Applied" = "Applied";
+"Analyzing flow..." = "Analyzing flow...";
+"Flow unavailable" = "Flow unavailable";
+"Requires stereo pair" = "Requires stereo pair";
+"No candidates found (0 px)" = "No candidates found (0 px)";
+"Candidates: L %d px / R %d px" = "Candidates: L %d px / R %d px";

@@ -331,12 +331,14 @@ enum StereoBatchProcessor {
         rest: VintageRestorationOptions,
         detail: StereoDetailRestorationOptions,
         color: StereoColorizationOptions,
-        removeStamp: Bool
+        removeStamp: Bool,
+        crossEye: StereoCrossEyePatchOptions
     ) {
         var itemRestOpts = config.defaultRestorationOptions
         var itemDetailOpts = config.defaultDetailOptions
         var itemColorOpts = config.defaultColorOptions
         var itemRemoveStamp = config.defaultRemoveRedStamp
+        var itemCrossEye = StereoCrossEyePatchOptions()
         if let root = config.rootForOCR,
            let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: root),
            let saved = config.folderSettingsSnapshot[relKey] {
@@ -362,8 +364,11 @@ enum StereoBatchProcessor {
                 paperWarmth: min(1.0, max(0.0, saved.restorationPaperWarmth / 100.0))
             )
             itemRemoveStamp = saved.isRestorationEnabled && (saved.removeRedStamp ?? config.removeRedStampGlobal)
+            if saved.isRestorationEnabled {
+                itemCrossEye = saved.resolvedCrossEyePatchOptions
+            }
         }
-        return (itemRestOpts, itemDetailOpts, itemColorOpts, itemRemoveStamp)
+        return (itemRestOpts, itemDetailOpts, itemColorOpts, itemRemoveStamp, itemCrossEye)
     }
 
     private static func applyOCRAutoTextsIfNeeded(
@@ -519,6 +524,7 @@ enum StereoBatchProcessor {
                 frameStyle: config.frameStyle, cardConfig: itemCardCfg, mountContext: nil,
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
+                crossEyeOptions: resolvedOpts.crossEye,
                 isNegativeInverted: itemNegativeInverted,
                 archivalMetadata: itemArchivalMetadata,
                 saveReport: config.saveReport, alignmentOutput: nil,
@@ -605,6 +611,7 @@ enum StereoBatchProcessor {
                 frameStyle: config.frameStyle, cardConfig: cardCfg, mountContext: mountCtx,
                 restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                 removeRedStamp: resolvedOpts.removeStamp,
+                crossEyeOptions: resolvedOpts.crossEye,
                 isNegativeInverted: itemNegativeInverted,
                 archivalMetadata: itemArchivalMetadata,
                 saveReport: config.saveReport, alignmentOutput: nil,
@@ -671,6 +678,7 @@ enum StereoBatchProcessor {
                     frameStyle: config.frameStyle, cardConfig: itemCardCfg, mountContext: mountCtx,
                     restorationOptions: resolvedOpts.rest, detailOptions: resolvedOpts.detail, colorOptions: resolvedOpts.color,
                     removeRedStamp: resolvedOpts.removeStamp,
+                crossEyeOptions: resolvedOpts.crossEye,
                     isNegativeInverted: itemNegativeInverted,
                     archivalMetadata: itemArchivalMetadata,
                     saveReport: config.saveReport

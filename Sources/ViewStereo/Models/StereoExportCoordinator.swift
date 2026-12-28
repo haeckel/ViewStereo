@@ -369,6 +369,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions,
         removeRedStamp: Bool,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         precomputedDepthValues: [Float]? = nil,
@@ -395,6 +396,7 @@ enum StereoExportCoordinator {
                     detailOptions: detailOptions,
                     colorOptions: colorOptions,
                     removeRedStamp: removeRedStamp,
+                    crossEyeOptions: crossEyeOptions,
                     isNegativeInverted: isNegativeInverted,
                     archivalMetadata: archivalMetadata,
                     outL: outL,
@@ -435,6 +437,7 @@ enum StereoExportCoordinator {
                 detailOptions: detailOptions,
                 colorOptions: colorOptions,
                 removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
                 isNegativeInverted: isNegativeInverted,
                 archivalMetadata: archivalMetadata,
                 precomputedDepthValues: precomputedDepthValues,
@@ -468,6 +471,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         outL: URL,
@@ -479,7 +483,7 @@ enum StereoExportCoordinator {
             StereoImageComposer.invertNegativeRGB(&l)
             StereoImageComposer.invertNegativeRGB(&r)
         }
-        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
+        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp || !crossEyeOptions.isIdentity {
             let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                 left: l,
                 right: r,
@@ -488,7 +492,9 @@ enum StereoExportCoordinator {
                 toneOptions: restorationOptions,
                 detailOptions: detailOptions,
                 colorOptions: colorOptions,
-                removeRedStamp: removeRedStamp
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                crossEyeCardMask: cardAlphaMask
             )
             l = restored.left
             r = restored.right
@@ -529,6 +535,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         precomputedDepthValues: [Float]? = nil,
@@ -547,7 +554,7 @@ enum StereoExportCoordinator {
                 StereoImageComposer.invertNegativeRGB(&dispL)
                 StereoImageComposer.invertNegativeRGB(&dispR)
             }
-            if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
+            if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp || !crossEyeOptions.isIdentity {
                 let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                     left: dispL,
                     right: dispR,
@@ -556,7 +563,12 @@ enum StereoExportCoordinator {
                     toneOptions: restorationOptions,
                     detailOptions: detailOptions,
                     colorOptions: colorOptions,
-                    removeRedStamp: removeRedStamp
+                    removeRedStamp: removeRedStamp,
+                    crossEyeOptions: crossEyeOptions,
+                    crossEyeFlow: raftFlow,
+                    crossEyeIsSwapped: isSwapped,
+                    crossEyeShiftDeltaX: raftShiftDeltaX,
+                    crossEyeCardMask: cardAlphaMask
                 )
                 dispL = restored.left
                 dispR = restored.right
@@ -612,7 +624,7 @@ enum StereoExportCoordinator {
             StereoImageComposer.invertNegativeRGB(&l)
             StereoImageComposer.invertNegativeRGB(&r)
         }
-        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp {
+        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp || !crossEyeOptions.isIdentity {
             let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                 left: l,
                 right: r,
@@ -621,7 +633,12 @@ enum StereoExportCoordinator {
                 toneOptions: restorationOptions,
                 detailOptions: detailOptions,
                 colorOptions: colorOptions,
-                removeRedStamp: removeRedStamp
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                crossEyeFlow: raftFlow,
+                crossEyeIsSwapped: isSwapped,
+                crossEyeShiftDeltaX: raftShiftDeltaX,
+                crossEyeCardMask: cardAlphaMask
             )
             l = restored.left
             r = restored.right
@@ -756,6 +773,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         saveReport: Bool
@@ -780,6 +798,7 @@ enum StereoExportCoordinator {
             detailOptions: detailOptions,
             colorOptions: colorOptions,
             removeRedStamp: removeRedStamp,
+            crossEyeOptions: crossEyeOptions,
             isNegativeInverted: isNegativeInverted,
             archivalMetadata: archivalMetadata,
             saveReport: saveReport,
@@ -807,6 +826,7 @@ enum StereoExportCoordinator {
         detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
         isNegativeInverted: Bool = false,
         archivalMetadata: VersoArchivalMetadata? = nil,
         saveReport: Bool,
@@ -822,7 +842,7 @@ enum StereoExportCoordinator {
             StereoImageComposer.invertNegativeRGB(&preL)
             StereoImageComposer.invertNegativeRGB(&preR)
         }
-        let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp)
+        let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp && crossEyeOptions.isIdentity)
             ? (left: preL, right: preR)
             : StereoVintageRestorationEngine.applyVintagePipeline(
                 left: preL,
@@ -832,7 +852,10 @@ enum StereoExportCoordinator {
                 toneOptions: restorationOptions,
                 detailOptions: detailOptions,
                 colorOptions: colorOptions,
-                removeRedStamp: removeRedStamp
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                crossEyeIsSwapped: isSwapped,
+                crossEyeCardMask: nil
             )
         let wL = restored.left
         let wR = restored.right

@@ -897,3 +897,18 @@
 "verso_ocr_preview_header_format" = "裏面 OCR テキスト（%lld 文字）";
 "verso_copy_ocr_button" = "テキストをコピー";
 "verso_image_load_failed" = "裏面画像を読み込めませんでした。";
+
+/* Cross-Eye Patching (Step 1) */
+"Cross-Eye Patching" = "片側破損の相互補完 (Cross-Eye)";
+"Show Candidate Overlay" = "自動候補オーバーレイを表示";
+"Target Eye" = "対象眼";
+"Left → Right" = "左 → 右";
+"Right → Left" = "右 → 左";
+"Apply Cross-Eye Patching" = "片側破損の相互補完を適用";
+"Reset Cross-Eye Patching" = "片側破損の相互補完をリセット";
+"Applied" = "適用済";
+"Analyzing flow..." = "視差フローを解析中...";
+"Flow unavailable" = "視差フローを取得できません";
+"Requires stereo pair" = "実写ステレオペアが必要です";
+"No candidates found (0 px)" = "候補なし (0 px)";
+"Candidates: L %d px / R %d px" = "候補: 左 %d px / 右 %d px";

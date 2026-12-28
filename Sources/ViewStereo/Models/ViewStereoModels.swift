@@ -1122,7 +1122,8 @@ final class ViewStereoViewModel: ObservableObject {
             reconstructionKey: stereoReconstructionMode.storageKey,
             maskGuideOverride: currentMaskGuideOverride,
             cardDewarpParams: cardDewarpParams.normalizedForPersistence,
-            baselineScale: stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
+            baselineScale: stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale,
+            crossEyeOptions: effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
         )
     }
 
@@ -1220,7 +1221,8 @@ final class ViewStereoViewModel: ObservableObject {
                     reconstructionKey: reconKey,
                     maskGuideOverride: itemSetting?.maskGuideOverride,
                     cardDewarpParams: itemSetting?.cardDewarpParams,
-                    baselineScale: itemBaselineScale
+                    baselineScale: itemBaselineScale,
+                    crossEyeOptions: itemSetting?.resolvedCrossEyePatchOptions
                 )
                 if !forceRebuild,
                    let cached = StereoPreviewCache.load(folderURL: root, relKey: relKey),
@@ -1348,6 +1350,127 @@ final class ViewStereoViewModel: ObservableObject {
         }
         return removeRedStamp
     }
+
+    // Cross-Eye Patching（片側破損の相互補完）
+    @Published var crossEyePatchEnabled: Bool = false
+    @Published var crossEyePatchTargetEye: StereoCrossEyeTargetEye = .auto {
+        didSet {
+            if oldValue != crossEyePatchTargetEye && !isApplyingRestorationBatch {
+                if showCrossEyeCandidateOverlay || crossEyePatchEnabled {
+                    renderDisplayPreview()
+                }
+            }
+        }
+    }
+    @Published var crossEyePatchStrokes: [StereoCrossEyeStroke] = []
+    @Published var showCrossEyeCandidateOverlay: Bool = false {
+        didSet {
+            if oldValue != showCrossEyeCandidateOverlay && !isApplyingRestorationBatch {
+                if showCrossEyeCandidateOverlay {
+                    if stereoReconstructionMode.isDepthSynthesized {
+                        crossEyeCandidateStatusText = String(localized: "Requires stereo pair")
+                    } else if cachedRAFTFlow == nil || isLoadedFromPreviewCache {
+                        triggerOnDemandRAFTFlowForCrossEye()
+                    } else {
+                        renderDisplayPreview()
+                    }
+                } else {
+                    crossEyeFlowTask?.cancel()
+                    isAnalyzingCrossEyeFlow = false
+                    crossEyeCandidateStatusText = ""
+                    renderDisplayPreview()
+                }
+            }
+        }
+    }
+    @Published private(set) var isAnalyzingCrossEyeFlow: Bool = false
+    @Published private(set) var crossEyeCandidateStatusText: String = ""
+    private var crossEyeFlowTask: Task<Void, Never>? = nil
+
+    func effectiveCrossEyePatchOptions(ignorePreviewToggle: Bool = false) -> StereoCrossEyePatchOptions {
+        if !isRestorationEnabled || (!ignorePreviewToggle && isShowingBeforeRestoration) {
+            return StereoCrossEyePatchOptions(isEnabled: false, targetEye: crossEyePatchTargetEye, manualStrokes: crossEyePatchStrokes)
+        }
+        return StereoCrossEyePatchOptions(
+            isEnabled: crossEyePatchEnabled,
+            targetEye: crossEyePatchTargetEye,
+            manualStrokes: crossEyePatchStrokes
+        )
+    }
+
+    private func updateCrossEyeCandidateStatus(leftCount: Int, rightCount: Int) {
+        guard showCrossEyeCandidateOverlay else { return }
+        if leftCount == 0 && rightCount == 0 {
+            crossEyeCandidateStatusText = String(localized: "No candidates found (0 px)")
+        } else {
+            let fmt = String(localized: "Candidates: L %d px / R %d px")
+            crossEyeCandidateStatusText = String(format: fmt, leftCount, rightCount)
+        }
+    }
+
+    private func triggerOnDemandRAFTFlowForCrossEye() {
+        crossEyeFlowTask?.cancel()
+        let snapshotGen = raftFlowGeneration
+        let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        isAnalyzingCrossEyeFlow = true
+        crossEyeCandidateStatusText = String(localized: "Analyzing flow...")
+        crossEyeFlowTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isAnalyzingCrossEyeFlow = false }
+            if self.isLoadedFromPreviewCache {
+                _ = await self.ensureFullResAlignedSynced()
+            }
+            guard !Task.isCancelled else { return }
+            if self.cachedRAFTFlow == nil {
+                _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+            }
+            guard !Task.isCancelled else { return }
+            // 画像切替による大幅な世代変化のみ除外（ensureFullResAlignedSynced + storeCachedRAFTFlow の進行は許容）
+            guard self.raftFlowGeneration <= snapshotGen + 2 else { return }
+            if self.cachedRAFTFlow == nil {
+                self.crossEyeCandidateStatusText = String(localized: "Flow unavailable")
+            }
+            self.renderDisplayPreview()
+        }
+    }
+
+    /// Cross-Eye Patching を適用（RAFT フロー未キャッシュ時は世代ガード付きでオンデマンド推論）
+    func applyCrossEyePatching() {
+        guard hasLoadedImages, !isProcessing else { return }
+        pushRecipeUndoSnapshot(actionName: String(localized: "Apply Cross-Eye Patching"))
+        isRestorationEnabled = true
+        crossEyePatchEnabled = true
+        showCrossEyeCandidateOverlay = false
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings(silent: true)
+        invalidatePreviewCacheForCurrentItem()
+        if cachedRAFTFlow == nil && !stereoReconstructionMode.isDepthSynthesized {
+            triggerOnDemandRAFTFlowForCrossEye()
+        } else {
+            renderDisplayPreview()
+        }
+    }
+
+    /// Cross-Eye Patching 設定をリセット
+    func resetCrossEyePatching() {
+        crossEyeFlowTask?.cancel()
+        guard crossEyePatchEnabled || showCrossEyeCandidateOverlay || crossEyePatchTargetEye != .auto || !crossEyePatchStrokes.isEmpty else {
+            return
+        }
+        pushRecipeUndoSnapshot(actionName: String(localized: "Reset Cross-Eye Patching"))
+        isApplyingRestorationBatch = true
+        crossEyePatchEnabled = false
+        crossEyePatchTargetEye = .auto
+        crossEyePatchStrokes = []
+        showCrossEyeCandidateOverlay = false
+        isAnalyzingCrossEyeFlow = false
+        crossEyeCandidateStatusText = ""
+        isApplyingRestorationBatch = false
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings(silent: true)
+        invalidatePreviewCacheForCurrentItem()
+        renderDisplayPreview()
+    }
     private var isApplyingRestorationBatch: Bool = false
     @Published var restorationPrintTone: VintagePrintTone = .original
     @Published var restorationAutoLevel: Double = 0.0
@@ -1394,6 +1517,7 @@ final class ViewStereoViewModel: ObservableObject {
             !appliedRestorationOptions.isIdentity
             || !appliedDetailOptions.isIdentity
             || removeRedStamp
+            || crossEyePatchEnabled
             || removeUnilateralNoise
         )
         return restorationActive || hasActiveColorization
@@ -4327,6 +4451,9 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = makeDetailRestorationOptions()
         let colorOpts = makeColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp()
+        let crossEyeOpts = effectiveCrossEyePatchOptions()
+        let showCrossEyeOverlay = showCrossEyeCandidateOverlay && !isShowingBeforeRestoration
+        let currentShiftTx = windowShiftX
         let colorMode: StereoAutoColorMode = stereoReconstructionMode.isSingleEyeDepth ? .off : autoColorMode
         let colorEngine = effectiveAutoColorEngine
         let colorStrength = autoColorStrength
@@ -4546,7 +4673,7 @@ final class ViewStereoViewModel: ObservableObject {
                     StereoImageComposer.invertNegativeRGB(&dispL)
                     StereoImageComposer.invertNegativeRGB(&dispR)
                 }
-                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
+                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp || !crossEyeOpts.isIdentity {
                     let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                         left: dispL,
                         right: dispR,
@@ -4556,6 +4683,11 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
+                        crossEyeFlow: cachedFlowSnapshot?.flow,
+                        crossEyeIsSwapped: swapped,
+                        crossEyeShiftDeltaX: cachedFlowSnapshot.map { currentShiftTx - $0.refWindowShiftX } ?? 0.0,
+                        crossEyeCardMask: prevCardMask,
                         stageChanged: { stageLabel in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -4579,6 +4711,32 @@ final class ViewStereoViewModel: ObservableObject {
                 }
                 if mode != .stereoviewCard {
                     StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: prevCW, height: prevCH, style: style)
+                }
+                if showCrossEyeOverlay, let flow = cachedFlowSnapshot?.flow {
+                    let overlayOpts = StereoCrossEyePatchOptions(
+                        isEnabled: true,
+                        targetEye: crossEyeOpts.targetEye,
+                        manualStrokes: crossEyeOpts.manualStrokes
+                    )
+                    let overlayMasks = StereoCrossEyePatcher.buildMasks(
+                        leftRGB: dispL,
+                        rightRGB: dispR,
+                        width: prevCW,
+                        height: prevCH,
+                        flow: flow,
+                        isSwapped: swapped,
+                        shiftDeltaX: cachedFlowSnapshot.map { currentShiftTx - $0.refWindowShiftX } ?? 0.0,
+                        cardMask: prevCardMask,
+                        options: overlayOpts
+                    )
+                    StereoCrossEyePatcher.applyCandidateOverlay(leftRGB: &dispL, rightRGB: &dispR, masks: overlayMasks)
+                    let cL = overlayMasks.leftPixelCount
+                    let cR = overlayMasks.rightPixelCount
+                    Task { @MainActor in
+                        if self.previewRenderGeneration == gen {
+                            self.updateCrossEyeCandidateStatus(leftCount: cL, rightCount: cR)
+                        }
+                    }
                 }
                 let trimmed = StereoImageComposer.trimToTightBoundingBox(
                     left: dispL, right: dispR,
@@ -5604,6 +5762,11 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = makeDetailRestorationOptions()
         let colorOpts = makeColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp()
+        let crossEyeOpts = effectiveCrossEyePatchOptions()
+        let showCrossEyeOverlay = showCrossEyeCandidateOverlay && !isShowingBeforeRestoration
+        let cachedFlowSnapshot = cachedRAFTFlow
+        let currentShiftTx = windowShiftX
+        let swappedForCrossEye = isSwapped
         previewRenderGeneration += 1
         let gen = previewRenderGeneration
         let showHeavyProgress = !detailOpts.isIdentity || !colorOpts.isIdentity
@@ -5622,7 +5785,7 @@ final class ViewStereoViewModel: ObservableObject {
                     StereoImageComposer.invertNegativeRGB(&dispL)
                     StereoImageComposer.invertNegativeRGB(&dispR)
                 }
-                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp {
+                if !restOpts.isIdentity || !detailOpts.isIdentity || !colorOpts.isIdentity || removeStamp || !crossEyeOpts.isIdentity {
                     let restored = StereoVintageRestorationEngine.applyVintagePipeline(
                         left: dispL,
                         right: dispR,
@@ -5632,6 +5795,11 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
+                        crossEyeFlow: cachedFlowSnapshot?.flow,
+                        crossEyeIsSwapped: swappedForCrossEye,
+                        crossEyeShiftDeltaX: cachedFlowSnapshot.map { currentShiftTx - $0.refWindowShiftX } ?? 0.0,
+                        crossEyeCardMask: prevMask,
                         stageChanged: { stageLabel in
                             Task { @MainActor in
                                 if self.previewRenderGeneration == gen {
@@ -5655,6 +5823,32 @@ final class ViewStereoViewModel: ObservableObject {
                 }
                 if mode != .stereoviewCard {
                     StereoImageComposer.applyFrameStyleIfNeeded(left: &dispL, right: &dispR, width: w, height: h, style: style)
+                }
+                if showCrossEyeOverlay, let flow = cachedFlowSnapshot?.flow {
+                    let overlayOpts = StereoCrossEyePatchOptions(
+                        isEnabled: true,
+                        targetEye: crossEyeOpts.targetEye,
+                        manualStrokes: crossEyeOpts.manualStrokes
+                    )
+                    let overlayMasks = StereoCrossEyePatcher.buildMasks(
+                        leftRGB: dispL,
+                        rightRGB: dispR,
+                        width: w,
+                        height: h,
+                        flow: flow,
+                        isSwapped: swappedForCrossEye,
+                        shiftDeltaX: cachedFlowSnapshot.map { currentShiftTx - $0.refWindowShiftX } ?? 0.0,
+                        cardMask: prevMask,
+                        options: overlayOpts
+                    )
+                    StereoCrossEyePatcher.applyCandidateOverlay(leftRGB: &dispL, rightRGB: &dispR, masks: overlayMasks)
+                    let cL = overlayMasks.leftPixelCount
+                    let cR = overlayMasks.rightPixelCount
+                    Task { @MainActor in
+                        if self.previewRenderGeneration == gen {
+                            self.updateCrossEyeCandidateStatus(leftCount: cL, rightCount: cR)
+                        }
+                    }
                 }
                 let trimmed = StereoImageComposer.trimToTightBoundingBox(
                     left: dispL, right: dispR,
@@ -5851,6 +6045,9 @@ final class ViewStereoViewModel: ObservableObject {
             cardDigestManualSecondary: cardDigestManualSecondary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cardDigestManualSecondary,
             isRestorationEnabled: isRestorationEnabled,
             removeRedStamp: removeRedStamp,
+            crossEyePatchEnabled: crossEyePatchEnabled ? true : nil,
+            crossEyePatchTargetEyeRaw: (crossEyePatchEnabled || crossEyePatchTargetEye != .auto) ? crossEyePatchTargetEye.rawValue : nil,
+            crossEyePatchStrokes: crossEyePatchStrokes.isEmpty ? nil : crossEyePatchStrokes,
             restorationPrintToneRaw: restorationPrintTone.rawValue,
             restorationAutoLevel: restorationAutoLevel,
             restorationLocalContrast: restorationLocalContrast,
@@ -5985,6 +6182,9 @@ final class ViewStereoViewModel: ObservableObject {
 
         isRestorationEnabled = snap.isRestorationEnabled
         removeRedStamp = snap.removeRedStamp ?? false
+        crossEyePatchEnabled = snap.crossEyePatchEnabled ?? false
+        crossEyePatchTargetEye = snap.crossEyePatchTargetEyeRaw.flatMap { StereoCrossEyeTargetEye(rawValue: $0) } ?? .auto
+        crossEyePatchStrokes = snap.crossEyePatchStrokes ?? []
         if let tone = VintagePrintTone(rawValue: snap.restorationPrintToneRaw) { restorationPrintTone = tone }
         restorationAutoLevel = snap.restorationAutoLevel
         restorationLocalContrast = snap.restorationLocalContrast
@@ -6114,6 +6314,10 @@ final class ViewStereoViewModel: ObservableObject {
         isApplyingRestorationBatch = true
         isRestorationEnabled = s.isRestorationEnabled
         if let savedStamp = s.removeRedStamp { removeRedStamp = savedStamp }
+        crossEyePatchEnabled = s.crossEyePatchEnabled ?? false
+        crossEyePatchTargetEye = s.crossEyePatchTargetEyeRaw.flatMap { StereoCrossEyeTargetEye(rawValue: $0) } ?? .auto
+        crossEyePatchStrokes = s.crossEyePatchStrokes ?? []
+        showCrossEyeCandidateOverlay = false
         if let tone = VintagePrintTone(rawValue: s.restorationPrintToneRaw) { restorationPrintTone = tone }
         restorationAutoLevel = s.restorationAutoLevel
         restorationLocalContrast = s.restorationLocalContrast
@@ -6359,6 +6563,7 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
         let colorOpts = buildPendingColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let crossEyeOpts = effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
         let exportArchivalMeta = resolvedArchivalMetadataForCurrentItemExport()
         let ext = imgFormat.fileExtension
 
@@ -6398,6 +6603,7 @@ final class ViewStereoViewModel: ObservableObject {
                             detailOptions: detailOpts,
                             colorOptions: colorOpts,
                             removeRedStamp: removeStamp,
+                            crossEyeOptions: crossEyeOpts,
                             isNegativeInverted: negInverted,
                             archivalMetadata: exportArchivalMeta,
                             outL: outL, outR: outR
@@ -6455,6 +6661,7 @@ final class ViewStereoViewModel: ObservableObject {
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
                         isNegativeInverted: negInverted,
                         archivalMetadata: exportArchivalMeta,
                         precomputedDepthValues: monoDepth,
@@ -6686,6 +6893,7 @@ final class ViewStereoViewModel: ObservableObject {
         let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
         let colorOpts = buildPendingColorizationOptions()
         let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let crossEyeOpts = effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
         let exportArchivalMeta = resolvedArchivalMetadataForCurrentItemExport()
         let rawBase = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Output"
         let base = stereoReconstructionMode.isDepthSynthesized ? "\(rawBase)_2D3D" : rawBase
@@ -6730,6 +6938,7 @@ final class ViewStereoViewModel: ObservableObject {
             detailOptions: detailOpts,
             colorOptions: colorOpts,
             removeRedStamp: removeStamp,
+            crossEyeOptions: crossEyeOpts,
             isNegativeInverted: negInverted,
             archivalMetadata: exportArchivalMeta,
             precomputedDepthValues: monoDepth,

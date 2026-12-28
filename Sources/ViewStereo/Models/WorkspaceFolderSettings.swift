@@ -67,6 +67,10 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     // 退色復元・彩色
     var isRestorationEnabled: Bool
     var removeRedStamp: Bool? = nil
+    /// Cross-Eye Patching（片側破損の相互補完）設定（旧 JSON / .vstereo 互換のため Optional）
+    var crossEyePatchEnabled: Bool? = nil
+    var crossEyePatchTargetEyeRaw: String? = nil
+    var crossEyePatchStrokes: [StereoCrossEyeStroke]? = nil
     var restorationPrintToneRaw: String
     var restorationAutoLevel: Double
     var restorationLocalContrast: Double
@@ -94,6 +98,14 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
     var versoRotationOverride: Int? = nil
 
     /// タイムスタンプ（updatedAt）を除き、すべての調整値・設定値が一致しているかを比較する
+    var resolvedCrossEyePatchOptions: StereoCrossEyePatchOptions {
+        StereoCrossEyePatchOptions(
+            isEnabled: crossEyePatchEnabled ?? false,
+            targetEye: crossEyePatchTargetEyeRaw.flatMap { StereoCrossEyeTargetEye(rawValue: $0) } ?? .auto,
+            manualStrokes: crossEyePatchStrokes ?? []
+        )
+    }
+
     func isSameValues(as other: FolderItemSettings) -> Bool {
         return stereoCardModeRaw == other.stereoCardModeRaw
             && useCoreMLCardSegmentation == other.useCoreMLCardSegmentation
@@ -128,6 +140,9 @@ struct FolderItemSettings: Codable, Equatable, Sendable {
             && (cardDigestManualSecondary ?? "") == (other.cardDigestManualSecondary ?? "")
             && isRestorationEnabled == other.isRestorationEnabled
             && (removeRedStamp ?? false) == (other.removeRedStamp ?? false)
+            && (crossEyePatchEnabled ?? false) == (other.crossEyePatchEnabled ?? false)
+            && (crossEyePatchTargetEyeRaw ?? StereoCrossEyeTargetEye.auto.rawValue) == (other.crossEyePatchTargetEyeRaw ?? StereoCrossEyeTargetEye.auto.rawValue)
+            && (crossEyePatchStrokes ?? []) == (other.crossEyePatchStrokes ?? [])
             && restorationPrintToneRaw == other.restorationPrintToneRaw
             && abs(restorationAutoLevel - other.restorationAutoLevel) < 1e-4
             && abs(restorationLocalContrast - other.restorationLocalContrast) < 1e-4

@@ -78,7 +78,7 @@ enum StereoVintageRestorationEngine {
         resolveColorizerModel()?.url
     }
 
-    /// 赤スタンプ除去 → 鮮鋭化（NAFNetDeblur / フォールバック）→ 退色・階調・プリントトーン復元 → 彩色（StereoColorizer / フォールバック）
+    /// Cross-Eye 相互補完 → 赤スタンプ除去 → 鮮鋭化（NAFNetDeblur / フォールバック）→ 退色・階調・プリントトーン復元 → 彩色（StereoColorizer / フォールバック）
     static func applyVintagePipeline(
         left: [UInt8],
         right: [UInt8],
@@ -88,6 +88,11 @@ enum StereoVintageRestorationEngine {
         detailOptions: StereoDetailRestorationOptions,
         colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
         removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
+        crossEyeFlow: StudioRAFTFlowResult? = nil,
+        crossEyeIsSwapped: Bool = false,
+        crossEyeShiftDeltaX: Double = 0.0,
+        crossEyeCardMask: [UInt8]? = nil,
         stageChanged: (@Sendable (String) -> Void)? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) -> (left: [UInt8], right: [UInt8]) {
@@ -99,19 +104,58 @@ enum StereoVintageRestorationEngine {
         if hasColor {
             effectiveTone.printTone = .original
         }
+        let hasCrossEye = !crossEyeOptions.isIdentity
         let hasDetail = !detailOptions.isIdentity
         let hasTone = !effectiveTone.isIdentity
         if hasDetail || hasColor {
             // NAFNet / DDColor Large 推論前に言語 AI（XPC）のメモリを必要に応じて退避する
             ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 2_500 * 1024 * 1024)
         }
-        let totalSteps = (removeRedStamp ? 1 : 0) + (hasDetail ? 1 : 0) + (hasTone ? 1 : 0) + (hasColor ? 1 : 0)
+        let totalSteps = (hasCrossEye ? 1 : 0) + (removeRedStamp ? 1 : 0) + (hasDetail ? 1 : 0) + (hasTone ? 1 : 0) + (hasColor ? 1 : 0)
         var currentStep = 0
         let isJa = Locale.preferredLanguages.first?.hasPrefix("ja") ?? true
         func nextStageLabel(_ ja: String, _ en: String) -> String {
             currentStep += 1
             let prefix = totalSteps > 1 ? "[\(currentStep)/\(totalSteps)] " : ""
             return prefix + (isJa ? ja : en)
+        }
+
+        if hasCrossEye {
+            stageChanged?(nextStageLabel("片側破損を相互補完中...", "Cross-eye patching unilateral damage..."))
+            let effectiveFlow: StudioRAFTFlowResult?
+            if let existing = crossEyeFlow {
+                effectiveFlow = existing
+            } else if let modelsDir = StereoRAFTColorMatcher.resolveRAFTModelsDirectory() {
+                ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+                effectiveFlow = try? StudioRAFTFlowEngine.shared.estimateFlow(
+                    leftRGB: curL,
+                    rightRGB: curR,
+                    width: width,
+                    height: height,
+                    modelsDirectory: modelsDir,
+                    options: StudioRAFTFlowOptions(
+                        iterations: 12,
+                        computeUnits: .all,
+                        bidirectional: true,
+                        releaseAfterInference: ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                    )
+                )
+            } else {
+                effectiveFlow = nil
+            }
+            let patched = StereoCrossEyePatcher.patch(
+                leftRGB: curL,
+                rightRGB: curR,
+                width: width,
+                height: height,
+                flow: effectiveFlow,
+                isSwapped: crossEyeIsSwapped,
+                shiftDeltaX: crossEyeShiftDeltaX,
+                cardMask: crossEyeCardMask,
+                options: crossEyeOptions
+            )
+            curL = patched.leftRGB
+            curR = patched.rightRGB
         }
 
         if removeRedStamp {
