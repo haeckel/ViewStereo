@@ -4,6 +4,38 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.7.2 リリースノート / Release Notes (2026.12.29)
+Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
+
+==================================================
+【ViewStereo v0.7.2 新機能・改善点 / New Features & Improvements】
+==================================================
+- 矩形クロップ (`.cropInner`) の最大面積・軸平行内接矩形クロップ実装 ＆ アーチマスク整理:
+  - 左右実マスク交差（高アルファ閾値＋解像度適応安全インセット）から最大面積・軸平行内接矩形を厳密算出し、四隅丸角やアーチ台紙角を物理的に完全除去します（自動抽出および `maskGuideOverride` / Dewarp 両経路で一貫適用）。
+  - `.cropInner` 時に不要なアーチマスクが書き出し・深度計算へ残留しないよう整理しました。
+- 再整準順序 ＆ ワークベンチ保存キューのバグ修正:
+  - `applyRecipeAndRealign()` のキャッシュ無効化・設定確定順序をリロード前へ是正し、フォルダ設定や `.vstereo` サイドカーによる設定巻き戻しを遮断しました。
+  - `StereoWorkbenchSaveQueue` の `stereoCardModeRaw` 文字列比較バグを修正しました。
+- Send to Studio (Handoff) の復元パイプライン統一 ＆ WYSIWYG 追従:
+  - `sendToStudioApp` を通常 RGB+D 書き出しと同じ `preparePhysicalStereoBuffersForExport`（トーン・NAFNet デブラー・AI 彩色・赤スタンプ除去・Cross-Eye Patching）へ統一し、カラーと 16-bit 深度の解像度・座標系を完全一致させました。
+  - 矩形クロップ時は枠なし長方形、元枠を残す時は黒アーチマスク適用済みカラーがそのまま届く WYSIWYG 追従へ統一しました。
+- Cross-Eye Patching 書き出し整合 ＆ 品質改善:
+  - Separate L/R・バッチ・Quick Export の物理 L/R 不変条件および `isSwapped` 適用位置を統一。
+  - 重複ローカライズキー解消、SwiftPM 未宣言警告解消、書き出し 13 形式ドキュメント同期を実施しました。
+
+--------------------------------------------------
+[v0.7.2 New Features & Highlights]
+- Maximum-Area Inscribed Crop Inner (`.cropInner`) & Mask Cleanup:
+  - Computes the exact largest axis-parallel inscribed rectangle over the high-alpha L/R mask intersection with adaptive edge inset across both auto extraction and `maskGuideOverride`/Dewarp paths, eliminating rounded/arch mount corners and preventing residual arch masks during `.cropInner` export/depth generation.
+- Realign Ordering & Workbench Save Queue Fixes:
+  - Fixed `applyRecipeAndRealign()` ordering to invalidate preview cache and persist recipe changes before async reload (preventing rollback by folder settings or `.vstereo` sidecars), and fixed a `stereoCardModeRaw` string comparison bug in `StereoWorkbenchSaveQueue`.
+- Unified Send to Studio (Handoff) Pipeline & WYSIWYG Parity:
+  - Unified `sendToStudioApp` with `preparePhysicalStereoBuffersForExport` (tone, NAFNet deblur, AI colorization, red-stamp removal, Cross-Eye Patching) and WYSIWYG arch-mask parity (clean rectangle in `.cropInner`, black arch mask in `.keepArchBlack`), maintaining exact pixel parity between color and 16-bit depth.
+- Cross-Eye Export Parity & Cleanup:
+  - Unified physical L/R export invariants and `isSwapped` handling across Separate L/R, Batch, and Quick Export; deduplicated localization keys, resolved SwiftPM unhandled-file warning, and synced 13-format documentation.
+
+==================================================
+
 ViewStereo v0.7.1 リリースノート / Release Notes (2026.12.28)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 

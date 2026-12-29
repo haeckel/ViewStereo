@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.7.1-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.7.2-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,12 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 ---
 
 ## 🚀 Key Features
+
+### 🎯 v0.7.2 New: Inscribed Crop Inner, Unified WYSIWYG/Restored Handoff & Cross-Eye Export Parity
+- **矩形クロップ (`.cropInner`) の最大面積・軸平行内接矩形クロップ実装 ＆ アーチマスク整理**: 左右実マスク交差（高アルファ閾値＋解像度適応安全インセット）から最大面積・軸平行内接矩形を厳密算出し、四隅丸角・アーチ台紙角を完全除去（自動抽出および `maskGuideOverride` / Dewarp 両経路で一貫適用）。`.cropInner` 時の不要なアーチマスク残留も遮断しました。
+- **再整準順序 ＆ 保存キューのバグ修正**: `applyRecipeAndRealign()` のキャッシュ無効化・設定確定順序をリロード前へ是正してフォルダ設定／`.vstereo` サイドカーによる設定巻き戻しを遮断し、`StereoWorkbenchSaveQueue` の文字列比較バグを修正しました。
+- **Send to Studio (Handoff) の復元パイプライン統一 ＆ WYSIWYG 追従**: `sendToStudioApp` を通常 RGB+D 書き出しと同一の `preparePhysicalStereoBuffersForExport`（トーン・デブラー・AI 彩色・赤スタンプ除去・Cross-Eye Patching）および WYSIWYG アーチマスク追従へ統一しました。
+- **Cross-Eye Patching 書き出し整合 ＆ 品質改善**: Separate L/R・バッチ・Quick Export における物理 L/R 不変条件と `isSwapped` 適用位置を統一し、重複ローカライズキー解消・SwiftPM 未宣言警告解消・書き出し 13 形式ドキュメント同期を実施しました。
 
 ### 🩹 v0.7.1 New: Cross-Eye Patching: Automated Candidate Overlay, Guardrails & Manual Brush Editor
 - **片側破損の相互補完 (Cross-Eye Patching · Step 1)**: 共有 RAFT 密オプティカルフローによる対応点照合とオクルージョン除外ガードレールを用いて、左右どちらか一方のみに存在する赤透かし・シミ・カビ・物理的欠損を自動検出し、反対側の健常な眼から補完します。「自動候補オーバーレイを表示」、対象眼切替（`Auto` / `左 → 右` / `右 → 左`）、`適用` / `リセット` に対応し、プレビューキャッシュ・一括処理・書き出し・`.vstereo` 永続化へ統合しました。
