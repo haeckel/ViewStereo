@@ -212,6 +212,214 @@ extension StereoCardSegmenter {
         }
     }
 
+    /// `.cropInner` 用の軸平行内接矩形（半開区間 `[x0, x1) × [y0, y1)`）
+    struct InscribedCropRect: Equatable, Sendable {
+        let x0: Int
+        let y0: Int
+        let x1: Int
+        let y1: Int
+
+        var width: Int { max(0, x1 - x0) }
+        var height: Int { max(0, y1 - y0) }
+    }
+
+    /// 実マスク交差（`alphaL ∩ alphaR`）に対する最大面積・軸平行内接矩形を O(W*H) ヒストグラム法で厳密算出する。
+    /// - 境界アンチエイリアスによる元台紙混色（1〜2 px の滲み）や高解像度マスクのアップスケール量子化誤差を除外するため、
+    ///   高アルファ閾値（既定 `245`）で交差マスクを二値化し、マスク外領域に接する辺へ安全インセット
+    ///   （未指定時は `max(2, min(8, min(w, h) / 500))` = 2〜8 px）を適用する。
+    /// - マスク欠損等で極小クロップになる異常ケースでは `nil` を返し、呼び出し側の安全フォールバックを許可する。
+    static func largestInscribedAxisParallelRect(
+        alphaL: [UInt8],
+        alphaR: [UInt8],
+        width w: Int,
+        height h: Int,
+        alphaThreshold: UInt8 = 245,
+        safetyInset: Int? = nil,
+        minWidth: Int = 64,
+        minHeight: Int = 64,
+        minAreaRatio: Double = 0.25
+    ) -> InscribedCropRect? {
+        let effMinW = min(minWidth, max(8, w / 2))
+        let effMinH = min(minHeight, max(8, h / 2))
+        guard w >= effMinW, h >= effMinH,
+              alphaL.count >= w * h, alphaR.count >= w * h else {
+            return nil
+        }
+
+        let thr = alphaThreshold
+        var heights = [Int](repeating: 0, count: w + 1)
+        var stackIdx = [Int](repeating: 0, count: w + 1)
+
+        var bestArea = 0
+        var bestCenterDist2 = Double.greatestFiniteMagnitude
+        var bestX0 = 0
+        var bestY0 = 0
+        var bestX1 = 0
+        var bestY1 = 0
+        var anyInvalid = false
+        let halfW = Double(w) * 0.5
+        let halfH = Double(h) * 0.5
+
+        alphaL.withUnsafeBufferPointer { lBuf in
+            alphaR.withUnsafeBufferPointer { rBuf in
+                heights.withUnsafeMutableBufferPointer { hBuf in
+                    stackIdx.withUnsafeMutableBufferPointer { sBuf in
+                        guard let lp = lBuf.baseAddress,
+                              let rp = rBuf.baseAddress,
+                              let hp = hBuf.baseAddress,
+                              let sp = sBuf.baseAddress else { return }
+
+                        for y in 0..<h {
+                            let row = y * w
+                            for x in 0..<w {
+                                let idx = row + x
+                                if lp[idx] >= thr && rp[idx] >= thr {
+                                    hp[x] += 1
+                                } else {
+                                    hp[x] = 0
+                                    anyInvalid = true
+                                }
+                            }
+                            hp[w] = 0
+
+                            var top = 0
+                            for x in 0...w {
+                                let curH = hp[x]
+                                while top > 0 && hp[sp[top - 1]] > curH {
+                                    top -= 1
+                                    let rectH = hp[sp[top]]
+                                    let rectX0 = (top == 0) ? 0 : (sp[top - 1] + 1)
+                                    let rectW = x - rectX0
+                                    let area = rectW * rectH
+                                    if area > bestArea {
+                                        bestArea = area
+                                        bestX0 = rectX0
+                                        bestX1 = x
+                                        bestY1 = y + 1
+                                        bestY0 = bestY1 - rectH
+                                        let cx = Double(bestX0 + bestX1) * 0.5 - halfW
+                                        let cy = Double(bestY0 + bestY1) * 0.5 - halfH
+                                        bestCenterDist2 = cx * cx + cy * cy
+                                    } else if area == bestArea && area > 0 {
+                                        let candY1 = y + 1
+                                        let candY0 = candY1 - rectH
+                                        let cx = Double(rectX0 + x) * 0.5 - halfW
+                                        let cy = Double(candY0 + candY1) * 0.5 - halfH
+                                        let d2 = cx * cx + cy * cy
+                                        if d2 < bestCenterDist2 {
+                                            bestCenterDist2 = d2
+                                            bestX0 = rectX0
+                                            bestX1 = x
+                                            bestY0 = candY0
+                                            bestY1 = candY1
+                                        }
+                                    }
+                                }
+                                sp[top] = x
+                                top += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        guard bestArea > 0, bestX1 > bestX0, bestY1 > bestY0 else { return nil }
+
+        // 全画素が閾値以上の完全矩形（アーチ・丸角なし）であれば余計なインセットを行わない
+        if !anyInvalid {
+            return InscribedCropRect(x0: 0, y0: 0, x1: w, y1: h)
+        }
+
+        // マスク外領域（アンチエイリアス境界含む）に近接する辺のみ安全インセットを適用
+        var x0 = bestX0
+        var y0 = bestY0
+        var x1 = bestX1
+        var y1 = bestY1
+        let resolvedInset = safetyInset ?? max(2, min(8, min(w, h) / 500))
+        let inset = max(0, resolvedInset)
+        if inset > 0 {
+            func hasInvalidInBand(bx0: Int, bx1: Int, by0: Int, by1: Int) -> Bool {
+                let cx0 = max(0, bx0), cx1 = min(w, bx1)
+                let cy0 = max(0, by0), cy1 = min(h, by1)
+                guard cx0 < cx1, cy0 < cy1 else { return false }
+                for yy in cy0..<cy1 {
+                    let row = yy * w
+                    for xx in cx0..<cx1 {
+                        let idx = row + xx
+                        if alphaL[idx] < thr || alphaR[idx] < thr {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+
+            let padTop = (y0 > 0 || hasInvalidInBand(bx0: x0 - inset, bx1: x1 + inset, by0: y0 - inset, by1: y0 + inset)) ? inset : 0
+            let padBot = (y1 < h || hasInvalidInBand(bx0: x0 - inset, bx1: x1 + inset, by0: y1 - inset, by1: y1 + inset)) ? inset : 0
+            let padLeft = (x0 > 0 || hasInvalidInBand(bx0: x0 - inset, bx1: x0 + inset, by0: y0 - inset, by1: y1 + inset)) ? inset : 0
+            let padRight = (x1 < w || hasInvalidInBand(bx0: x1 - inset, bx1: x1 + inset, by0: y0 - inset, by1: y1 + inset)) ? inset : 0
+
+            if (x1 - padRight) - (x0 + padLeft) >= effMinW {
+                x0 += padLeft
+                x1 -= padRight
+            }
+            if (y1 - padBot) - (y0 + padTop) >= effMinH {
+                y0 += padTop
+                y1 -= padBot
+            }
+        }
+
+        let outW = x1 - x0
+        let outH = y1 - y0
+        let areaRatio = Double(outW * outH) / Double(max(1, w * h))
+        guard outW >= effMinW, outH >= effMinH, areaRatio >= minAreaRatio else {
+            return nil
+        }
+        return InscribedCropRect(x0: x0, y0: y0, x1: x1, y1: y1)
+    }
+
+    /// `.cropInner` 用：有効な実マスク交差から最大面積・軸平行内接矩形を算出し、左右 RGB ペアを同一矩形で切り抜く。
+    static func cropPairToInscribedRectIfNeeded(
+        leftRGB: [UInt8],
+        rightRGB: [UInt8],
+        alphaL: [UInt8],
+        alphaR: [UInt8],
+        width w: Int,
+        height h: Int,
+        hasValidAlphaMasks: Bool,
+        alphaThreshold: UInt8 = 245,
+        safetyInset: Int? = nil,
+        minWidth: Int = 64,
+        minHeight: Int = 64,
+        minAreaRatio: Double = 0.25
+    ) -> (leftRGB: [UInt8], rightRGB: [UInt8], width: Int, height: Int, rect: InscribedCropRect?) {
+        guard hasValidAlphaMasks,
+              let rect = largestInscribedAxisParallelRect(
+                alphaL: alphaL,
+                alphaR: alphaR,
+                width: w,
+                height: h,
+                alphaThreshold: alphaThreshold,
+                safetyInset: safetyInset,
+                minWidth: minWidth,
+                minHeight: minHeight,
+                minAreaRatio: minAreaRatio
+              ) else {
+            return (leftRGB, rightRGB, w, h, nil)
+        }
+        guard rect.x0 > 0 || rect.y0 > 0 || rect.x1 < w || rect.y1 < h else {
+            return (leftRGB, rightRGB, w, h, rect)
+        }
+        let top = rect.y0
+        let bottom = h - rect.y1
+        let left = rect.x0
+        let right = w - rect.x1
+        let croppedL = cropRGBSubrect(leftRGB, width: w, height: h, top: top, bottom: bottom, left: left, right: right)
+        let croppedR = cropRGBSubrect(rightRGB, width: w, height: h, top: top, bottom: bottom, left: left, right: right)
+        return (croppedL, croppedR, rect.width, rect.height, rect)
+    }
+
     /// 写真枠の上下外側の台紙帯（スキャナ黒・白余白を除く）から 3 チャンネル台紙 RGB カラーをサンプリングする
     static func sampleLocalCardRGB(
         rgb: [UInt8],

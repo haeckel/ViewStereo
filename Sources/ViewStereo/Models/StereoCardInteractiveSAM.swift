@@ -1130,19 +1130,43 @@ extension StereoCardSegmenter {
         latestMountContext = updatedContext
         lock.unlock()
 
-        var cropLeft = fullOutL
-        var cropRight = fullOutR
         let preservedArch = (mode == .keepArchBlack)
-        if preservedArch && hasValidAlphaMasks {
-            Self.applyAlphaMaskBlack(&cropLeft, alpha: outAlphaL, width: cw, height: ch)
-            Self.applyAlphaMaskBlack(&cropRight, alpha: outAlphaR, width: cw, height: ch)
+        let cropLeft: [UInt8]
+        let cropRight: [UInt8]
+        let cropW: Int
+        let cropH: Int
+        if preservedArch {
+            var maskedL = fullOutL
+            var maskedR = fullOutR
+            if hasValidAlphaMasks {
+                Self.applyAlphaMaskBlack(&maskedL, alpha: outAlphaL, width: cw, height: ch)
+                Self.applyAlphaMaskBlack(&maskedR, alpha: outAlphaR, width: cw, height: ch)
+            }
+            cropLeft = maskedL
+            cropRight = maskedR
+            cropW = cw
+            cropH = ch
+        } else {
+            let inscribed = Self.cropPairToInscribedRectIfNeeded(
+                leftRGB: fullOutL,
+                rightRGB: fullOutR,
+                alphaL: outAlphaL,
+                alphaR: outAlphaR,
+                width: cw,
+                height: ch,
+                hasValidAlphaMasks: hasValidAlphaMasks
+            )
+            cropLeft = inscribed.leftRGB
+            cropRight = inscribed.rightRGB
+            cropW = inscribed.width
+            cropH = inscribed.height
         }
 
         let cropResult = StereoCardCropper.CropResult(
             leftRGB: cropLeft,
             rightRGB: cropRight,
-            width: cw,
-            height: ch,
+            width: cropW,
+            height: cropH,
             detectedCard: true,
             preservedArch: preservedArch
         )

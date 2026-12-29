@@ -1132,7 +1132,23 @@ extension StereoCardSegmenter {
 
                 return StereoCardCropper.CropResult(leftRGB: fullOutL, rightRGB: fullOutR, width: cw, height: ch, detectedCard: true, preservedArch: true)
             } else {
-                return StereoCardCropper.CropResult(leftRGB: fullOutL, rightRGB: fullOutR, width: cw, height: ch, detectedCard: true, preservedArch: false)
+                let inscribed = Self.cropPairToInscribedRectIfNeeded(
+                    leftRGB: fullOutL,
+                    rightRGB: fullOutR,
+                    alphaL: outAlphaL,
+                    alphaR: outAlphaR,
+                    width: cw,
+                    height: ch,
+                    hasValidAlphaMasks: hasValidAlphaMasks
+                )
+                return StereoCardCropper.CropResult(
+                    leftRGB: inscribed.leftRGB,
+                    rightRGB: inscribed.rightRGB,
+                    width: inscribed.width,
+                    height: inscribed.height,
+                    detectedCard: true,
+                    preservedArch: false
+                )
             }
     }
 

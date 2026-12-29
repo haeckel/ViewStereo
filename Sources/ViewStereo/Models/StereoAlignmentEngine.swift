@@ -484,7 +484,7 @@ enum StereoAlignmentEngine {
             return .failure(.metalWarpFailed)
         }
         let resolvedMountCtx = mountContext ?? StereoCardSegmenter.shared.currentMountContext
-        let hasAlphaPair = (resolvedMountCtx != nil &&
+        let hasAlphaPair = preserveArch && (resolvedMountCtx != nil &&
             resolvedMountCtx!.unmaskedWidth == w &&
             resolvedMountCtx!.unmaskedHeight == h &&
             resolvedMountCtx!.unmaskedAlphaL.count == w * h &&

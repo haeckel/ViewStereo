@@ -209,6 +209,85 @@ enum StereoExportCoordinator {
         )
     }
 
+    /// Send to Studio（Handoff）向けに、物理 L/R 復元パイプライン（トーン・デブラー・AI 彩色・赤スタンプ除去・Cross-Eye Patching）、
+    /// 16-bit 深度生成、および WYSIWYG アーチマスク（`.keepArchBlack` 時のみ黒塗り・`.cropInner` 時は `nil`）を
+    /// 同一座標系・同一解像度（1 px のズレなし）で実行してステージングへ書き出す。
+    static func renderAndWriteStudioHandoffPackage(
+        physicalLeftRGB: [UInt8],
+        physicalRightRGB: [UInt8],
+        width: Int,
+        height: Int,
+        title: String,
+        windowShiftX: Double,
+        isSwapped: Bool,
+        isDepthSynthesized: Bool,
+        cardAlphaMask: [UInt8]? = nil,
+        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
+        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
+        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
+        removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
+        isNegativeInverted: Bool = false,
+        precomputedDepthValues: [Float]? = nil,
+        precomputedDepthW: Int = 0,
+        precomputedDepthH: Int = 0,
+        raftFlow: StudioRAFTFlowResult? = nil,
+        raftShiftDeltaX: Double = 0.0,
+        releaseRAFTAfterInference: Bool = false,
+        stagingRootURL: URL? = nil,
+        fileManager: FileManager = .default
+    ) throws -> (id: String, directoryURL: URL) {
+        let (dispL, dispR) = preparePhysicalStereoBuffersForExport(
+            left: physicalLeftRGB,
+            right: physicalRightRGB,
+            width: width,
+            height: height,
+            isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
+            restorationOptions: restorationOptions,
+            detailOptions: detailOptions,
+            colorOptions: colorOptions,
+            removeRedStamp: removeRedStamp,
+            crossEyeOptions: crossEyeOptions,
+            cardAlphaMask: cardAlphaMask,
+            raftFlow: raftFlow,
+            raftShiftDeltaX: raftShiftDeltaX
+        )
+        let guidePrimaryRGB = isSwapped ? dispR : dispL
+        let resolvedDepth = resolveFullResDepthForExportOrHandoff(
+            physicalLeftRGB: physicalLeftRGB,
+            physicalRightRGB: physicalRightRGB,
+            guidePrimaryRGB: guidePrimaryRGB,
+            width: width,
+            height: height,
+            isSwapped: isSwapped,
+            cardAlphaMask: cardAlphaMask,
+            precomputedDepthValues: precomputedDepthValues,
+            precomputedDepthW: precomputedDepthW,
+            precomputedDepthH: precomputedDepthH,
+            raftFlow: raftFlow,
+            raftShiftDeltaX: raftShiftDeltaX,
+            releaseRAFTAfterInference: releaseRAFTAfterInference
+        )
+        var sendRGB = guidePrimaryRGB
+        if let mask = cardAlphaMask, mask.count >= width * height {
+            StereoCardSegmenter.applyAlphaMaskBlack(&sendRGB, alpha: mask, width: width, height: height)
+        }
+        return try writeStudioHandoffPackage(
+            primaryRGB: sendRGB,
+            width: width,
+            height: height,
+            title: title,
+            windowShiftX: windowShiftX,
+            isDepthSynthesized: isDepthSynthesized,
+            depthValues: resolvedDepth?.depthValues,
+            zeroDisparityPlaneOverride: resolvedDepth?.zeroDisparityPlane,
+            depthSourceLabel: resolvedDepth?.sourceLabel,
+            stagingRootURL: stagingRootURL,
+            fileManager: fileManager
+        )
+    }
+
     // MARK: - 16-bit Depth & RGB+D Resolution Helper
 
     /// 単眼 2D→3D の既存深度配列を目標解像度へバイリニア整形する

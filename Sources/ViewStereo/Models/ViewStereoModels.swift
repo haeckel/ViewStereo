@@ -1087,22 +1087,40 @@ final class ViewStereoViewModel: ObservableObject {
         return currentRecipeConfig != appliedRecipeConfig
     }
 
+    private func restoreBasicRecipeConfig(_ config: StereoRecipeConfig) {
+        stereoCardMode = config.stereoCardMode
+        useCoreMLCardSegmentation = config.useCoreMLCardSegmentation
+        frameStyle = config.frameStyle
+        autoAlignOnLoad = config.autoAlignOnLoad
+        autoColorMode = config.autoColorMode
+        keepOriginalAspectRatio = config.keepOriginalAspectRatio
+        usePersonMotionMask = config.usePersonMotionMask
+        useAttentionSaliency = config.useAttentionSaliency
+        removeUnilateralNoise = config.removeUnilateralNoise
+    }
+
     func applyRecipeAndRealign() {
         guard hasLoadedImages, !isProcessing else { return }
         let prev = appliedRecipeConfig
         let next = currentRecipeConfig
         appliedRecipeConfig = next
 
-        if isSingleSBSInput && (prev.stereoCardMode != next.stereoCardMode || prev.useCoreMLCardSegmentation != next.useCoreMLCardSegmentation) {
+        // 先にプレビューキャッシュ無効化と現在設定の確定を行い、非同期リロードとの競合・旧設定巻き戻しを防ぐ
+        applyRecipeAndRealignInvalidateCache()
+        captureActiveItemSettingsToFolderMap(force: true)
+        saveWorkspaceFolderSettings(silent: true)
+
+        let cardModeMismatchWithLoadedState =
+            (next.stereoCardMode == .keepArchBlack && !hasPreservedArch && currentMountContext != nil) ||
+            (next.stereoCardMode == .cropInner && hasPreservedArch)
+
+        if isSingleSBSInput && (prev.stereoCardMode != next.stereoCardMode || prev.useCoreMLCardSegmentation != next.useCoreMLCardSegmentation || cardModeMismatchWithLoadedState) {
             reloadCurrentSBSIfNeeded()
         } else if prev.frameStyle != next.frameStyle && prev.autoAlignOnLoad == next.autoAlignOnLoad && prev.keepOriginalAspectRatio == next.keepOriginalAspectRatio && prev.usePersonMotionMask == next.usePersonMotionMask && prev.autoColorMode == next.autoColorMode && prev.removeUnilateralNoise == next.removeUnilateralNoise {
             renderDisplayPreview()
         } else {
             runAutoAlignment()
         }
-        applyRecipeAndRealignInvalidateCache()
-        captureActiveItemSettingsToFolderMap(force: true)
-        saveWorkspaceFolderSettings(silent: true)
         statusMessage = "Applied basic recipe & realigned stereo pair."
     }
 
@@ -2585,13 +2603,13 @@ final class ViewStereoViewModel: ObservableObject {
 
     var activeLeftRGB: [UInt8]? { alignedLeftRGB ?? rawLeftRGB }
     var activeRightRGB: [UInt8]? { alignedRightRGB ?? rawRightRGB }
-    var activeCardMask: [UInt8]? { isAligned ? alignedCardMask : nil }
+    var activeCardMask: [UInt8]? { (isAligned && hasPreservedArch) ? alignedCardMask : nil }
     var activeWidth: Int { isAligned ? croppedWidth : imageWidth }
     var activeHeight: Int { isAligned ? croppedHeight : imageHeight }
 
     var activePreviewLeftRGB: [UInt8]? { previewAlignedLeftRGB ?? previewRawLeftRGB }
     var activePreviewRightRGB: [UInt8]? { previewAlignedRightRGB ?? previewRawRightRGB }
-    private var activePreviewCardMask: [UInt8]? { isAligned ? previewAlignedCardMask : nil }
+    private var activePreviewCardMask: [UInt8]? { (isAligned && hasPreservedArch) ? previewAlignedCardMask : nil }
     var activePreviewWidth: Int { isAligned ? previewCroppedWidth : previewWidth }
     var activePreviewHeight: Int { isAligned ? previewCroppedHeight : previewHeight }
 
@@ -2829,18 +2847,20 @@ final class ViewStereoViewModel: ObservableObject {
 
     func reloadCurrentSBSIfNeeded() {
         guard !isProcessing, isSingleSBSInput, let url = leftURL else { return }
-        loadSingleSBSImage(url: url, resetRestoration: false)
+        loadSingleSBSImage(url: url, resetRestoration: false, preserveCurrentBasicRecipe: true)
     }
 
     func loadSingleSBSImage(
         url: URL,
         resetRestoration: Bool = true,
-        interpretationOverride: StereoInputInterpretation? = nil
+        interpretationOverride: StereoInputInterpretation? = nil,
+        preserveCurrentBasicRecipe: Bool = false
     ) {
         currentImageLoadTask?.cancel()
         if isWorkbenchMode, let session = activeWorkbenchSession, session.isDirty {
             session.saveCurrentChangesToQueue(applyToMainVM: false)
         }
+        let preservedBasicRecipe: StereoRecipeConfig? = preserveCurrentBasicRecipe ? currentRecipeConfig : nil
         captureActiveItemSettingsToFolderMap(force: false)
         if hasUnsavedFolderSettings {
             saveWorkspaceFolderSettings(silent: true)
@@ -2879,6 +2899,10 @@ final class ViewStereoViewModel: ObservableObject {
         if restoredFolderSettings == nil {
             applySidecarIfPresent(for: url)
         }
+        if let preservedBasicRecipe {
+            restoreBasicRecipeConfig(preservedBasicRecipe)
+            appliedRecipeConfig = preservedBasicRecipe
+        }
         currentMaskGuideOverride = restoredFolderSettings?.maskGuideOverride
         let pendingMaskOverride = pendingRestoredMaskGuideOverride
         let activeDewarpForLoad = cardDewarpParams.normalizedForPersistence
@@ -2890,7 +2914,7 @@ final class ViewStereoViewModel: ObservableObject {
         let interp = interpretationOverride ?? effectiveInputInterpretation
         statusMessage = "Loading image..."
 
-        let cacheRootFolder = (!isWorkbenchMode && !stereoReconstructionMode.isSingleEyeDepth) ? workspaceRootFolder : nil
+        let cacheRootFolder = (!preserveCurrentBasicRecipe && !isWorkbenchMode && !stereoReconstructionMode.isSingleEyeDepth) ? workspaceRootFolder : nil
         let cacheRelKey = cacheRootFolder.flatMap { WorkspaceFolderSettingsStore.relativeKey(for: url, in: $0) }
         let expectedCacheSig = currentPreviewCacheRecipeSignature()
         let expectedPendingShiftX = pendingRestoredWindowShiftX
@@ -2919,7 +2943,8 @@ final class ViewStereoViewModel: ObservableObject {
                 if let cRoot = cacheRootFolder,
                    let cKey = cacheRelKey,
                    let cached = StereoPreviewCache.load(folderURL: cRoot, relKey: cKey) {
-                    let matched = cached.metadata.matches(
+                    let isLegacyCropInnerCache = (!cached.metadata.preservedArch && cached.cardMask != nil)
+                    let matched = !isLegacyCropInnerCache && cached.metadata.matches(
                         expectedSignature: expectedCacheSig,
                         expectedWindowShiftX: expectedPendingShiftX,
                         expectedIsSwapped: expectedPendingIsSwapped
@@ -4598,7 +4623,7 @@ final class ViewStereoViewModel: ObservableObject {
                     prevSrcH = ph
                 }
 
-                let hasAlphaPair = (mountCtx != nil &&
+                let hasAlphaPair = preserveArch && (mountCtx != nil &&
                     mountCtx!.unmaskedWidth == w &&
                     mountCtx!.unmaskedHeight == h &&
                     mountCtx!.unmaskedAlphaL.count == w * h &&
@@ -5461,7 +5486,8 @@ final class ViewStereoViewModel: ObservableObject {
             }
             var rawAlphaL: [UInt8]? = nil
             var rawAlphaR: [UInt8]? = nil
-            if let mctx = mountCtxForWarp,
+            if preserveArch,
+               let mctx = mountCtxForWarp,
                mctx.unmaskedWidth == w, mctx.unmaskedHeight == h,
                mctx.unmaskedAlphaL.count == w * h, mctx.unmaskedAlphaR.count == w * h {
                 rawAlphaL = try? renderer.warpMask8(maskData: mctx.unmaskedAlphaL, srcWidth: w, srcHeight: h, forwardHomography: shiftL, cropOrigin: cropOrigin, dstWidth: rawCW, dstHeight: rawCH)
@@ -6507,7 +6533,12 @@ final class ViewStereoViewModel: ObservableObject {
         let title = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo_Handoff"
         let shiftX = windowShiftX
         let isDepthSynth = stereoReconstructionMode.isDepthSynthesized
-        let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        let releaseAIModels = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        let restOpts = isRestorationEnabled ? buildPendingVintageRestorationOptions() : VintageRestorationOptions()
+        let detailOpts = isRestorationEnabled ? buildPendingDetailRestorationOptions() : StereoDetailRestorationOptions(deblurStrength: 0.0, textureProtection: 0.60)
+        let colorOpts = buildPendingColorizationOptions()
+        let removeStamp = effectiveRemoveRedStamp(ignorePreviewToggle: true)
+        let crossEyeOpts = effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
 
         isProcessing = true
         statusMessage = String(format: String(localized: "Preparing handoff to %@..."), target.displayName)
@@ -6521,13 +6552,8 @@ final class ViewStereoViewModel: ObservableObject {
                 statusMessage = String(localized: "Handoff failed: No active image.")
                 return
             }
-            var primaryRGB = swapped ? rRaw : lRaw
-            if negInverted {
-                StereoImageComposer.invertNegativeRGB(&primaryRGB)
-            }
             let w = activeWidth
             let h = activeHeight
-            let sendRGB = primaryRGB
             let maskForHandoff = self.activeCardMask
             let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
             let monoW = self.cachedDepthW
@@ -6535,37 +6561,39 @@ final class ViewStereoViewModel: ObservableObject {
 
             let cachedFlowForHandoff: CachedStereoRAFTFlow? = isDepthSynth
                 ? nil
-                : await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                : await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseAIModels)
             let flowToUse = cachedFlowForHandoff?.flow
             let flowDeltaTx = cachedFlowForHandoff.map { shiftX - $0.refWindowShiftX } ?? 0.0
 
             let result: Result<(id: String, directoryURL: URL), Error> = await Task.detached(priority: .userInitiated) {
+                defer {
+                    if releaseAIModels {
+                        StereoVintageRestorationEngine.releaseCachedModels()
+                    }
+                }
                 do {
-                    let resolvedDepth = StereoExportCoordinator.resolveFullResDepthForExportOrHandoff(
+                    let written = try StereoExportCoordinator.renderAndWriteStudioHandoffPackage(
                         physicalLeftRGB: lRaw,
                         physicalRightRGB: rRaw,
-                        guidePrimaryRGB: sendRGB,
                         width: w,
                         height: h,
+                        title: title,
+                        windowShiftX: shiftX,
                         isSwapped: swapped,
+                        isDepthSynthesized: isDepthSynth,
                         cardAlphaMask: maskForHandoff,
+                        restorationOptions: restOpts,
+                        detailOptions: detailOpts,
+                        colorOptions: colorOpts,
+                        removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
+                        isNegativeInverted: negInverted,
                         precomputedDepthValues: monoDepth,
                         precomputedDepthW: monoW,
                         precomputedDepthH: monoH,
                         raftFlow: flowToUse,
                         raftShiftDeltaX: flowDeltaTx,
-                        releaseRAFTAfterInference: releaseRAFT
-                    )
-                    let written = try StereoExportCoordinator.writeStudioHandoffPackage(
-                        primaryRGB: sendRGB,
-                        width: w,
-                        height: h,
-                        title: title,
-                        windowShiftX: shiftX,
-                        isDepthSynthesized: isDepthSynth,
-                        depthValues: resolvedDepth?.depthValues,
-                        zeroDisparityPlaneOverride: resolvedDepth?.zeroDisparityPlane,
-                        depthSourceLabel: resolvedDepth?.sourceLabel
+                        releaseRAFTAfterInference: releaseAIModels
                     )
                     return .success(written)
                 } catch {
