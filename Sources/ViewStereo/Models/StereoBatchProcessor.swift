@@ -508,7 +508,8 @@ enum StereoBatchProcessor {
                 baseRGB: lRGB, width: w, height: h,
                 disparityMap: depthRes.disparity, depthW: depthRes.width, depthH: depthRes.height,
                 targetDisparityPercent: config.virtualDepthBasePercent, depthGamma: config.depthGamma,
-                focusRatio: winSetup.focusRatio
+                focusRatio: winSetup.focusRatio,
+                highResCleanPlate: true
             )
             if config.verifyOnly {
                 return .aiConverted2D3D(
@@ -601,7 +602,8 @@ enum StereoBatchProcessor {
                 baseRGB: baseRGB, width: w, height: h,
                 disparityMap: dispMap, depthW: depthRes.width, depthH: depthRes.height,
                 targetDisparityPercent: config.virtualDepthBasePercent, depthGamma: config.depthGamma,
-                focusRatio: winSetup.focusRatio
+                focusRatio: winSetup.focusRatio,
+                highResCleanPlate: true
             )
             let savedOK = StereoExportCoordinator.saveBatchRGBPair(
                 left: fullL, right: fullR, width: w, height: h,

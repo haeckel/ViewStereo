@@ -3958,7 +3958,7 @@ final class ViewStereoViewModel: ObservableObject {
                 preserveArch: preserveArch
             )
 
-            // DIBR 対称ワーピングによるフル解像度ステレオペア合成
+            // DIBR 対称ワーピングによるフル解像度ステレオペア合成（ROI タイル高解像度 LaMa ＋ Color Unmixing 有効）
             let (fullL, fullR) = synth.synthesizeStereoPair(
                 baseRGB: sourceRGB,
                 width: srcW,
@@ -3968,7 +3968,8 @@ final class ViewStereoViewModel: ObservableObject {
                 depthH: depthRes.height,
                 targetDisparityPercent: targetDispPct,
                 depthGamma: gamma,
-                focusRatio: winSetup.focusRatio
+                focusRatio: winSetup.focusRatio,
+                highResCleanPlate: true
             )
             if releaseAfter {
                 synth.releaseCachedModels()
@@ -4088,7 +4089,8 @@ final class ViewStereoViewModel: ObservableObject {
                 depthH: depthRes.height,
                 targetDisparityPercent: targetDispPct,
                 depthGamma: gamma,
-                focusRatio: winSetup.focusRatio
+                focusRatio: winSetup.focusRatio,
+                highResCleanPlate: true
             )
             if releaseAfter {
                 synth.releaseCachedModels()
@@ -4297,7 +4299,8 @@ final class ViewStereoViewModel: ObservableObject {
                 depthH: depthH,
                 targetDisparityPercent: targetDispPct,
                 depthGamma: gamma,
-                focusRatio: winSetup.focusRatio
+                focusRatio: winSetup.focusRatio,
+                highResCleanPlate: true
             )
 
             let prevScale = min(1.0, Double(Self.previewMaxDimension) / Double(max(srcW, srcH)))
