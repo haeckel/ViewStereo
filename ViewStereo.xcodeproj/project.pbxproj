@@ -10,6 +10,11 @@
 		293DA0CB30CBA14F00323EEF /* ViewMasterReelProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 293DA0CA30CBA14F00323EEF /* ViewMasterReelProcessor.swift */; };
 		SW0100010000000000000001 /* ViewStereoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200010000000000000001 /* ViewStereoApp.swift */; };
 		SW0100020000000000000001 /* ViewStereoModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200020000000000000001 /* ViewStereoModels.swift */; };
+		SW0101010000000000000001 /* ViewStereoViewModel+RAFT.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */; };
+		SW0101020000000000000001 /* ViewStereoViewModel+Archival.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */; };
+		SW0101030000000000000001 /* ViewStereoViewModel+Export.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */; };
+		SW0101040000000000000001 /* ViewStereoViewModel+Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */; };
+		SW0101050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */; };
 		SW0100030000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200030000000000000001 /* ContentView.swift */; };
 		SW0100040000000000000001 /* help_ja.html in Resources */ = {isa = PBXBuildFile; fileRef = SW0200040000000000000001 /* help_ja.html */; };
 		SW0100050000000000000001 /* help_en.html in Resources */ = {isa = PBXBuildFile; fileRef = SW0200050000000000000001 /* help_en.html */; };
@@ -123,6 +128,11 @@
 		SW0200000000000000000001 /* ViewStereo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ViewStereo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		SW0200010000000000000001 /* ViewStereoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoApp.swift; sourceTree = "<group>"; };
 		SW0200020000000000000001 /* ViewStereoModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewStereoModels.swift; sourceTree = "<group>"; };
+		SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+RAFT.swift"; sourceTree = "<group>"; };
+		SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Archival.swift"; sourceTree = "<group>"; };
+		SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Export.swift"; sourceTree = "<group>"; };
+		SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Persistence.swift"; sourceTree = "<group>"; };
+		SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+BatchAndViewMaster.swift"; sourceTree = "<group>"; };
 		SW0200030000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		SW0200040000000000000001 /* help_ja.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = help_ja.html; sourceTree = "<group>"; };
 		SW0200050000000000000001 /* help_en.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = help_en.html; sourceTree = "<group>"; };
@@ -259,6 +269,11 @@
 			isa = PBXGroup;
 			children = (
 				SW0200020000000000000001 /* ViewStereoModels.swift */,
+				SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */,
+				SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */,
+				SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */,
+				SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */,
+				SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */,
 				SW0200660000000000000001 /* ViewStereoDomainTypes.swift */,
 				SW0200670000000000000001 /* ViewStereoSettings.swift */,
 				SW0200680000000000000001 /* StereoImageIO.swift */,
@@ -472,6 +487,11 @@
 				293DA0CB30CBA14F00323EEF /* ViewMasterReelProcessor.swift in Sources */,
 				SW0100010000000000000001 /* ViewStereoApp.swift in Sources */,
 				SW0100020000000000000001 /* ViewStereoModels.swift in Sources */,
+				SW0101010000000000000001 /* ViewStereoViewModel+RAFT.swift in Sources */,
+				SW0101020000000000000001 /* ViewStereoViewModel+Archival.swift in Sources */,
+				SW0101030000000000000001 /* ViewStereoViewModel+Export.swift in Sources */,
+				SW0101040000000000000001 /* ViewStereoViewModel+Persistence.swift in Sources */,
+				SW0101050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift in Sources */,
 				SW0100030000000000000001 /* ContentView.swift in Sources */,
 				SW0100090000000000000001 /* StereoCardSegmenter.swift in Sources */,
 				SW0100510000000000000001 /* StereoCardSegmenter+Heuristic.swift in Sources */,
