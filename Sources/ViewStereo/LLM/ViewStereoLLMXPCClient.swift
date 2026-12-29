@@ -1,8 +1,8 @@
 import Foundation
 import StereoStudioCore
 
-/// ホストアプリ（`MACOSX_DEPLOYMENT_TARGET = 14.0`）側から XPC 言語 AI ランタイムの利用可否を判定し、
-/// macOS 27.0+ のみ XPC クライアントを生成するファクトリ。
+/// ホストアプリ（`MACOSX_DEPLOYMENT_TARGET = 27.0`）側から XPC 言語 AI ランタイムの利用可否を判定し、
+/// XPC クライアントを生成するファクトリ。
 /// `ViewStereo` 本体は `CLiteRTLM` / `CoreAI.framework` に一切リンクせず、起動時の自動接続も行わない。
 public enum ViewStereoLLMRuntimeFactory {
     public static func currentAvailability(
@@ -10,12 +10,6 @@ public enum ViewStereoLLMRuntimeFactory {
         preferredAppFolder: String = "ViewStereo",
         overrideAppSupportBaseURL: URL? = nil
     ) -> StudioLLMRuntimeAvailability {
-        guard #available(macOS 27.0, *) else {
-            let v = ProcessInfo.processInfo.operatingSystemVersion
-            let current = "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
-            return .unsupportedOS(current: current, required: "macOS 27.0")
-        }
-
         guard model.isInstalled(
             preferredAppFolder: preferredAppFolder,
             overrideAppSupportBaseURL: overrideAppSupportBaseURL
@@ -26,18 +20,14 @@ public enum ViewStereoLLMRuntimeFactory {
         return .available
     }
 
-    /// macOS 27.0+ のみ XPC クライアントを返す（macOS 14〜26 では `nil`）。
+    /// XPC クライアントを返す。
     /// 生成時点では XPC プロセスを起動せず、最初の `warmUp` / `generate` で遅延接続する。
     public static func makeServingClient() -> (any StudioLLMServing)? {
-        guard #available(macOS 27.0, *) else {
-            return nil
-        }
-        return ViewStereoLLMXPCClient()
+        ViewStereoLLMXPCClient()
     }
 }
 
 /// `ViewStereoLLMService.xpc`（macOS 27.0+）と通信するホスト側 `StudioLLMServing` 実装。
-@available(macOS 27.0, *)
 public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NSXPCConnection? = nil
