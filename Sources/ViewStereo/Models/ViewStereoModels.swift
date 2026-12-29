@@ -4253,8 +4253,8 @@ final class ViewStereoViewModel: ObservableObject {
                 }
 
                 if preserveArch && prevCardMask == nil {
-                    let archParams = StereoCardSegmenter.shared.currentArchParams
-                    StereoCardSegmenter.applyArchMaskPair(&warpedPL, &warpedPR, width: prevCW, height: prevCH, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
+                    let keepArch = StereoCardSegmenter.resolveKeepArchMaskParameters(mountContext: mountCtx)
+                    StereoCardSegmenter.applyArchMaskPair(&warpedPL, &warpedPR, width: prevCW, height: prevCH, params: keepArch.archParams, extraInsetRatio: 0.008, cardLuma: keepArch.cardLuma)
                 }
 
                 var dispL = warpedPL
@@ -4981,8 +4981,8 @@ final class ViewStereoViewModel: ObservableObject {
                 }
             }
             if preserveArch && syncedMask == nil {
-                let archParams = StereoCardSegmenter.shared.currentArchParams
-                StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: archParams, extraInsetRatio: 0.008, cardLuma: StereoCardSegmenter.shared.currentCardLuma)
+                let keepArch = StereoCardSegmenter.resolveKeepArchMaskParameters(mountContext: mountCtxForWarp)
+                StereoCardSegmenter.applyArchMaskPair(&warpedL, &warpedR, width: cw, height: ch, params: keepArch.archParams, extraInsetRatio: 0.008, cardLuma: keepArch.cardLuma)
             }
             return (warpedL, warpedR, preColorL, preColorR, preBaselineL, preBaselineR, syncedMask, cw, ch, outFlow, outModel, outRefTx, appliedBaseScale)
         }.value

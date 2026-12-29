@@ -266,8 +266,7 @@ struct StereoRealistSlideAdapter: StereoPairExtractorAdapter {
         guard let decoded = context.decodedSingleRGB() else { return nil }
         let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
 
-        StereoCardSegmenter.shared.clearCurrentContext()
-        guard let baseCard = StereoCardSegmenter.shared.extractRealistSlidePair(
+        guard let segResult = StereoCardSegmenter.shared.extractRealistSlidePairWithContext(
             from: decoded.rgb,
             width: decoded.width,
             height: decoded.height,
@@ -276,8 +275,9 @@ struct StereoRealistSlideAdapter: StereoPairExtractorAdapter {
             return nil
         }
 
-        let segReport = StereoCardSegmenter.shared.latestGateReport
-        let rawMountCtx = StereoCardSegmenter.shared.currentMountContext
+        let baseCard = segResult.crop
+        let segReport = segResult.context.gateReport
+        let rawMountCtx = segResult.context.mountContext
         let finalized = StereoMediaIngestor.finalizeCardExtraction(
             baseCard: baseCard,
             rawMountContext: rawMountCtx,
@@ -316,36 +316,40 @@ struct StereoviewCardAdapter: StereoPairExtractorAdapter {
         guard let decoded = context.decodedSingleRGB() else { return nil }
         let extMode: StereoCardCropper.ExtractionMode = (cardMode == .keepArchBlack) ? .keepArchBlack : .cropInner
 
-        StereoCardSegmenter.shared.clearCurrentContext()
-        var extracted: StereoCardCropper.CropResult? = nil
+        let baseCard: StereoCardCropper.CropResult
+        let segReport: SegV3GateReport?
+        let rawMountCtx: StereoCardSegmenter.OriginalCardMountContext?
         if useCoreML,
-           let res = StereoCardSegmenter.shared.extractPhotoPair(
+           let res = StereoCardSegmenter.shared.extractPhotoPairWithContext(
                from: decoded.rgb,
                width: decoded.width,
                height: decoded.height,
                mode: extMode
            ) {
-            extracted = res
-        } else if let res = StereoCardSegmenter.shared.extractPhotoPairHeuristic(
+            baseCard = res.crop
+            segReport = res.context.gateReport
+            rawMountCtx = res.context.mountContext
+        } else if let res = StereoCardSegmenter.shared.extractPhotoPairHeuristicWithContext(
             from: decoded.rgb,
             width: decoded.width,
             height: decoded.height,
             mode: extMode
         ) {
-            extracted = res
+            baseCard = res.crop
+            segReport = res.context.gateReport
+            rawMountCtx = res.context.mountContext
+        } else if let fallback = StereoCardCropper.extractPhotoPair(
+            from: decoded.rgb,
+            width: decoded.width,
+            height: decoded.height,
+            mode: extMode
+        ) {
+            baseCard = fallback
+            segReport = nil
+            rawMountCtx = nil
         } else {
-            StereoCardSegmenter.shared.clearCurrentContext()
-            extracted = StereoCardCropper.extractPhotoPair(
-                from: decoded.rgb,
-                width: decoded.width,
-                height: decoded.height,
-                mode: extMode
-            )
+            return nil
         }
-        guard let baseCard = extracted else { return nil }
-
-        let segReport = StereoCardSegmenter.shared.latestGateReport
-        let rawMountCtx = StereoCardSegmenter.shared.currentMountContext
         let finalized = StereoMediaIngestor.finalizeCardExtraction(
             baseCard: baseCard,
             rawMountContext: rawMountCtx,

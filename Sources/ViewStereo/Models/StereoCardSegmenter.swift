@@ -50,6 +50,86 @@ final class StereoCardSegmenter: @unchecked Sendable {
         let unmaskedAlphaR: [UInt8]
         let unmaskedWidth: Int
         let unmaskedHeight: Int
+        /// 抽出時に推定された台紙輝度（Keep Arch パラメトリック再マスク時の残留台紙帯トリミングに使用）
+        let cardLuma: Double?
+
+        init(
+            cardRGB: [UInt8],
+            cardWidth: Int,
+            cardHeight: Int,
+            leftBox: (x0: Int, y0: Int, x1: Int, y1: Int),
+            rightBox: (x0: Int, y0: Int, x1: Int, y1: Int),
+            maskL: [Bool],
+            maskR: [Bool],
+            maskWidth: Int,
+            maskHeight: Int,
+            rawSegMaskL: [Bool],
+            rawSegMaskR: [Bool],
+            rawSegMaskWidth: Int,
+            rawSegMaskHeight: Int,
+            skewAngleRad: Double,
+            autoDeskewAngleRad: Double,
+            sampledCardRGB: (r: UInt8, g: UInt8, b: UInt8),
+            archParams: ArchShapeParams,
+            unmaskedLeftRGB: [UInt8],
+            unmaskedRightRGB: [UInt8],
+            unmaskedAlphaL: [UInt8],
+            unmaskedAlphaR: [UInt8],
+            unmaskedWidth: Int,
+            unmaskedHeight: Int,
+            cardLuma: Double? = nil
+        ) {
+            self.cardRGB = cardRGB
+            self.cardWidth = cardWidth
+            self.cardHeight = cardHeight
+            self.leftBox = leftBox
+            self.rightBox = rightBox
+            self.maskL = maskL
+            self.maskR = maskR
+            self.maskWidth = maskWidth
+            self.maskHeight = maskHeight
+            self.rawSegMaskL = rawSegMaskL
+            self.rawSegMaskR = rawSegMaskR
+            self.rawSegMaskWidth = rawSegMaskWidth
+            self.rawSegMaskHeight = rawSegMaskHeight
+            self.skewAngleRad = skewAngleRad
+            self.autoDeskewAngleRad = autoDeskewAngleRad
+            self.sampledCardRGB = sampledCardRGB
+            self.archParams = archParams
+            self.unmaskedLeftRGB = unmaskedLeftRGB
+            self.unmaskedRightRGB = unmaskedRightRGB
+            self.unmaskedAlphaL = unmaskedAlphaL
+            self.unmaskedAlphaR = unmaskedAlphaR
+            self.unmaskedWidth = unmaskedWidth
+            self.unmaskedHeight = unmaskedHeight
+            self.cardLuma = cardLuma
+        }
+    }
+
+    /// 1 回のカード抽出に紐づく不変な値型付帯コンテキスト（シングルトン共有状態への依存を排除）
+    struct SegmentationContext: Sendable {
+        let mountContext: OriginalCardMountContext?
+        let archParams: ArchShapeParams
+        let cardLuma: Double?
+        let fullCardAlphas: (left: [UInt8], right: [UInt8])?
+        let deskewResult: CardDeskewResult?
+        let gateReport: SegV3GateReport?
+    }
+
+    /// 抽出済み左右ペアと付帯コンテキストの原子的戻り値
+    struct SegmentationResult: Sendable {
+        let crop: StereoCardCropper.CropResult
+        let context: SegmentationContext
+    }
+
+    /// Keep Arch パラメトリック再マスク用のパラメータを値型コンテキストのみから解決する（シングルトン状態に一切依存しない）
+    static func resolveKeepArchMaskParameters(
+        mountContext: OriginalCardMountContext?
+    ) -> (archParams: ArchShapeParams, cardLuma: Double?) {
+        guard let ctx = mountContext else {
+            return (ArchShapeParams(), nil)
+        }
+        return (ctx.archParams, ctx.cardLuma)
     }
 
     var cachedModel: MLModel? = nil
@@ -67,49 +147,34 @@ final class StereoCardSegmenter: @unchecked Sendable {
     var latestFullCardAlphaR: [UInt8]? = nil
     var latestDeskewResult: CardDeskewResult? = nil
     var _latestGateReport: SegV3GateReport? = nil
+    /// 抽出パイプライン全体の原子的実行・スナップショット取得を直列化する外縁ロック（ロック順序は必ず extractionLock → lock）
+    let extractionLock = NSRecursiveLock()
     let lock = NSLock()
 
     private init() {}
 
-    /// 直近のカードで推定した台紙の輝度（平行化後の残留台紙帯トリミングに使用）
-    var currentCardLuma: Double? {
+    /// `extractionLock` 保持下で現在の内部状態を一貫した値型スナップショットとして取得する
+    func snapshotCurrentContextLocked() -> SegmentationContext {
         lock.lock()
         defer { lock.unlock() }
-        return latestCardLuma
+        let fullAlphas: (left: [UInt8], right: [UInt8])?
+        if let l = latestFullCardAlphaL, let r = latestFullCardAlphaR {
+            fullAlphas = (l, r)
+        } else {
+            fullAlphas = nil
+        }
+        return SegmentationContext(
+            mountContext: latestMountContext,
+            archParams: latestArchParams,
+            cardLuma: latestCardLuma,
+            fullCardAlphas: fullAlphas,
+            deskewResult: latestDeskewResult,
+            gateReport: _latestGateReport
+        )
     }
 
-    var currentArchParams: ArchShapeParams {
-        lock.lock()
-        defer { lock.unlock() }
-        return latestArchParams
-    }
-
-    var currentMountContext: OriginalCardMountContext? {
-        lock.lock()
-        defer { lock.unlock() }
-        return latestMountContext
-    }
-
-    var currentFullCardAlphas: (left: [UInt8], right: [UInt8])? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let l = latestFullCardAlphaL, let r = latestFullCardAlphaR else { return nil }
-        return (l, r)
-    }
-
-    var currentDeskewResult: CardDeskewResult? {
-        lock.lock()
-        defer { lock.unlock() }
-        return latestDeskewResult
-    }
-
-    var latestGateReport: SegV3GateReport? {
-        lock.lock()
-        defer { lock.unlock() }
-        return _latestGateReport
-    }
-
-    func clearCurrentContext() {
+    /// `extractionLock` 保持下で一時状態をすべて初期化する（早期リターン時の前カード残留防止）
+    func resetCurrentContextLocked() {
         lock.lock()
         latestArchParams = ArchShapeParams()
         latestCardLuma = nil
@@ -118,6 +183,89 @@ final class StereoCardSegmenter: @unchecked Sendable {
         latestFullCardAlphaR = nil
         latestDeskewResult = nil
         _latestGateReport = nil
+        lock.unlock()
+    }
+
+    /// テスト互換ブリッジ：直近のカードで推定した台紙の輝度
+    var currentCardLuma: Double? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        return latestCardLuma
+    }
+
+    /// テスト互換ブリッジ：直近のカードで推定したアーチ形状パラメータ
+    var currentArchParams: ArchShapeParams {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        return latestArchParams
+    }
+
+    /// テスト互換ブリッジ：直近のカードで生成したマウントコンテキスト
+    var currentMountContext: OriginalCardMountContext? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        return latestMountContext
+    }
+
+    /// テスト互換ブリッジ：直近のカードのフル解像度アルファマスク対
+    var currentFullCardAlphas: (left: [UInt8], right: [UInt8])? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let l = latestFullCardAlphaL, let r = latestFullCardAlphaR else { return nil }
+        return (l, r)
+    }
+
+    /// テスト互換ブリッジ：直近のカードのデスキュー解析結果
+    var currentDeskewResult: CardDeskewResult? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        return latestDeskewResult
+    }
+
+    /// テスト互換ブリッジ：直近の Seg v3 ゲート判定レポート
+    var latestGateReport: SegV3GateReport? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        return _latestGateReport
+    }
+
+    func clearCurrentContext() {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        resetCurrentContextLocked()
+    }
+
+    /// 回帰テスト用：シングルトン最新状態を原子的に上書きしてクロス汚染をシミュレートする
+    func overwriteLatestContextForTesting(
+        archParams: ArchShapeParams,
+        cardLuma: Double?,
+        mountContext: OriginalCardMountContext?,
+        fullCardAlphas: (left: [UInt8], right: [UInt8])? = nil,
+        deskewResult: CardDeskewResult? = nil,
+        gateReport: SegV3GateReport? = nil
+    ) {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        lock.lock()
+        latestArchParams = archParams
+        latestCardLuma = cardLuma
+        latestMountContext = mountContext
+        latestFullCardAlphaL = fullCardAlphas?.left
+        latestFullCardAlphaR = fullCardAlphas?.right
+        latestDeskewResult = deskewResult
+        _latestGateReport = gateReport
         lock.unlock()
     }
 
@@ -344,14 +492,49 @@ final class StereoCardSegmenter: @unchecked Sendable {
         return (cleaned, cleanedCG)
     }
 
-    /// Core ML でステレオカード画像をセグメンテーションし、左右写真ペアを切り出す
+    /// Core ML でステレオカード画像をセグメンテーションし、左右写真ペアと値型コンテキストを原子的に返す
+    func extractPhotoPairWithContext(
+        from inputRGB: [UInt8],
+        width inputImgW: Int,
+        height inputImgH: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> SegmentationResult? {
+        let outcome = extractPhotoPairOutcome(from: inputRGB, width: inputImgW, height: inputImgH, mode: mode)
+        guard let crop = outcome.crop else { return nil }
+        return SegmentationResult(crop: crop, context: outcome.context)
+    }
+
+    /// 抽出失敗時も含めゲートレポート等の値型コンテキストを原子的に返す評価・回帰向けエントリポイント
+    func extractPhotoPairOutcome(
+        from inputRGB: [UInt8],
+        width inputImgW: Int,
+        height inputImgH: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> (crop: StereoCardCropper.CropResult?, context: SegmentationContext) {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        resetCurrentContextLocked()
+        let crop = extractPhotoPairBody(from: inputRGB, width: inputImgW, height: inputImgH, mode: mode)
+        let snapshot = snapshotCurrentContextLocked()
+        return (crop, snapshot)
+    }
+
+    /// Core ML でステレオカード画像をセグメンテーションし、左右写真ペアを切り出す（後方互換ラッパー）
     func extractPhotoPair(
         from inputRGB: [UInt8],
         width inputImgW: Int,
         height inputImgH: Int,
         mode: StereoCardCropper.ExtractionMode
     ) -> StereoCardCropper.CropResult? {
-        clearCurrentContext()
+        extractPhotoPairWithContext(from: inputRGB, width: inputImgW, height: inputImgH, mode: mode)?.crop
+    }
+
+    private func extractPhotoPairBody(
+        from inputRGB: [UInt8],
+        width inputImgW: Int,
+        height inputImgH: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> StereoCardCropper.CropResult? {
         guard inputImgW >= 64, inputImgH >= 32, inputRGB.count >= inputImgW * inputImgH * 3,
               let model = loadModel(name: "StereoCardSeg", cache: &cachedModel),
               let rawCGImage = makeCGImage(from: inputRGB, width: inputImgW, height: inputImgH) else {
@@ -753,48 +936,52 @@ final class StereoCardSegmenter: @unchecked Sendable {
                     mh: H,
                     mountAnalysis: mountAnalysis,
                     mode: mode
-                ),
-                   let postCtx = currentMountContext,
-                   let postAlphas = currentFullCardAlphas {
-                    let prelimTuple: (r: Double, g: Double, b: Double) = (
-                        Double(postCtx.sampledCardRGB.r),
-                        Double(postCtx.sampledCardRGB.g),
-                        Double(postCtx.sampledCardRGB.b)
-                    )
-                    let tier3 = StereoCardSegV3Gate.evaluateTier3(
-                        raw: raw,
-                        refinedAlphaL: postAlphas.left,
-                        refinedAlphaR: postAlphas.right,
-                        cardRGB: postCtx.cardRGB,
-                        cardW: postCtx.cardWidth,
-                        cardH: postCtx.cardHeight,
-                        prelimCardRGB: prelimTuple,
-                        tier2: tier2
-                    )
-                    if tier3.passed {
-                        let finalDecision: SegV3GateDecision = (tier2.status == .softWarn) ? .softWarn : .pass
-                        let totMs = (CFAbsoluteTimeGetCurrent() - tPipelineStart) * 1000.0
-                        let rep = SegV3GateReport(
-                            modelVersion: "v3",
-                            decision: finalDecision,
-                            usedSAM2Fallback: false,
-                            usedSAM3Fallback: false,
-                            v3InferenceMs: v3InferMs,
-                            totalElapsedMs: totMs,
-                            tier1: tier1,
-                            tier2: tier2,
-                            tier3: tier3
+                ) {
+                    let postSnapshot = snapshotCurrentContextLocked()
+                    if let postCtx = postSnapshot.mountContext,
+                       let postAlphas = postSnapshot.fullCardAlphas {
+                        let prelimTuple: (r: Double, g: Double, b: Double) = (
+                            Double(postCtx.sampledCardRGB.r),
+                            Double(postCtx.sampledCardRGB.g),
+                            Double(postCtx.sampledCardRGB.b)
                         )
-                        lock.lock()
-                        _latestGateReport = rep
-                        lock.unlock()
-                        NSLog("[StereoCardSegV3] decision=%@ sam2=0 v3=%.2fms tot=%.1fms core=%.3f b75=%.1f%% ent=%.3f iou=(%.2f,%.2f) edge=(avg=%.2f,worst=%.2f[%@])",
-                              finalDecision.rawValue, v3InferMs, totMs,
-                              tier2.coreConfidence, tier2.boundaryLow75Ratio * 100.0, tier2.boundaryNormEntropy,
-                              tier3.postIoUL, tier3.postIoUR, tier3.overallEdgeSupport, tier3.worstEdgeSupport, tier3.worstEdgeName)
-                        return fastCrop
+                        let tier3 = StereoCardSegV3Gate.evaluateTier3(
+                            raw: raw,
+                            refinedAlphaL: postAlphas.left,
+                            refinedAlphaR: postAlphas.right,
+                            cardRGB: postCtx.cardRGB,
+                            cardW: postCtx.cardWidth,
+                            cardH: postCtx.cardHeight,
+                            prelimCardRGB: prelimTuple,
+                            tier2: tier2
+                        )
+                        if tier3.passed {
+                            let finalDecision: SegV3GateDecision = (tier2.status == .softWarn) ? .softWarn : .pass
+                            let totMs = (CFAbsoluteTimeGetCurrent() - tPipelineStart) * 1000.0
+                            let rep = SegV3GateReport(
+                                modelVersion: "v3",
+                                decision: finalDecision,
+                                usedSAM2Fallback: false,
+                                usedSAM3Fallback: false,
+                                v3InferenceMs: v3InferMs,
+                                totalElapsedMs: totMs,
+                                tier1: tier1,
+                                tier2: tier2,
+                                tier3: tier3
+                            )
+                            lock.lock()
+                            _latestGateReport = rep
+                            lock.unlock()
+                            NSLog("[StereoCardSegV3] decision=%@ sam2=0 v3=%.2fms tot=%.1fms core=%.3f b75=%.1f%% ent=%.3f iou=(%.2f,%.2f) edge=(avg=%.2f,worst=%.2f[%@])",
+                                  finalDecision.rawValue, v3InferMs, totMs,
+                                  tier2.coreConfidence, tier2.boundaryLow75Ratio * 100.0, tier2.boundaryNormEntropy,
+                                  tier3.postIoUL, tier3.postIoUR, tier3.overallEdgeSupport, tier3.worstEdgeSupport, tier3.worstEdgeName)
+                            return fastCrop
+                        } else {
+                            return runSAM2Fallback(tier3Metrics: tier3)
+                        }
                     } else {
-                        return runSAM2Fallback(tier3Metrics: tier3)
+                        return runSAM2Fallback(tier3Metrics: nil)
                     }
                 } else {
                     return runSAM2Fallback(tier3Metrics: nil)

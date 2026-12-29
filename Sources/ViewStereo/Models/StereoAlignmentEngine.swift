@@ -483,7 +483,7 @@ enum StereoAlignmentEngine {
         guard let renderer else {
             return .failure(.metalWarpFailed)
         }
-        let resolvedMountCtx = mountContext ?? StereoCardSegmenter.shared.currentMountContext
+        let resolvedMountCtx = mountContext
         let hasAlphaPair = preserveArch && (resolvedMountCtx != nil &&
             resolvedMountCtx!.unmaskedWidth == w &&
             resolvedMountCtx!.unmaskedHeight == h &&
@@ -813,15 +813,15 @@ enum StereoAlignmentEngine {
 
         // 8.5 Keep Arch 時は左右交差マスクが存在する場合、黒塗りは表示・書き出し側へ委譲し、ここでは境界色パディング済み画像を維持する（黒フリンジ防止）
         if preserveArch && warpedCardMask == nil {
-            let archParams = StereoCardSegmenter.shared.currentArchParams
+            let keepArch = StereoCardSegmenter.resolveKeepArchMaskParameters(mountContext: mountContext)
             StereoCardSegmenter.applyArchMaskPair(
                 &warpedL,
                 &warpedR,
                 width: cw,
                 height: ch,
-                params: archParams,
+                params: keepArch.archParams,
                 extraInsetRatio: 0.008,
-                cardLuma: StereoCardSegmenter.shared.currentCardLuma
+                cardLuma: keepArch.cardLuma
             )
         }
 

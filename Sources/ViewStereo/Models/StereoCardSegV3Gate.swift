@@ -965,9 +965,10 @@ enum StereoCardSegV3Benchmark {
                     return
                 }
                 let t0 = CFAbsoluteTimeGetCurrent()
-                let crop = StereoCardSegmenter.shared.extractPhotoPair(from: rgb, width: w, height: h, mode: .keepArchBlack)
+                let outcome = StereoCardSegmenter.shared.extractPhotoPairOutcome(from: rgb, width: w, height: h, mode: .keepArchBlack)
                 let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-                let report = StereoCardSegmenter.shared.latestGateReport
+                let crop = outcome.crop
+                let report = outcome.context.gateReport
 
                 var postMIoU: Double? = nil
                 var postBg: Double? = nil
@@ -978,8 +979,8 @@ enum StereoCardSegV3Benchmark {
                 if crop != nil,
                    let maskURL = item.maskURL,
                    let (gtLabels, gtW, gtH) = loadGrayscaleClassMask(url: maskURL),
-                   let mountCtx = StereoCardSegmenter.shared.currentMountContext,
-                   let fullAlphas = StereoCardSegmenter.shared.currentFullCardAlphas {
+                   let mountCtx = outcome.context.mountContext,
+                   let fullAlphas = outcome.context.fullCardAlphas {
                     let scores = evaluateOutputVsGT(
                         alphaL: fullAlphas.left,
                         alphaR: fullAlphas.right,
@@ -990,7 +991,7 @@ enum StereoCardSegV3Benchmark {
                         gtH: gtH,
                         evalW: 512,
                         evalH: 256,
-                        deskew: StereoCardSegmenter.shared.currentDeskewResult
+                        deskew: outcome.context.deskewResult
                     )
                     postMIoU = scores.miou * 100.0
                     postBg = scores.bgIoU * 100.0

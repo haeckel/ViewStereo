@@ -187,15 +187,15 @@ enum StereoCardBatchDatasetBuilder {
 
                 // 4. Step 1 自動抽出実行（Core ML + SAM 2.1 -> フォールバックでヒューリスティック）
                 var usedHeuristic = false
-                var cropRes = StereoCardSegmenter.shared.extractPhotoPair(from: rgb, width: w, height: h, mode: .keepArchBlack)
-                if cropRes == nil {
+                var segRes = StereoCardSegmenter.shared.extractPhotoPairWithContext(from: rgb, width: w, height: h, mode: .keepArchBlack)
+                if segRes == nil {
                     usedHeuristic = true
-                    cropRes = StereoCardSegmenter.shared.extractPhotoPairHeuristic(from: rgb, width: w, height: h, mode: .keepArchBlack)
+                    segRes = StereoCardSegmenter.shared.extractPhotoPairHeuristicWithContext(from: rgb, width: w, height: h, mode: .keepArchBlack)
                 }
 
-                guard cropRes != nil,
-                      let mountCtx = StereoCardSegmenter.shared.currentMountContext,
-                      let fullAlphas = StereoCardSegmenter.shared.currentFullCardAlphas else {
+                guard let segRes,
+                      let mountCtx = segRes.context.mountContext,
+                      let fullAlphas = segRes.context.fullCardAlphas else {
                     failedCount += 1
                     rows.append(ReviewRow(
                         filename: filename, stem: stem, status: "extract_failed",

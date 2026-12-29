@@ -540,9 +540,33 @@ enum StereoRealistSlideDetector {
 }
 
 extension StereoCardSegmenter {
-    /// Stereo Realist ポジスライドを検出した場合、完全矩形（上アーチ 0%・下角丸 0%）として左右ペアを切り出し、
-    /// ワークベンチ互換の `OriginalCardMountContext` を設定して返す。
+    /// Stereo Realist ポジスライドを検出した場合、完全矩形（上アーチ 0%・下角丸 0%）として左右ペアと値型コンテキストを原子的に返す。
+    func extractRealistSlidePairWithContext(
+        from inputRGB: [UInt8],
+        width: Int,
+        height: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> SegmentationResult? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        resetCurrentContextLocked()
+        guard let crop = extractRealistSlidePairBody(from: inputRGB, width: width, height: height, mode: mode) else {
+            return nil
+        }
+        return SegmentationResult(crop: crop, context: snapshotCurrentContextLocked())
+    }
+
+    /// Stereo Realist ポジスライドを検出した場合、完全矩形（上アーチ 0%・下角丸 0%）として左右ペアを切り出す（後方互換ラッパー）。
     func extractRealistSlidePair(
+        from inputRGB: [UInt8],
+        width: Int,
+        height: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> StereoCardCropper.CropResult? {
+        extractRealistSlidePairWithContext(from: inputRGB, width: width, height: height, mode: mode)?.crop
+    }
+
+    private func extractRealistSlidePairBody(
         from inputRGB: [UInt8],
         width: Int,
         height: Int,
@@ -660,7 +684,8 @@ extension StereoCardSegmenter {
             unmaskedAlphaL: fullOpaqueAlpha,
             unmaskedAlphaR: fullOpaqueAlpha,
             unmaskedWidth: cw,
-            unmaskedHeight: ch
+            unmaskedHeight: ch,
+            cardLuma: cardLuma
         )
 
         lock.lock()

@@ -1122,13 +1122,17 @@ extension StereoCardSegmenter {
             unmaskedAlphaL: finalUnmaskedAlphaL,
             unmaskedAlphaR: finalUnmaskedAlphaR,
             unmaskedWidth: cw,
-            unmaskedHeight: ch
+            unmaskedHeight: ch,
+            cardLuma: mountContext.cardLuma
         )
 
+        extractionLock.lock()
         lock.lock()
         latestArchParams = smoothed.archParams
+        latestCardLuma = updatedContext.cardLuma
         latestMountContext = updatedContext
         lock.unlock()
+        extractionLock.unlock()
 
         let preservedArch = (mode == .keepArchBlack)
         let cropLeft: [UInt8]
@@ -1384,7 +1388,8 @@ extension StereoCardSegmenter {
             unmaskedAlphaL: baseContext.unmaskedAlphaL,
             unmaskedAlphaR: baseContext.unmaskedAlphaR,
             unmaskedWidth: baseContext.unmaskedWidth,
-            unmaskedHeight: baseContext.unmaskedHeight
+            unmaskedHeight: baseContext.unmaskedHeight,
+            cardLuma: baseContext.cardLuma
         )
 
         guard let finalized = finalizeInteractiveMasks(
@@ -1444,7 +1449,8 @@ extension StereoCardSegmenter {
             unmaskedAlphaL: finCtx.unmaskedAlphaL,
             unmaskedAlphaR: finCtx.unmaskedAlphaR,
             unmaskedWidth: finCtx.unmaskedWidth,
-            unmaskedHeight: finCtx.unmaskedHeight
+            unmaskedHeight: finCtx.unmaskedHeight,
+            cardLuma: finCtx.cardLuma ?? baseContext.cardLuma
         )
 
         return (

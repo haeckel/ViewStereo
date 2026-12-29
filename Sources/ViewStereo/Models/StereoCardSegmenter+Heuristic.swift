@@ -8,14 +8,38 @@ import StereoStudioCore
 import Vision
 
 extension StereoCardSegmenter {
-    /// Core ML を使わず 3段階数理解析 (Stage 0/1/2) と同一の高精度境界精密化パイプラインでステレオカードを切り出す
+    /// Core ML を使わず 3段階数理解析 (Stage 0/1/2) と同一の高精度境界精密化パイプラインで切り出し、値型コンテキストを原子的に返す
+    func extractPhotoPairHeuristicWithContext(
+        from inputRGB: [UInt8],
+        width inputImgW: Int,
+        height inputImgH: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> SegmentationResult? {
+        extractionLock.lock()
+        defer { extractionLock.unlock() }
+        resetCurrentContextLocked()
+        guard let crop = extractPhotoPairHeuristicBody(from: inputRGB, width: inputImgW, height: inputImgH, mode: mode) else {
+            return nil
+        }
+        return SegmentationResult(crop: crop, context: snapshotCurrentContextLocked())
+    }
+
+    /// Core ML を使わず 3段階数理解析 (Stage 0/1/2) と同一の高精度境界精密化パイプラインでステレオカードを切り出す（後方互換ラッパー）
     func extractPhotoPairHeuristic(
         from inputRGB: [UInt8],
         width inputImgW: Int,
         height inputImgH: Int,
         mode: StereoCardCropper.ExtractionMode
     ) -> StereoCardCropper.CropResult? {
-        clearCurrentContext()
+        extractPhotoPairHeuristicWithContext(from: inputRGB, width: inputImgW, height: inputImgH, mode: mode)?.crop
+    }
+
+    private func extractPhotoPairHeuristicBody(
+        from inputRGB: [UInt8],
+        width inputImgW: Int,
+        height inputImgH: Int,
+        mode: StereoCardCropper.ExtractionMode
+    ) -> StereoCardCropper.CropResult? {
         guard inputImgW >= 64, inputImgH >= 32, inputRGB.count >= inputImgW * inputImgH * 3,
               let rawCGImage = makeCGImage(from: inputRGB, width: inputImgW, height: inputImgH) else {
             return nil
@@ -1112,7 +1136,8 @@ extension StereoCardSegmenter {
                 unmaskedAlphaL: finalUnmaskedAlphaL,
                 unmaskedAlphaR: finalUnmaskedAlphaR,
                 unmaskedWidth: cw,
-                unmaskedHeight: ch
+                unmaskedHeight: ch,
+                cardLuma: cardLuma
             )
             lock.lock()
             latestArchParams = archParams

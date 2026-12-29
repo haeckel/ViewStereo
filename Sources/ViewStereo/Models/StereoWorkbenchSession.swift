@@ -542,7 +542,8 @@ final class StereoWorkbenchSession: ObservableObject {
                 unmaskedAlphaL: baseCtx.unmaskedAlphaL,
                 unmaskedAlphaR: baseCtx.unmaskedAlphaR,
                 unmaskedWidth: baseCtx.unmaskedWidth,
-                unmaskedHeight: baseCtx.unmaskedHeight
+                unmaskedHeight: baseCtx.unmaskedHeight,
+                cardLuma: baseCtx.cardLuma
             )
         } else {
             dewarpedMountContext = nil
@@ -1243,7 +1244,8 @@ final class StereoWorkbenchSession: ObservableObject {
                     unmaskedAlphaL: baseCtx.unmaskedAlphaL,
                     unmaskedAlphaR: baseCtx.unmaskedAlphaR,
                     unmaskedWidth: baseCtx.unmaskedWidth,
-                    unmaskedHeight: baseCtx.unmaskedHeight
+                    unmaskedHeight: baseCtx.unmaskedHeight,
+                    cardLuma: baseCtx.cardLuma
                 )
             }
         }
@@ -1419,7 +1421,8 @@ final class StereoWorkbenchSession: ObservableObject {
             unmaskedAlphaL: base.unmaskedAlphaL,
             unmaskedAlphaR: base.unmaskedAlphaR,
             unmaskedWidth: base.unmaskedWidth,
-            unmaskedHeight: base.unmaskedHeight
+            unmaskedHeight: base.unmaskedHeight,
+            cardLuma: base.cardLuma
         )
     }
 
