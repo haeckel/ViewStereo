@@ -6628,12 +6628,21 @@ final class ViewStereoViewModel: ObservableObject {
                     }
                     let w = activeWidth, h = activeHeight
                     let maskForSep = self.activeCardMask
+                    let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
+                    let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+                    let needsRAFT = !crossEyeOpts.isIdentity && !isDepthSynth
+                    let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
+                        ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                        : self.cachedRAFTFlow
+                    let flowToUse = cachedFlowForExport?.flow
+                    let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
                     let ok = await Task.detached(priority: .userInitiated) {
                         StereoExportCoordinator.renderAndSaveSeparateLR(
-                            left: swapped ? rRaw : lRaw,
-                            right: swapped ? lRaw : rRaw,
+                            left: lRaw,
+                            right: rRaw,
                             width: w, height: h,
                             style: style, imageFormat: imgFormat,
+                            isSwapped: swapped,
                             cardConfig: cardCfg,
                             cardAlphaMask: maskForSep,
                             restorationOptions: restOpts,
@@ -6643,6 +6652,8 @@ final class ViewStereoViewModel: ObservableObject {
                             crossEyeOptions: crossEyeOpts,
                             isNegativeInverted: negInverted,
                             archivalMetadata: exportArchivalMeta,
+                            raftFlow: flowToUse,
+                            raftShiftDeltaX: flowDeltaTx,
                             outL: outL, outR: outR
                         )
                     }.value
@@ -6824,44 +6835,49 @@ final class ViewStereoViewModel: ObservableObject {
                 return
             }
             let w = activeWidth, h = activeHeight
+            let maskForSave = self.activeCardMask
+            let resolvedMountCtx = self.currentMountContext ?? mountCtx
+            let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
+            let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+            let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
+            let needsDepth = (layout == .depthMap16 || layout == .rgbd)
+            let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
+            let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
+                ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                : self.cachedRAFTFlow
+            let flowToUse = cachedFlowForExport?.flow
+            let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
             let ok: Bool
             if layout == .separateLR {
                 let outL = baseDir.appendingPathComponent("\(base)_L.\(ext)")
                 let outR = baseDir.appendingPathComponent("\(base)_R.\(ext)")
                 ok = await Task.detached(priority: .userInitiated) {
                     StereoExportCoordinator.renderAndSaveSeparateLR(
-                        left: swapped ? rRaw : lRaw,
-                        right: swapped ? lRaw : rRaw,
+                        left: lRaw,
+                        right: rRaw,
                         width: w, height: h,
                         style: style, imageFormat: imgFormat,
+                        isSwapped: swapped,
                         cardConfig: cardCfg,
+                        cardAlphaMask: maskForSave,
                         restorationOptions: restOpts,
                         detailOptions: detailOpts,
                         colorOptions: colorOpts,
                         removeRedStamp: removeStamp,
+                        crossEyeOptions: crossEyeOpts,
                         isNegativeInverted: negInverted,
                         archivalMetadata: exportArchivalMeta,
+                        raftFlow: flowToUse,
+                        raftShiftDeltaX: flowDeltaTx,
                         outL: outL, outR: outR
                     )
                 }.value
             } else {
                 let spec = StereoExportCoordinator.singleFileSpec(layout: layout, imageFormat: imgFormat)
                 let outURL = baseDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")
-                let maskForSave = self.activeCardMask
-                let resolvedMountCtx = self.currentMountContext ?? mountCtx
-                let isDepthSynth = self.stereoReconstructionMode.isDepthSynthesized
                 let monoDepth = isDepthSynth ? self.cachedDisparityMap : nil
                 let monoW = self.cachedDepthW
                 let monoH = self.cachedDepthH
-                let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
-                let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
-                let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-                let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
-                let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
-                    ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
-                    : self.cachedRAFTFlow
-                let flowToUse = cachedFlowForExport?.flow
-                let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
                 ok = await Task.detached(priority: .userInitiated) {
                     StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,

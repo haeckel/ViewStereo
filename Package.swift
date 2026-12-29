@@ -25,6 +25,9 @@ let package = Package(
                 "StereoCore"
             ],
             path: "Sources/ViewStereo",
+            exclude: [
+                "Resources/HeroBackground.jpg"
+            ],
             resources: [
                 .process("Resources/Assets.xcassets"),
                 .process("Resources/WelcomeIcon.png"),

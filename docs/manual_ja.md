@@ -205,11 +205,13 @@ ViewStereo は `StereoCore` エンジンにより、左右画像を対称的に�
 7. `Polarized` (`⌘7`): 偏光 3D モニター向けラインインターレース
 8. `2D` (`⌘8`): 左目用の基準画像を単眼表示
 
-### 11種類の書き出しレイアウト（`⌘E`）
+### 13種類の書き出しレイアウト（`⌘E`）
 上記8種類に加え、以下の専門フォーマットを出力できます：
 - **Separate L/R**: 左右の画像を独立した2ファイル（`_L` / `_R`）として保存
 - **Spatial Photo (HEIC)**: Apple Vision Pro の「写真」アプリでそのまま立体視できる **MV-HEVC 空間写真** を生成
 - **MPO (3D Camera)**: 3D デジタルカメラ・3D フレーム標準の Multi-Picture Object 形式で保存
+- **Depth Map (16-bit PNG)**: RAFT 密視差＋Guided Filter による ColorSync 歪みゼロの 16-bit グレースケール深度マップを保存
+- **RGB+D (16-bit SBS PNG)**: 左にカラー・右に 16-bit 深度を結合した 16-bit Side-by-Side RGB+D PNG を保存（DepthStereo / SplatStereo 連携対応）
 
 ※ 右下のドキュメントアイコンボタンから、ホモグラフィ行列や視差・シフト量などの **調整レポート（`.txt`）** も保存できます。
 

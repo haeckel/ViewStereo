@@ -73,7 +73,7 @@ When `StereoCardMode` is `.cropInner` or `.keepArchBlack`:
 
 ### Stage 7: Display & Export
 - **8 Real-Time Display Modes**: `StereoView`, `SBS`, `LR/RL`, `Dubois`, `Color Anaglyph`, `Gray Anaglyph`, `Polarized`, `2D`.
-- **11 Export Layouts**: All 8 display layouts (JPEG/PNG) plus `Separate L/R`, `Spatial Photo (HEIC / MV-HEVC)` via `StereoStudioCore.SpatialPhotoExporter`, and `MPO (3D Camera)`.
+- **13 Export Layouts**: All 8 display layouts (JPEG/PNG) plus `Separate L/R`, `Spatial Photo (HEIC / MV-HEVC)` via `StereoStudioCore.SpatialPhotoExporter`, `MPO (3D Camera)`, `Depth Map (16-bit PNG)`, and `RGB+D (16-bit SBS PNG)`.
 - **Batch Engine**: Asynchronous folder processing with `Auto (L/R Pairs + SBS)`, `SBS Images Only`, and `Consecutive L/R Pairs` modes, plus per-item `.txt` adjustment reports.
 - **Scope Boundary**: Dedicated 2D-to-3D photo/video conversion and MV-HEVC Spatial Video generation were spun off to companion app **2DtoStereo** in v0.4.0; ViewStereo focuses exclusively on real-stereo restoration (retaining Single-Eye AI Depth salvage for unilaterally damaged stereo pairs).
 

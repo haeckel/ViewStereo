@@ -126,7 +126,6 @@
 "RESTORATION STATUS" = "RESTORATION STATUS";
 "Re-Align" = "Re-Align";
 "Output Size" = "Output Size";
-"Window" = "Window";
 "STEREO WINDOW" = "STEREO WINDOW";
 "BASIC RECIPE" = "BASIC RECIPE";
 "STEREO CARD DETECTION" = "STEREO CARD DETECTION";
@@ -157,7 +156,6 @@
 "SBS (LR / Parallel)" = "SBS (LR / Parallel)";
 "SBS (RL / Cross-eye)" = "SBS (RL / Cross-eye)";
 "Separate L/R" = "Separate L/R";
-"Anaglyph" = "Anaglyph";
 
 /* Trilogy Stereo Modes */
 "STEREO MODE" = "STEREO MODE";
@@ -210,7 +208,6 @@
 "Toggle Basic Recipe Panel" = "Toggle Basic Recipe Panel";
 "Toggle Batch Processing Panel" = "Toggle Batch Processing Panel";
 "StereoView" = "StereoView";
-"Card" = "Card";
 "Stereoview Card" = "Stereoview Card";
 "STEREOVIEW CARD MOUNT" = "STEREOVIEW CARD MOUNT";
 "Mount Style" = "Mount Style";
@@ -352,7 +349,6 @@
 "Single-eye 3D conversion complete." = "Single-eye 3D conversion complete.";
 "3D Conversion Done (%@) | Disp: %.1f%% | %.0f ms" = "3D Conversion Done (%@) | Disp: %.1f%% | %.0f ms";
 "Restored to original stereo pair." = "Restored to original stereo pair.";
-"⚠️ Mismatched (Invalid Stereo)" = "⚠️ Mismatched (Invalid Stereo)";
 
 /* AI Depth Model Manager Settings */
 "General" = "General";
@@ -549,9 +545,7 @@
 "Apply 1890s Hand-Tinted Preset" = "Apply 1890s Hand-Tinted Preset";
 "Reset Vintage Restoration" = "Reset Vintage Restoration";
 "Reset Colorization" = "Reset Colorization";
-"Save Adjustment Report (.txt)" = "Save Adjustment Report (.txt)";
 "AI 19th-Century Stereoview Restoration & Spatial Rendering" = "AI 19th-Century Stereoview Restoration & Spatial Rendering";
-"Open Workspace Folder" = "Open Workspace Folder";
 "Stereo Restore / 2D to 3D" = "Stereo Restore / 2D to 3D";
 "AI Spatial Alignment" = "AI Spatial Alignment";
 "7-DoF Rectification & Tone" = "7-DoF Rectification & Tone";
@@ -576,7 +570,6 @@
 "- Mount" = "- Mount";
 "⌥+Click: Invert" = "⌥+Click: Invert";
 "Overlay Mask" = "Overlay Mask";
-"White Cutout" = "White Cutout";
 "Keep Box Anchor (Auto-Expand)" = "Keep Box Anchor (Auto-Expand)";
 "Opacity" = "Opacity";
 "Undo" = "Undo";

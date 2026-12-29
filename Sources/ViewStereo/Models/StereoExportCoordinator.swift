@@ -385,13 +385,15 @@ enum StereoExportCoordinator {
             let outR = try await SpatialDeliveryService.makeTemporaryDeliveryURL(filename: "\(baseName)_R", ext: ext)
             let ok = await Task.detached(priority: .userInitiated) {
                 renderAndSaveSeparateLR(
-                    left: isSwapped ? right : left,
-                    right: isSwapped ? left : right,
+                    left: left,
+                    right: right,
                     width: width,
                     height: height,
                     style: style,
                     imageFormat: imageFormat,
+                    isSwapped: isSwapped,
                     cardConfig: cardConfig,
+                    cardAlphaMask: cardAlphaMask,
                     restorationOptions: restorationOptions,
                     detailOptions: detailOptions,
                     colorOptions: colorOptions,
@@ -399,6 +401,8 @@ enum StereoExportCoordinator {
                     crossEyeOptions: crossEyeOptions,
                     isNegativeInverted: isNegativeInverted,
                     archivalMetadata: archivalMetadata,
+                    raftFlow: raftFlow,
+                    raftShiftDeltaX: raftShiftDeltaX,
                     outL: outL,
                     outR: outR
                 )
@@ -458,25 +462,24 @@ enum StereoExportCoordinator {
 
     // MARK: - Full-Resolution Render & Save Pipelines
 
-    static func renderAndSaveSeparateLR(
+    /// 物理 L/R（スワップ前）空間での前処理・ヴィンテージ復元・Cross-Eye 相互補完を単一経路へ統一する。
+    /// `isSwapped` に基づく左右入れ替えは、本処理完了後（最終出力直前の 1 箇所のみ）で適用する。
+    static func preparePhysicalStereoBuffersForExport(
         left: [UInt8],
         right: [UInt8],
         width: Int,
         height: Int,
-        style: StereoFrameStyle,
-        imageFormat: StereoExportImageFormat,
-        cardConfig: StereoCardMountConfig? = nil,
-        cardAlphaMask: [UInt8]? = nil,
-        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
-        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
-        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
-        removeRedStamp: Bool = false,
-        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
-        isNegativeInverted: Bool = false,
-        archivalMetadata: VersoArchivalMetadata? = nil,
-        outL: URL,
-        outR: URL
-    ) -> Bool {
+        isSwapped: Bool,
+        isNegativeInverted: Bool,
+        restorationOptions: VintageRestorationOptions,
+        detailOptions: StereoDetailRestorationOptions,
+        colorOptions: StereoColorizationOptions,
+        removeRedStamp: Bool,
+        crossEyeOptions: StereoCrossEyePatchOptions,
+        cardAlphaMask: [UInt8]?,
+        raftFlow: StudioRAFTFlowResult?,
+        raftShiftDeltaX: Double
+    ) -> (left: [UInt8], right: [UInt8]) {
         var l = left
         var r = right
         if isNegativeInverted {
@@ -494,18 +497,64 @@ enum StereoExportCoordinator {
                 colorOptions: colorOptions,
                 removeRedStamp: removeRedStamp,
                 crossEyeOptions: crossEyeOptions,
+                crossEyeFlow: raftFlow,
+                crossEyeIsSwapped: isSwapped,
+                crossEyeShiftDeltaX: raftShiftDeltaX,
                 crossEyeCardMask: cardAlphaMask
             )
             l = restored.left
             r = restored.right
         }
+        return (l, r)
+    }
+
+    static func renderAndSaveSeparateLR(
+        left: [UInt8],
+        right: [UInt8],
+        width: Int,
+        height: Int,
+        style: StereoFrameStyle,
+        imageFormat: StereoExportImageFormat,
+        isSwapped: Bool = false,
+        cardConfig: StereoCardMountConfig? = nil,
+        cardAlphaMask: [UInt8]? = nil,
+        restorationOptions: VintageRestorationOptions = VintageRestorationOptions(),
+        detailOptions: StereoDetailRestorationOptions = StereoDetailRestorationOptions(),
+        colorOptions: StereoColorizationOptions = StereoColorizationOptions(),
+        removeRedStamp: Bool = false,
+        crossEyeOptions: StereoCrossEyePatchOptions = StereoCrossEyePatchOptions(),
+        isNegativeInverted: Bool = false,
+        archivalMetadata: VersoArchivalMetadata? = nil,
+        raftFlow: StudioRAFTFlowResult? = nil,
+        raftShiftDeltaX: Double = 0.0,
+        outL: URL,
+        outR: URL
+    ) -> Bool {
+        var (l, r) = preparePhysicalStereoBuffersForExport(
+            left: left,
+            right: right,
+            width: width,
+            height: height,
+            isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
+            restorationOptions: restorationOptions,
+            detailOptions: detailOptions,
+            colorOptions: colorOptions,
+            removeRedStamp: removeRedStamp,
+            crossEyeOptions: crossEyeOptions,
+            cardAlphaMask: cardAlphaMask,
+            raftFlow: raftFlow,
+            raftShiftDeltaX: raftShiftDeltaX
+        )
         if let mask = cardAlphaMask, mask.count >= width * height {
             StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
             StereoCardSegmenter.applyAlphaMaskBlack(&r, alpha: mask, width: width, height: height)
         }
         StereoImageComposer.applyFrameStyleIfNeeded(left: &l, right: &r, width: width, height: height, style: style)
         let trimmed = StereoImageComposer.trimToTightBoundingBox(left: l, right: r, width: width, height: height)
-        let tl = trimmed.left, tr = trimmed.right, tw = trimmed.width, th = trimmed.height
+        let tl = isSwapped ? trimmed.right : trimmed.left
+        let tr = isSwapped ? trimmed.left : trimmed.right
+        let tw = trimmed.width, th = trimmed.height
         switch imageFormat {
         case .jpeg:
             return StereoImageIO.saveRGB(tl, width: tw, height: th, to: outL, type: .jpeg, cardConfig: cardConfig, archivalMetadata: archivalMetadata)
@@ -548,31 +597,22 @@ enum StereoExportCoordinator {
     ) -> Bool {
         // 深度・RGB+D 書き出し時は物理 L/R 座標系と cardAlphaMask を保ったまま生成（フレーム枠の黒塗りで深度が汚染されるのを防ぐ）
         if layout == .depthMap16 || layout == .rgbd {
-            var dispL = left
-            var dispR = right
-            if isNegativeInverted {
-                StereoImageComposer.invertNegativeRGB(&dispL)
-                StereoImageComposer.invertNegativeRGB(&dispR)
-            }
-            if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp || !crossEyeOptions.isIdentity {
-                let restored = StereoVintageRestorationEngine.applyVintagePipeline(
-                    left: dispL,
-                    right: dispR,
-                    width: width,
-                    height: height,
-                    toneOptions: restorationOptions,
-                    detailOptions: detailOptions,
-                    colorOptions: colorOptions,
-                    removeRedStamp: removeRedStamp,
-                    crossEyeOptions: crossEyeOptions,
-                    crossEyeFlow: raftFlow,
-                    crossEyeIsSwapped: isSwapped,
-                    crossEyeShiftDeltaX: raftShiftDeltaX,
-                    crossEyeCardMask: cardAlphaMask
-                )
-                dispL = restored.left
-                dispR = restored.right
-            }
+            let (dispL, dispR) = preparePhysicalStereoBuffersForExport(
+                left: left,
+                right: right,
+                width: width,
+                height: height,
+                isSwapped: isSwapped,
+                isNegativeInverted: isNegativeInverted,
+                restorationOptions: restorationOptions,
+                detailOptions: detailOptions,
+                colorOptions: colorOptions,
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                cardAlphaMask: cardAlphaMask,
+                raftFlow: raftFlow,
+                raftShiftDeltaX: raftShiftDeltaX
+            )
             let guidePrimaryRGB = isSwapped ? dispR : dispL
             guard let resolved = resolveFullResDepthForExportOrHandoff(
                 physicalLeftRGB: left,
@@ -618,31 +658,22 @@ enum StereoExportCoordinator {
             }
         }
 
-        var l = left
-        var r = right
-        if isNegativeInverted {
-            StereoImageComposer.invertNegativeRGB(&l)
-            StereoImageComposer.invertNegativeRGB(&r)
-        }
-        if !restorationOptions.isIdentity || !detailOptions.isIdentity || !colorOptions.isIdentity || removeRedStamp || !crossEyeOptions.isIdentity {
-            let restored = StereoVintageRestorationEngine.applyVintagePipeline(
-                left: l,
-                right: r,
-                width: width,
-                height: height,
-                toneOptions: restorationOptions,
-                detailOptions: detailOptions,
-                colorOptions: colorOptions,
-                removeRedStamp: removeRedStamp,
-                crossEyeOptions: crossEyeOptions,
-                crossEyeFlow: raftFlow,
-                crossEyeIsSwapped: isSwapped,
-                crossEyeShiftDeltaX: raftShiftDeltaX,
-                crossEyeCardMask: cardAlphaMask
-            )
-            l = restored.left
-            r = restored.right
-        }
+        var (l, r) = preparePhysicalStereoBuffersForExport(
+            left: left,
+            right: right,
+            width: width,
+            height: height,
+            isSwapped: isSwapped,
+            isNegativeInverted: isNegativeInverted,
+            restorationOptions: restorationOptions,
+            detailOptions: detailOptions,
+            colorOptions: colorOptions,
+            removeRedStamp: removeRedStamp,
+            crossEyeOptions: crossEyeOptions,
+            cardAlphaMask: cardAlphaMask,
+            raftFlow: raftFlow,
+            raftShiftDeltaX: raftShiftDeltaX
+        )
         if layout != .stereoviewCard {
             if let mask = cardAlphaMask, mask.count >= width * height {
                 StereoCardSegmenter.applyAlphaMaskBlack(&l, alpha: mask, width: width, height: height)
@@ -833,53 +864,43 @@ enum StereoExportCoordinator {
         alignmentOutput out: StereoAlignmentEngine.Output? = nil,
         precomputedDepthValues: [Float]? = nil,
         precomputedDepthW: Int = 0,
-        precomputedDepthH: Int = 0
+        precomputedDepthH: Int = 0,
+        raftFlowOverride: StudioRAFTFlowResult? = nil,
+        cardAlphaMaskOverride: [UInt8]? = nil
     ) -> Bool {
         let ext = imageFormat.fileExtension
-        var preL = left
-        var preR = right
-        if isNegativeInverted {
-            StereoImageComposer.invertNegativeRGB(&preL)
-            StereoImageComposer.invertNegativeRGB(&preR)
-        }
-        let restored = (restorationOptions.isIdentity && detailOptions.isIdentity && colorOptions.isIdentity && !removeRedStamp && crossEyeOptions.isIdentity)
-            ? (left: preL, right: preR)
-            : StereoVintageRestorationEngine.applyVintagePipeline(
-                left: preL,
-                right: preR,
-                width: w,
-                height: h,
-                toneOptions: restorationOptions,
-                detailOptions: detailOptions,
-                colorOptions: colorOptions,
-                removeRedStamp: removeRedStamp,
-                crossEyeOptions: crossEyeOptions,
-                crossEyeIsSwapped: isSwapped,
-                crossEyeCardMask: nil
-            )
-        let wL = restored.left
-        let wR = restored.right
+        let resolvedFlow = raftFlowOverride ?? out?.raftFlowForColor
+        let resolvedCardMask = cardAlphaMaskOverride ?? out?.warpedCardMask
         let ok: Bool
 
         if layout == .separateLR {
             ok = renderAndSaveSeparateLR(
-                left: isSwapped ? wR : wL,
-                right: isSwapped ? wL : wR,
+                left: left,
+                right: right,
                 width: w,
                 height: h,
                 style: frameStyle,
                 imageFormat: imageFormat,
+                isSwapped: isSwapped,
                 cardConfig: cardConfig,
-                cardAlphaMask: out?.warpedCardMask,
+                cardAlphaMask: resolvedCardMask,
+                restorationOptions: restorationOptions,
+                detailOptions: detailOptions,
+                colorOptions: colorOptions,
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                isNegativeInverted: isNegativeInverted,
                 archivalMetadata: archivalMetadata,
+                raftFlow: resolvedFlow,
+                raftShiftDeltaX: 0.0,
                 outL: outDir.appendingPathComponent("\(base)_L.\(ext)"),
                 outR: outDir.appendingPathComponent("\(base)_R.\(ext)")
             )
         } else {
             let spec = singleFileSpec(layout: layout, imageFormat: imageFormat)
             ok = renderAndSaveSingleFile(
-                left: wL,
-                right: wR,
+                left: left,
+                right: right,
                 width: w,
                 height: h,
                 style: frameStyle,
@@ -888,12 +909,18 @@ enum StereoExportCoordinator {
                 isSwapped: isSwapped,
                 cardConfig: cardConfig,
                 mountContext: (layout == .stereoviewCard) ? mountContext : nil,
-                cardAlphaMask: out?.warpedCardMask,
+                cardAlphaMask: resolvedCardMask,
+                restorationOptions: restorationOptions,
+                detailOptions: detailOptions,
+                colorOptions: colorOptions,
+                removeRedStamp: removeRedStamp,
+                crossEyeOptions: crossEyeOptions,
+                isNegativeInverted: isNegativeInverted,
                 archivalMetadata: archivalMetadata,
                 precomputedDepthValues: precomputedDepthValues,
                 precomputedDepthW: precomputedDepthW,
                 precomputedDepthH: precomputedDepthH,
-                raftFlow: out?.raftFlowForColor,
+                raftFlow: resolvedFlow,
                 raftShiftDeltaX: 0.0,
                 releaseRAFTAfterInference: false,
                 to: outDir.appendingPathComponent("\(base)\(spec.suffix).\(spec.fileExtension)")

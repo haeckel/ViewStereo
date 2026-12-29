@@ -137,7 +137,6 @@
 "RESTORATION STATUS" = "復元ステータス";
 "Re-Align" = "再調整";
 "Output Size" = "出力サイズ";
-"Window" = "立体窓";
 "STEREO WINDOW" = "ステレオウィンドウ微調整";
 "BASIC RECIPE" = "基本設定（自動処理レシピ）";
 "STEREO CARD DETECTION" = "ステレオカード検出";
@@ -168,7 +167,6 @@
 "SBS (LR / Parallel)" = "SBS (LR / 平行法)";
 "SBS (RL / Cross-eye)" = "SBS (RL / 交差法)";
 "Separate L/R" = "左右個別 (2ファイル)";
-"Anaglyph" = "アナグリフ";
 
 /* Trilogy Stereo Modes */
 "STEREO MODE" = "立体視方式";
@@ -221,7 +219,6 @@
 "Toggle Basic Recipe Panel" = "基本設定（自動処理レシピ）を開閉";
 "Toggle Batch Processing Panel" = "複数一括処理（バッチ）を開閉";
 "StereoView" = "StereoView";
-"Card" = "カード";
 "Stereoview Card" = "ステレオカード (台紙付)";
 "STEREOVIEW CARD MOUNT" = "ステレオカード台紙設定";
 "Mount Style" = "台紙スタイル (年代・仕様)";
@@ -363,7 +360,6 @@
 "Single-eye 3D conversion complete." = "片側画像からの 3D 変換が完了しました。";
 "3D Conversion Done (%@) | Disp: %.1f%% | %.0f ms" = "3D変換完了 (%@) | 視差: %.1f%% | %.0f ms";
 "Restored to original stereo pair." = "オリジナルの左右ステレオペアに復元しました。";
-"⚠️ Mismatched (Invalid Stereo)" = "⚠️ 貼り間違い (ステレオ不成立)";
 
 /* AI Depth Model Manager Settings */
 "General" = "全般";
@@ -560,9 +556,7 @@
 "Apply 1890s Hand-Tinted Preset" = "1890年代 明治手彩色風プリセットを適用";
 "Reset Vintage Restoration" = "退色・階調復元設定をリセット";
 "Reset Colorization" = "カラー化設定をリセット";
-"Save Adjustment Report (.txt)" = "調整レポート (.txt) を保存";
 "AI 19th-Century Stereoview Restoration & Spatial Rendering" = "AIによる19世紀ステレオ写真復元・空間レンダリング";
-"Open Workspace Folder" = "作業フォルダを開く";
 "Stereo Restore / 2D to 3D" = "Stereo復元 / 2D→3D";
 "AI Spatial Alignment" = "AI 空間・自動整準";
 "7-DoF Rectification & Tone" = "7自由度整準・退色階調復元";
@@ -587,7 +581,6 @@
 "- Mount" = "- 台紙・外側";
 "⌥+Click: Invert" = "⌥+クリックで反転";
 "Overlay Mask" = "半透明マスク";
-"White Cutout" = "純白切り抜き";
 "Keep Box Anchor (Auto-Expand)" = "Boxアンカー維持（正点で自動拡張）";
 "Opacity" = "透過度";
 "Undo" = "1手戻す";
