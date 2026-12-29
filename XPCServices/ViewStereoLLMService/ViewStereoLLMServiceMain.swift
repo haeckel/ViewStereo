@@ -2,16 +2,29 @@ import CLiteRTLM
 import Foundation
 
 /// `CLiteRTLM_mac.xcframework`（v0.21.0、arm64 thin）を直接ラップする macOS 27.0+ 専用 XPC Service。
-/// - テキスト専用（`vision=nil, audio=nil`）、Apple Core AI (`.npu`)、MTP ON、Thinking OFF
+/// - 既定はテキスト専用（`vision=nil, audio=nil`）、オンデマンド時のみ `vision="gpu"`（Metal 3 / MLDrift, 280 tokens 固定）
+/// - 同一 XPC プロセス内でのモード切替（`engine_delete` → 再生成）は GPU 領域 ~681 MB 残留を防ぐため禁止
 /// - `cache_dir` に `":memory"` / `":nocache"` を渡すことを厳格に拒否（Issue #5219 回避）
-/// - `ViewStereo` 本体と完全にプロセス隔離されており、`shutdown` / `invalidate()` で Unified Memory を 0 MB へリセットする
+/// - `shutdown` 時は即座に新規接続・新規リクエストを拒否し、reply 配送直後に無条件即時 `exit(0)` で 0 MB へリセットする
 final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
+    private static let fixedGemma4VisionTokens: Int32 = 280
+
     private let engineQueue = DispatchQueue(label: "jp.p-media.ViewStereo.LLMService.engine")
     private let activeConvLock = NSLock()
     private var activeConversation: OpaquePointer? = nil
+    private let shutdownStateLock = NSLock()
+    private var shuttingDown: Bool = false
 
     private var engine: OpaquePointer? = nil
     private var loadedSignature: String = ""
+    private var loadedVisionBackend: String = ""
+
+    var onShutdownRequested: (() -> Void)? = nil
+    var onShutdownCompleted: (() -> Void)? = nil
+
+    private func isShuttingDown() -> Bool {
+        shutdownStateLock.withLock { shuttingDown }
+    }
 
     private func lastError(_ fallback: String, status: LiteRtLmStatusCode) -> String {
         if let cStr = litert_lm_get_last_error_message() {
@@ -38,48 +51,96 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
         modelPath: String,
         cacheDir: String,
         maxNumTokens: Int,
-        withReply reply: @escaping (Bool, Double, String) -> Void
+        visionBackend: String,
+        maxVisionTokens: Int,
+        withReply reply: @escaping (Bool, Double, Int32, String) -> Void
     ) {
+        let pid = getpid()
+        guard !isShuttingDown() else {
+            reply(false, 0.0, pid, "SHUTTING_DOWN: Service is terminating; reconnect for a new process.")
+            return
+        }
+
+        let normalizedVision = visionBackend.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalizedVision.isEmpty || normalizedVision == "gpu" else {
+            reply(false, 0.0, pid, "UNSUPPORTED_VISION_BACKEND: Only empty (text_only) or 'gpu' is supported, got '\(visionBackend)'.")
+            return
+        }
+
+        if normalizedVision == "gpu" {
+            // 現行モデル＋v0.21.0 の制約により 280 固定（140 はプリプロセッサ不整合、560 はモデル未内蔵）
+            if maxVisionTokens != 0 && maxVisionTokens != Int(Self.fixedGemma4VisionTokens) {
+                reply(false, 0.0, pid, "INVALID_VISION_TOKEN_BUDGET: Gemma 4 CoreAI requires fixed 280 vision tokens (got \(maxVisionTokens)).")
+                return
+            }
+        }
+
         engineQueue.async {
+            guard !self.isShuttingDown() else {
+                reply(false, 0.0, pid, "SHUTTING_DOWN: Service is terminating.")
+                return
+            }
+
             guard self.isValidCacheDir(cacheDir) else {
-                reply(false, 0.0, "Invalid cacheDir (':memory' or relative path forbidden): \(cacheDir)")
+                reply(false, 0.0, pid, "Invalid cacheDir (':memory' or relative path forbidden): \(cacheDir)")
                 return
             }
 
             let effectiveMaxTokens = maxNumTokens > 0 ? maxNumTokens : 32_768
-            let sig = "\(modelPath)|\(cacheDir)|\(effectiveMaxTokens)"
+            let effectiveVisionTokens = normalizedVision == "gpu" ? Int(Self.fixedGemma4VisionTokens) : 0
+            let sig = "\(modelPath)|\(cacheDir)|\(effectiveMaxTokens)|\(normalizedVision)|\(effectiveVisionTokens)"
             if self.engine != nil && self.loadedSignature == sig {
-                reply(true, 0.0, "reused")
+                reply(true, 0.0, pid, "reused (pid=\(pid))")
                 return
             }
 
-            if let existing = self.engine {
-                litert_lm_engine_delete(existing)
-                self.engine = nil
-                self.loadedSignature = ""
+            // 同一プロセス内でのモード切替（engine_delete → 再生成）は GPU 領域 ~681 MB 残留を防ぐため厳禁
+            if self.engine != nil {
+                reply(
+                    false,
+                    0.0,
+                    pid,
+                    "MODE_SWITCH_REQUIRES_NEW_PROCESS: Loaded vision='\(self.loadedVisionBackend)' cannot switch in-process to '\(normalizedVision)'."
+                )
+                return
             }
 
             let t0 = CFAbsoluteTimeGetCurrent()
             _ = litert_lm_set_min_log_level(kLiteRtLmLogSeverityWarning)
 
             var settings: OpaquePointer? = nil
-            // テキスト専用（vision=nil, audio=nil）で不要な XNNPACK キャッシュ生成と起動遅延を回避
-            var st = litert_lm_engine_settings_create(modelPath, "npu", nil, nil, &settings)
+            let visionArg: String? = normalizedVision.isEmpty ? nil : normalizedVision
+            var st: LiteRtLmStatusCode
+            if let visionArg {
+                st = visionArg.withCString { vPtr in
+                    litert_lm_engine_settings_create(modelPath, "npu", vPtr, nil, &settings)
+                }
+            } else {
+                st = litert_lm_engine_settings_create(modelPath, "npu", nil, nil, &settings)
+            }
             guard st == kLiteRtLmStatusOk, let settings else {
-                reply(false, CFAbsoluteTimeGetCurrent() - t0, self.lastError("engine_settings_create failed", status: st))
+                reply(false, CFAbsoluteTimeGetCurrent() - t0, pid, self.lastError("engine_settings_create failed", status: st))
                 return
             }
             defer { litert_lm_engine_settings_delete(settings) }
 
             st = litert_lm_engine_settings_set_max_num_tokens(settings, Int32(effectiveMaxTokens))
             if st != kLiteRtLmStatusOk {
-                reply(false, CFAbsoluteTimeGetCurrent() - t0, self.lastError("set_max_num_tokens failed", status: st))
+                reply(false, CFAbsoluteTimeGetCurrent() - t0, pid, self.lastError("set_max_num_tokens failed", status: st))
                 return
+            }
+
+            if normalizedVision == "gpu" {
+                st = litert_lm_engine_settings_set_max_vision_tokens_per_image(settings, Self.fixedGemma4VisionTokens)
+                if st != kLiteRtLmStatusOk {
+                    reply(false, CFAbsoluteTimeGetCurrent() - t0, pid, self.lastError("set_max_vision_tokens_per_image failed", status: st))
+                    return
+                }
             }
 
             st = litert_lm_engine_settings_set_cache_dir(settings, cacheDir)
             if st != kLiteRtLmStatusOk {
-                reply(false, CFAbsoluteTimeGetCurrent() - t0, self.lastError("set_cache_dir failed", status: st))
+                reply(false, CFAbsoluteTimeGetCurrent() - t0, pid, self.lastError("set_cache_dir failed", status: st))
                 return
             }
 
@@ -94,13 +155,14 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
             st = litert_lm_engine_create(settings, &newEngine)
             let elapsed = CFAbsoluteTimeGetCurrent() - t0
             guard st == kLiteRtLmStatusOk, let newEngine else {
-                reply(false, elapsed, self.lastError("engine_create failed", status: st))
+                reply(false, elapsed, pid, self.lastError("engine_create failed", status: st))
                 return
             }
 
             self.engine = newEngine
             self.loadedSignature = sig
-            reply(true, elapsed, "ok (pid=\(getpid()))")
+            self.loadedVisionBackend = normalizedVision
+            reply(true, elapsed, pid, "ok (pid=\(pid), vision=\(normalizedVision.isEmpty ? "nil" : normalizedVision))")
         }
     }
 
@@ -121,6 +183,11 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
                 reply(data)
             }
 
+            guard !self.isShuttingDown() else {
+                replyError("SHUTTING_DOWN: Service is terminating.")
+                return
+            }
+
             guard let engine = self.engine else {
                 replyError("Engine is not initialized. Call warmUp first.")
                 return
@@ -129,6 +196,23 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
             guard let req = try? JSONDecoder().decode(ViewStereoLLMXPCRequestPayload.self, from: requestJSONData) else {
                 replyError("Invalid request JSON payload.")
                 return
+            }
+
+            let trimmedImagePath = req.imagePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasImage = !trimmedImagePath.isEmpty
+            if hasImage {
+                guard self.loadedVisionBackend == "gpu" else {
+                    replyError("MODE_SWITCH_REQUIRES_NEW_PROCESS: Image request received while engine is in text_only mode.")
+                    return
+                }
+                if let reqTokens = req.maxVisionTokens, reqTokens != Int(Self.fixedGemma4VisionTokens) {
+                    replyError("INVALID_VISION_TOKEN_BUDGET: Gemma 4 CoreAI requires 280 vision tokens (got \(reqTokens)).")
+                    return
+                }
+                guard FileManager.default.isReadableFile(atPath: trimmedImagePath) else {
+                    replyError("Image file is not readable at path: \(trimmedImagePath)")
+                    return
+                }
             }
 
             let t0 = CFAbsoluteTimeGetCurrent()
@@ -231,9 +315,14 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
                 }
             }
 
+            var contentItems: [[String: Any]] = []
+            if hasImage {
+                contentItems.append(["type": "image", "path": trimmedImagePath])
+            }
+            contentItems.append(["type": "text", "text": req.userPrompt])
             let msgObj: [String: Any] = [
                 "role": "user",
-                "content": [["type": "text", "text": req.userPrompt]]
+                "content": contentItems
             ]
             guard let msgData = try? JSONSerialization.data(withJSONObject: msgObj),
                   let msgStr = String(data: msgData, encoding: .utf8) else {
@@ -293,68 +382,72 @@ final class ViewStereoLLMServiceImpl: NSObject, ViewStereoLLMXPCProtocol {
     }
 
     func shutdown(withReply reply: @escaping (Bool) -> Void) {
+        shutdownStateLock.withLock { shuttingDown = true }
+        // 新規接続を即座に拒否し、0.15s / 0.25s 待機窓への新接続吸い込みレースを遮断する
+        onShutdownRequested?()
         engineQueue.async {
             if let existing = self.engine {
                 litert_lm_engine_delete(existing)
                 self.engine = nil
                 self.loadedSignature = ""
+                self.loadedVisionBackend = ""
             }
             reply(true)
-            // XPC reply ブロックがクライアントへ完全に配送されてからプロセスを終了する
+            // XPC reply 配送直後に activeConnectionCount を待たず無条件即時 exit(0) する
             self.onShutdownCompleted?()
         }
     }
-
-    var onShutdownCompleted: (() -> Void)? = nil
 }
 
 final class ViewStereoLLMServiceDelegate: NSObject, NSXPCListenerDelegate {
     private let service = ViewStereoLLMServiceImpl()
     private let connectionLock = NSLock()
     private var activeConnectionCount: Int = 0
-    private var connectionGeneration: UInt64 = 0
+    private var isShuttingDown: Bool = false
 
     override init() {
         super.init()
-        service.onShutdownCompleted = { [weak self] in
-            guard let self else { return }
-            let genAtShutdown = self.connectionLock.withLock { self.connectionGeneration }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                guard let self else { return }
-                let shouldExit = self.connectionLock.withLock {
-                    self.connectionGeneration == genAtShutdown && self.activeConnectionCount == 0
-                }
-                if shouldExit {
-                    exit(0)
-                }
+        service.onShutdownRequested = { [weak self] in
+            self?.connectionLock.withLock {
+                self?.isShuttingDown = true
+            }
+        }
+        service.onShutdownCompleted = {
+            // reply フラッシュ後に無条件でプロセス終了（GPU 681 MB 残留を確実に 0 MB 化）
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.04) {
+                exit(0)
             }
         }
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
+        let accepted = connectionLock.withLock { () -> Bool in
+            if isShuttingDown {
+                return false
+            }
+            activeConnectionCount += 1
+            return true
+        }
+        guard accepted else {
+            return false
+        }
+
         newConnection.exportedInterface = NSXPCInterface(with: ViewStereoLLMXPCProtocol.self)
         newConnection.exportedObject = service
-        connectionLock.withLock {
-            activeConnectionCount += 1
-            connectionGeneration &+= 1
-        }
         newConnection.invalidationHandler = { [weak self] in
             guard let self else { return }
-            let (remaining, genAtInvalidate) = self.connectionLock.withLock { () -> (Int, UInt64) in
+            let shouldExit = self.connectionLock.withLock { () -> Bool in
                 self.activeConnectionCount = max(0, self.activeConnectionCount - 1)
-                return (self.activeConnectionCount, self.connectionGeneration)
+                if self.activeConnectionCount == 0 {
+                    self.isShuttingDown = true
+                    return true
+                }
+                return false
             }
-            if remaining == 0 {
-                // クライアント側 invalidate() / terminateImmediatelySync() 配送完了後に終了し、
-                // Unified Memory（neural / IOSurface / phys_footprint）を 0 MB へ完全リセットする。
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    guard let self else { return }
-                    let stillIdle = self.connectionLock.withLock {
-                        self.activeConnectionCount == 0 && self.connectionGeneration == genAtInvalidate
-                    }
-                    if stillIdle {
-                        exit(0)
-                    }
+            if shouldExit {
+                // クライアント側 invalidate() / terminateImmediatelySync() 受信後は新規接続を拒否して即終了
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.03) {
+                    exit(0)
                 }
             }
         }

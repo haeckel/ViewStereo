@@ -719,6 +719,53 @@ enum StereoCardVersoAnalyzer {
         return true
     }
 
+    /// VLM（Gemma 4 Vision GPU）へ投入する直前の正立化済み一時画像（JPEG）を生成する純粋ヘルパー。
+    /// - EXIF Orientation を確実にピクセルへ焼き込み、必要に応じて `knownRotationDeg` または
+    ///   4 方向 Vision OCR プローブで正立回転を適用する（90° 横倒し時の VLM 反復崩壊を防止）。
+    /// - 呼び出し元は推論完了後に返却された一時 `fileURL` を削除すること。
+    static func prepareUprightImageForVLM(
+        from sourceURL: URL,
+        knownRotationDeg: Int? = nil,
+        autoDetectOrientation: Bool = true,
+        maxPixelSize: Int = 1600,
+        outputDirectory: URL? = nil
+    ) throws -> (fileURL: URL, appliedRotationDeg: Int) {
+        guard let orientedImage = loadOrientedCGImage(from: sourceURL, maxPixelSize: maxPixelSize) else {
+            throw StereoCardVersoAnalyzerError.unreadableImage(sourceURL)
+        }
+
+        let appliedDeg: Int
+        if let known = knownRotationDeg {
+            appliedDeg = normalizedRotationDegrees(known)
+        } else if autoDetectOrientation {
+            let probeImage = downsampleCGImage(orientedImage, maxPixelSize: probeMaxDimension) ?? orientedImage
+            appliedDeg = detectBestClockwiseRotationDegrees(probeImage: probeImage)
+        } else {
+            appliedDeg = 0
+        }
+
+        guard let uprightImage = rotateCGImageClockwise(orientedImage, degrees: appliedDeg) else {
+            throw StereoCardVersoAnalyzerError.imageProcessingFailed
+        }
+
+        let dir = outputDirectory ?? FileManager.default.temporaryDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let outURL = dir.appendingPathComponent("viewstereo_vlm_upright_\(UUID().uuidString).jpg", isDirectory: false)
+        guard let dest = CGImageDestinationCreateWithURL(outURL as CFURL, "public.jpeg" as CFString, 1, nil) else {
+            throw StereoCardVersoAnalyzerError.imageProcessingFailed
+        }
+        let props: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 0.92,
+            kCGImagePropertyOrientation: 1
+        ]
+        CGImageDestinationAddImage(dest, uprightImage, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            try? FileManager.default.removeItem(at: outURL)
+            throw StereoCardVersoAnalyzerError.imageProcessingFailed
+        }
+        return (outURL, appliedDeg)
+    }
+
     // MARK: - Image Loading, Downsampling & Clockwise Rotation Helpers
 
     private static func loadOrientedCGImage(from url: URL, maxPixelSize: Int) -> CGImage? {

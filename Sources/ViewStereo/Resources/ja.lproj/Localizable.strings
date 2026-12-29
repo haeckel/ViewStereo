@@ -920,3 +920,20 @@
 "Clear Strokes" = "全消去";
 "Apply Cross-Eye Brush" = "手動ブラシを適用";
 "Manual brush strokes: %d" = "手動ブラシ: %d 本";
+
+/* Step 2: Gemma 4 Vision GPU & Apple FoundationModels Fallback */
+"Apple Foundation" = "Apple Foundation";
+"llm_foundation_models_running_banner" = "Apple Foundation Models（OS 標準）で解析中…";
+"llm_foundation_models_fallback_active_notice" = "Gemma 4 未導入のため、OS 標準の Apple Foundation Models（追加 0 MB）で構造化抽出を実行します。";
+"llm_foundation_models_guardrail_fallback_notice" = "Apple Foundation Models の安全ガード／文字数制限によりルールベース抽出へ切り替えました。";
+"llm_vision_gpu_running_banner" = "Gemma 4 Vision (GPU) で画像解析中…";
+"llm_vision_no_target_image_warning" = "VLM 解析対象の画像が読み込まれていません。";
+"llm_vision_diplomatic_button" = "手書き・難読 VLM 翻刻";
+"llm_vision_diplomatic_help" = "Gemma 4 Vision (GPU) を使い、旧綴り・旧字を現代化せず原本通りに翻刻します（スタンプは別欄抽出）。";
+"llm_vision_diplomatic_section_title" = "Diplomatic 原本翻刻 (VLM)";
+"llm_vision_diplomatic_completed_status" = "VLM による Diplomatic 原本翻刻を保存しました。";
+"llm_vision_stamp_label" = "スタンプ／印鑑";
+"llm_vision_visual_tags_button" = "無銘カード視覚解説";
+"llm_vision_visual_tags_help" = "文字のない正面写真から Gemma 4 Vision (GPU) で英日解説・IPTC タグ候補・推定年代/地域を生成します。";
+"llm_vision_visual_section_title" = "視覚解説・IPTC タグ候補 (VLM)";
+"llm_vision_visual_tags_completed_status" = "VLM による視覚解説・タグ候補を保存しました。";

@@ -12,6 +12,8 @@ public struct ViewStereoLLMXPCRequestPayload: Codable, Sendable {
     public let maxOutputTokens: Int
     public let temperature: Float
     public let topK: Int
+    public let imagePath: String?
+    public let maxVisionTokens: Int?
 
     public init(
         systemPrompt: String,
@@ -19,7 +21,9 @@ public struct ViewStereoLLMXPCRequestPayload: Codable, Sendable {
         jsonSchema: String?,
         maxOutputTokens: Int,
         temperature: Float,
-        topK: Int
+        topK: Int,
+        imagePath: String? = nil,
+        maxVisionTokens: Int? = nil
     ) {
         self.systemPrompt = systemPrompt
         self.userPrompt = userPrompt
@@ -27,6 +31,8 @@ public struct ViewStereoLLMXPCRequestPayload: Codable, Sendable {
         self.maxOutputTokens = maxOutputTokens
         self.temperature = temperature
         self.topK = topK
+        self.imagePath = imagePath
+        self.maxVisionTokens = maxVisionTokens
     }
 }
 
@@ -59,11 +65,17 @@ public struct ViewStereoLLMXPCResponsePayload: Codable, Sendable {
 public protocol ViewStereoLLMXPCProtocol {
     func ping(withReply reply: @escaping (String, Int32) -> Void)
 
+    /// エンジンを初期化する。
+    /// - `visionBackend`: 空文字は `text_only`（`vision=nil`）、`"gpu"` は Metal 3 / MLDrift Vision モード。
+    /// - `maxVisionTokens`: `0` は未指定、`"gpu"` 時は `280` 固定（それ以外は拒否）。
+    /// - reply: `(ok, elapsedSeconds, servicePID, message)`
     func warmUp(
         modelPath: String,
         cacheDir: String,
         maxNumTokens: Int,
-        withReply reply: @escaping (Bool, Double, String) -> Void
+        visionBackend: String,
+        maxVisionTokens: Int,
+        withReply reply: @escaping (Bool, Double, Int32, String) -> Void
     )
 
     func generate(

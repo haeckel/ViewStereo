@@ -4244,6 +4244,7 @@ private struct ArchivalOCRLLMSection: View {
 
     @State private var showEvidenceNotes: Bool = false
     @State private var showVersoOCRText: Bool = false
+    @State private var showDiplomaticVLMText: Bool = false
 
     private var ocrInput: ArchivalOCRInput {
         vm.currentArchivalOCRInput()
@@ -4254,6 +4255,7 @@ private struct ArchivalOCRLLMSection: View {
             && (!ocrInput.isEmpty || vm.activeVersoURL != nil)
             && !vm.isRunningArchivalLLM
             && !vm.isRunningArchivalTranslation
+            && !vm.isRunningVisionVLM
             && !vm.isAnalyzingVersoOCR
     }
 
@@ -4266,6 +4268,8 @@ private struct ArchivalOCRLLMSection: View {
         case StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue,
              StudioArchivalExtractionResult.StrategyUsed.constrainedRetry.rawValue:
             return (String(localized: "AI Auto"), .brightAmber)
+        case StudioArchivalExtractionResult.StrategyUsed.foundationModelsPrimary.rawValue:
+            return (String(localized: "Apple Foundation"), .cyan)
         case StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue:
             return (String(localized: "Rule-Based"), .secondary)
         case StudioArchivalExtractionResult.StrategyUsed.rawOCRPreservedOnFailure.rawValue:
@@ -4369,23 +4373,120 @@ private struct ArchivalOCRLLMSection: View {
                 }
             }
 
-            if !llmService.isOSSupported || !llmService.isModelInstalled {
+            if !llmService.isModelInstalled {
                 HStack(spacing: 6) {
-                    Text(llmService.isOSSupported
-                         ? String(localized: "llm_rule_based_fallback_model_missing")
-                         : String(localized: "llm_macos27_required_notice"))
+                    Text(llmService.isFoundationModelsAvailable
+                         ? String(localized: "llm_foundation_models_fallback_active_notice")
+                         : String(localized: "llm_rule_based_fallback_model_missing"))
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    if llmService.isOSSupported {
-                        Button(String(localized: "llm_install_in_settings_button")) {
-                            onOpenAIModelsSettings()
+                    Button(String(localized: "llm_install_in_settings_button")) {
+                        onOpenAIModelsSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 10, weight: .semibold))
+                }
+            }
+
+            // オンデマンド Gemma 4 Vision GPU 導線（手書き・難読 Diplomatic 翻刻 ＆ 無銘カード視覚解説・タグ）
+            if llmService.isVisionGPUAvailable && vm.hasLoadedImages {
+                let vlmBusy = vm.isRunningVisionVLM || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation || vm.isAnalyzingVersoOCR
+                HStack(spacing: 6) {
+                    Button {
+                        vm.runDiplomaticVisionOCR()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if vm.isRunningVisionVLM {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "text.magnifyingglass")
+                            }
+                            Text(String(localized: "llm_vision_diplomatic_button"))
                         }
-                        .buttonStyle(.link)
-                        .font(.system(size: 10, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(vlmBusy)
+                    .help(String(localized: "llm_vision_diplomatic_help"))
+
+                    Button {
+                        vm.runUnmarkedCardVisualTagging()
+                    } label: {
+                        Label(String(localized: "llm_vision_visual_tags_button"), systemImage: "eye.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(vlmBusy)
+                    .help(String(localized: "llm_vision_visual_tags_help"))
+                }
+            }
+
+            if let dipText = vm.currentArchivalLLMCache?.diplomaticTranscription, !dipText.isEmpty {
+                DisclosureGroup(
+                    isExpanded: $showDiplomaticVLMText,
+                    content: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(dipText)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let stamp = vm.currentArchivalLLMCache?.diplomaticStampText, !stamp.isEmpty {
+                                Text("\(String(localized: "llm_vision_stamp_label")): \(stamp)")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(.brightAmber)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.04)))
+                    },
+                    label: {
+                        Text(String(localized: "llm_vision_diplomatic_section_title"))
+                            .appSystemFont(size: 10, weight: .semibold)
+                            .foregroundColor(.brightAmber)
+                    }
+                )
+            }
+
+            if let rec = vm.currentArchivalLLMCache,
+               let descJa = rec.visualDescriptionJa, !descJa.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "llm_vision_visual_section_title"))
+                        .appSystemFont(size: 10, weight: .semibold)
+                        .foregroundColor(.brightAmber)
+                    Text(descJa)
+                        .font(.system(size: 10))
+                        .foregroundColor(.primary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let descEn = rec.visualDescriptionEn, !descEn.isEmpty {
+                        Text(descEn)
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let tags = rec.visualIPTCKeywords, !tags.isEmpty {
+                        Text("\(String(localized: "Tags")): \(tags.joined(separator: ", "))")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    if let era = rec.visualEstimatedEra, !era.isEmpty {
+                        let region = rec.visualEstimatedRegion ?? "uncertain"
+                        Text("\(String(localized: "Est. Date")): \(era) · \(String(localized: "Location")): \(region)")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
                     }
                 }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.04)))
             }
 
             if vm.isCurrentArchivalCacheStale {
@@ -4406,7 +4507,7 @@ private struct ArchivalOCRLLMSection: View {
             }
 
             // Pass 2: オンデマンド日本語訳ドラフト生成（空・ノイズ入力ガード付き）
-            if llmService.isOSSupported && llmService.isModelInstalled {
+            if llmService.hasAnyAIStructuringBackendAvailable {
                 let pass2Check = vm.pass2TranslationValidation
                 let pass2PendingVerso = (vm.activeVersoURL != nil) && vm.activeVersoOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let pass2Ready = pass2Check.isValid || pass2PendingVerso
@@ -4425,7 +4526,7 @@ private struct ArchivalOCRLLMSection: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(!pass2Ready || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation || vm.isAnalyzingVersoOCR)
+                .disabled(!pass2Ready || vm.isRunningArchivalLLM || vm.isRunningArchivalTranslation || vm.isRunningVisionVLM || vm.isAnalyzingVersoOCR)
                 .help(pass2Ready
                       ? String(localized: "llm_pass2_ready_tooltip")
                       : ViewStereoViewModel.pass2RejectionTooltip(for: pass2Check.reason))

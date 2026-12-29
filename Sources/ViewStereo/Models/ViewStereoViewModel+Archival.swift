@@ -452,6 +452,117 @@ extension ViewStereoViewModel {
         statusMessage = String(localized: "llm_metadata_applied_manual_status")
     }
 
+    /// オンデマンド VLM 機能 1: 手書き・難読裏面（または選択カード）から Diplomatic 原本翻刻を実行する。
+    /// 原本層（`diplomaticTranscription` / `diplomaticStampText`）を `auto/<itemHash>.json` へ分離保持し、
+    /// 既存の Vision OCR テキストや手動設定 `items/` は一切上書きしない。
+    func runDiplomaticVisionOCR(service: ViewStereoLLMService? = nil) {
+        let llmService = service ?? .shared
+        guard let targetImageURL = activeVersoURL ?? leftURL else {
+            archivalLLMWarningMessage = String(localized: "llm_vision_no_target_image_warning")
+            return
+        }
+        let targetKey = currentFolderItemKey()
+        let targetFolder = currentFolderRootURL()
+        let knownRotation: Int? = (activeVersoURL != nil)
+            ? (targetKey.flatMap { folderSettingsMap[$0]?.versoRotationOverride }
+               ?? (activeVersoAppliedRotationDeg != 0 ? activeVersoAppliedRotationDeg : nil))
+            : nil
+        let autoDetect = (activeVersoURL != nil)
+
+        isRunningVisionVLM = true
+        archivalLLMWarningMessage = nil
+
+        Task {
+            do {
+                let outcome = try await llmService.transcribeDiplomaticFromImage(
+                    imageURL: targetImageURL,
+                    knownRotationDeg: knownRotation,
+                    autoDetectOrientation: autoDetect
+                )
+                self.isRunningVisionVLM = false
+
+                if let key = targetKey {
+                    let input = self.currentArchivalOCRInput()
+                    var rec = self.archivalLLMMap[key] ?? ArchivalLLMCacheRecord(
+                        metadata: self.displayedArchivalMetadata ?? RuleBasedArchivalOCRParser.parse(input),
+                        rawSourceHash: input.rawSourceHash(),
+                        sourceInputText: input.formattedLabeledText(),
+                        strategyRaw: StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue,
+                        extractedAt: Date()
+                    )
+                    rec.diplomaticTranscription = outcome.result.diplomaticText
+                    rec.diplomaticStampText = outcome.result.stampText
+                    rec.diplomaticExtractedAt = Date()
+                    self.archivalLLMMap[key] = rec
+                    if let folder = targetFolder {
+                        try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                            relKey: key,
+                            record: rec,
+                            in: folder
+                        )
+                    }
+                    self.syncBrowserOCRSearchIndex()
+                }
+                self.statusMessage = String(localized: "llm_vision_diplomatic_completed_status")
+            } catch {
+                self.isRunningVisionVLM = false
+                self.archivalLLMWarningMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// オンデマンド VLM 機能 2: 無銘カード／正面画像から視覚解説・IPTC タグ候補・推定年代/地域を生成する。
+    /// 結果は `auto/<itemHash>.json` の視覚解析層へ分離保存し、手動設定 `items/` は上書きしない。
+    func runUnmarkedCardVisualTagging(service: ViewStereoLLMService? = nil) {
+        let llmService = service ?? .shared
+        guard let frontImageURL = leftURL else {
+            archivalLLMWarningMessage = String(localized: "llm_vision_no_target_image_warning")
+            return
+        }
+        let targetKey = currentFolderItemKey()
+        let targetFolder = currentFolderRootURL()
+
+        isRunningVisionVLM = true
+        archivalLLMWarningMessage = nil
+
+        Task {
+            do {
+                let result = try await llmService.describeUnmarkedCardFromImage(imageURL: frontImageURL)
+                self.isRunningVisionVLM = false
+
+                if let key = targetKey {
+                    let input = self.currentArchivalOCRInput()
+                    var rec = self.archivalLLMMap[key] ?? ArchivalLLMCacheRecord(
+                        metadata: self.displayedArchivalMetadata ?? RuleBasedArchivalOCRParser.parse(input),
+                        rawSourceHash: input.rawSourceHash(),
+                        sourceInputText: input.formattedLabeledText(),
+                        strategyRaw: StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue,
+                        extractedAt: Date()
+                    )
+                    rec.visualDescriptionEn = result.subjectDescriptionEn
+                    rec.visualDescriptionJa = result.subjectDescriptionJa
+                    rec.visualIPTCKeywords = result.iptcKeywords
+                    rec.visualEstimatedEra = result.estimatedEra
+                    rec.visualEstimatedRegion = result.estimatedRegion
+                    rec.visualAnalyzedAt = Date()
+                    self.archivalLLMMap[key] = rec
+                    if let folder = targetFolder {
+                        try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                            relKey: key,
+                            record: rec,
+                            in: folder
+                        )
+                    }
+                    self.syncBrowserOCRSearchIndex()
+                }
+                self.statusMessage = String(localized: "llm_vision_visual_tags_completed_status")
+            } catch {
+                self.isRunningVisionVLM = false
+                self.archivalLLMWarningMessage = error.localizedDescription
+            }
+        }
+    }
+
     /// 手動確定オーバーライドを解除し、`auto/<itemHash>.json` キャッシュ表示へ戻す
     func clearManualArchivalOverride() {
         activeArchivalMetadataOverride = nil

@@ -232,7 +232,8 @@ struct InitialStereoVerificationRecord: Codable, Equatable, Sendable {
     var ocrRightMargin: String? = nil
 }
 
-/// 言語 AI（Gemma 4 E2B / ルールベースフォールバック）による自動抽出キャッシュ（`auto/<itemHash>.json` 保存枠）
+/// 言語 AI（Gemma 4 E2B / Apple FoundationModels / ルールベースフォールバック）による自動抽出キャッシュ（`auto/<itemHash>.json` 保存枠）
+/// - Diplomatic 原本翻刻層・無銘カード視覚解析層はすべて Optional で後方互換維持し、既存 Vision OCR 層・手動確定 `items/` とは厳格分離する。
 struct ArchivalLLMCacheRecord: Codable, Equatable, Sendable {
     var metadata: VersoArchivalMetadata
     var rawSourceHash: String
@@ -244,6 +245,18 @@ struct ArchivalLLMCacheRecord: Codable, Equatable, Sendable {
     var translatedSourceHash: String? = nil
     var translatedAt: Date? = nil
     var translationUnexpectedScripts: [String]? = nil
+    /// VLM による Diplomatic 原本翻刻テキスト（旧綴り・旧字を正規化しない原本層）
+    var diplomaticTranscription: String? = nil
+    /// VLM により本文から分離抽出されたスタンプ・印鑑テキスト
+    var diplomaticStampText: String? = nil
+    var diplomaticExtractedAt: Date? = nil
+    /// 無銘カード／正面画像の VLM 視覚解説（英・日）・IPTC タグ候補・推定年代/地域
+    var visualDescriptionEn: String? = nil
+    var visualDescriptionJa: String? = nil
+    var visualIPTCKeywords: [String]? = nil
+    var visualEstimatedEra: String? = nil
+    var visualEstimatedRegion: String? = nil
+    var visualAnalyzedAt: Date? = nil
 }
 
 /// 裏面専用 Vision OCR（`StereoCardVersoAnalyzer`）の自動キャッシュ（`auto/<itemHash>.json` 保存枠）

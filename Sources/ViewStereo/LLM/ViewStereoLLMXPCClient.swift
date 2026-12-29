@@ -28,14 +28,22 @@ public enum ViewStereoLLMRuntimeFactory {
 }
 
 /// `ViewStereoLLMService.xpc`（macOS 27.0+）と通信するホスト側 `StudioLLMServing` 実装。
+/// - `text_only` ⇔ `vision="gpu"` 切替時および `terminate()` 時は必ず旧 XPC プロセスを終了し、
+///   `kill(pid, 0) == ESRCH`（タイムアウト付き）で旧 PID 消滅を確認してから新接続を起動する。
 public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NSXPCConnection? = nil
+    private var activeServicePID: Int32? = nil
+    private var loadedModeKey: String? = nil
 
     public init() {}
 
     deinit {
         terminateImmediatelySync()
+    }
+
+    public var lastKnownServicePID: Int32? {
+        lock.withLock { activeServicePID }
     }
 
     private func ensureConnection() -> NSXPCConnection {
@@ -61,7 +69,22 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
         lock.withLock {
             if connection === target {
                 connection = nil
+                loadedModeKey = nil
             }
+        }
+    }
+
+    /// 旧 XPC プロセス PID が完全に終了（`ESRCH`）するまで最大 `timeoutSeconds` 待機する
+    private static func waitForProcessExit(pid: Int32, timeoutSeconds: Double = 2.0) async {
+        guard pid > 0 else { return }
+        let deadline = CFAbsoluteTimeGetCurrent() + max(0.1, timeoutSeconds)
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            errno = 0
+            let rc = kill(pid, 0)
+            if rc != 0 && errno == ESRCH {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000) // 20 ms
         }
     }
 
@@ -71,8 +94,36 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
         maxNumTokens: Int,
         timeoutSeconds: Double
     ) async throws -> Double {
+        try await warmUp(
+            modelPath: modelPath,
+            cacheDir: cacheDir,
+            maxNumTokens: maxNumTokens,
+            visionBackend: nil,
+            maxVisionTokens: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+    }
+
+    public func warmUp(
+        modelPath: String,
+        cacheDir: String,
+        maxNumTokens: Int,
+        visionBackend: String?,
+        maxVisionTokens: Int?,
+        timeoutSeconds: Double
+    ) async throws -> Double {
         guard StudioLanguageModel.validateCacheDirectoryPath(cacheDir) else {
             throw StudioLLMError.invalidCacheDirectory(cacheDir)
+        }
+
+        let normalizedVision = visionBackend?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let requestedModeKey = "\(normalizedVision)|\(maxVisionTokens ?? 0)"
+        let needsRestartForModeSwitch: Bool = lock.withLock {
+            guard let loaded = loadedModeKey else { return false }
+            return loaded != requestedModeKey
+        }
+        if needsRestartForModeSwitch {
+            await terminate()
         }
 
         let conn = ensureConnection()
@@ -112,11 +163,21 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
                 proxy.warmUp(
                     modelPath: modelPath,
                     cacheDir: cacheDir,
-                    maxNumTokens: maxNumTokens
-                ) { ok, elapsed, message in
+                    maxNumTokens: maxNumTokens,
+                    visionBackend: normalizedVision,
+                    maxVisionTokens: maxVisionTokens ?? 0
+                ) { [weak self] ok, elapsed, servicePID, message in
                     timer.cancel()
                     if ok {
+                        self?.lock.withLock {
+                            if servicePID > 0 {
+                                self?.activeServicePID = servicePID
+                            }
+                            self?.loadedModeKey = requestedModeKey
+                        }
                         finishOnce(.success(elapsed))
+                    } else if message.hasPrefix("MODE_SWITCH_REQUIRES_NEW_PROCESS") {
+                        finishOnce(.failure(StudioLLMError.visionModeSwitchRequired(message)))
                     } else {
                         finishOnce(.failure(StudioLLMError.generationFailed(message)))
                     }
@@ -134,7 +195,9 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
             jsonSchema: request.jsonSchema,
             maxOutputTokens: request.maxOutputTokens,
             temperature: request.temperature,
-            topK: request.topK
+            topK: request.topK,
+            imagePath: request.imagePath,
+            maxVisionTokens: request.maxVisionTokens
         )
         let reqData = try JSONEncoder().encode(payload)
         let conn = ensureConnection()
@@ -170,6 +233,8 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
                                 finishReason: resp.finishReason,
                                 elapsedSeconds: resp.elapsedSeconds
                             )))
+                        } else if resp.errorMessage.hasPrefix("MODE_SWITCH_REQUIRES_NEW_PROCESS") {
+                            finishOnce(.failure(StudioLLMError.visionModeSwitchRequired(resp.errorMessage)))
                         } else {
                             finishOnce(.failure(StudioLLMError.generationFailed(resp.errorMessage)))
                         }
@@ -200,40 +265,49 @@ public final class ViewStereoLLMXPCClient: StudioLLMServing, @unchecked Sendable
     }
 
     public func terminate() async {
-        let conn: NSXPCConnection? = lock.withLock {
+        let (conn, oldPID): (NSXPCConnection?, Int32?) = lock.withLock {
             let c = connection
+            let p = activeServicePID
             connection = nil
-            return c
+            activeServicePID = nil
+            loadedModeKey = nil
+            return (c, p)
         }
-        guard let conn else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let resumeLock = NSLock()
-            var done = false
-            func finish() {
-                let go = resumeLock.withLock { () -> Bool in
-                    if done { return false }
-                    done = true
-                    return true
+        if let conn {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeLock = NSLock()
+                var done = false
+                func finish() {
+                    let go = resumeLock.withLock { () -> Bool in
+                        if done { return false }
+                        done = true
+                        return true
+                    }
+                    if go { continuation.resume() }
                 }
-                if go { continuation.resume() }
-            }
-            if let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
-                finish()
-            }) as? ViewStereoLLMXPCProtocol {
-                proxy.shutdown { _ in
+                if let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+                    finish()
+                }) as? ViewStereoLLMXPCProtocol {
+                    proxy.shutdown { _ in
+                        finish()
+                    }
+                } else {
                     finish()
                 }
-            } else {
-                finish()
             }
+            conn.invalidate()
         }
-        conn.invalidate()
+        if let oldPID, oldPID > 0 {
+            await Self.waitForProcessExit(pid: oldPID, timeoutSeconds: 2.0)
+        }
     }
 
     public func terminateImmediatelySync() {
         let conn: NSXPCConnection? = lock.withLock {
             let c = connection
             connection = nil
+            activeServicePID = nil
+            loadedModeKey = nil
             return c
         }
         conn?.invalidate()

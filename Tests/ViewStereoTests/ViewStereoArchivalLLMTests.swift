@@ -1454,4 +1454,269 @@ final class ViewStereoArchivalLLMTests: XCTestCase {
         let disabledProps0 = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(disabledSrc, 0, nil) as? [CFString: Any])
         XCTAssertNil(disabledProps0[kCGImagePropertyIPTCDictionary])
     }
+
+    // MARK: - Step 2: Upright Rotation for VLM, 3-Tier Fallback, Diplomatic/Visual Layer Isolation & Vision GPU Eviction
+
+    func testPrepareUprightImageForVLMHandlesEXIFAnd90DegRotationDeterministically() throws {
+        // 1. 200x100 横長 PNG に knownRotationDeg = 90° CW を適用 → 100x200 縦長＆EXIF Orientation=1 になること
+        let rawURL = tempWorkspaceDir.appendingPathComponent("sideways_200x100.jpg")
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 200,
+            height: 100,
+            bitsPerComponent: 8,
+            bytesPerRow: 200 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        ctx.setFillColor(red: 0.9, green: 0.85, blue: 0.75, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        let img200x100 = try XCTUnwrap(ctx.makeImage())
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(rawURL as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img200x100, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let upright = try StereoCardVersoAnalyzer.prepareUprightImageForVLM(
+            from: rawURL,
+            knownRotationDeg: 90,
+            autoDetectOrientation: false,
+            outputDirectory: tempWorkspaceDir
+        )
+        defer { try? FileManager.default.removeItem(at: upright.fileURL) }
+        XCTAssertEqual(upright.appliedRotationDeg, 90)
+        let outSrc = try XCTUnwrap(CGImageSourceCreateWithURL(upright.fileURL as CFURL, nil))
+        let outProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(outProps[kCGImagePropertyPixelWidth] as? Int, 100)
+        XCTAssertEqual(outProps[kCGImagePropertyPixelHeight] as? Int, 200)
+        XCTAssertEqual(outProps[kCGImagePropertyOrientation] as? Int, 1)
+
+        // 2. EXIF Orientation=6（90° CW メタデータ回転）付き 200x100 画像は knownRotationDeg = 0 でもピクセルが 100x200 へ正立化されること
+        let exifURL = tempWorkspaceDir.appendingPathComponent("exif6_200x100.jpg")
+        let exifDest = try XCTUnwrap(CGImageDestinationCreateWithURL(exifURL as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(exifDest, img200x100, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(exifDest))
+
+        let uprightExif = try StereoCardVersoAnalyzer.prepareUprightImageForVLM(
+            from: exifURL,
+            knownRotationDeg: 0,
+            autoDetectOrientation: false,
+            outputDirectory: tempWorkspaceDir
+        )
+        defer { try? FileManager.default.removeItem(at: uprightExif.fileURL) }
+        let exifOutSrc = try XCTUnwrap(CGImageSourceCreateWithURL(uprightExif.fileURL as CFURL, nil))
+        let exifOutProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(exifOutSrc, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(exifOutProps[kCGImagePropertyPixelWidth] as? Int, 100)
+        XCTAssertEqual(exifOutProps[kCGImagePropertyPixelHeight] as? Int, 200)
+    }
+
+    func testThreeTierFallbackPrefersGemma4ThenFoundationModelsThenRuleBased() async throws {
+        final class MockFMBackend: FoundationModelsBackendProviding, @unchecked Sendable {
+            private let lock = NSLock()
+            var status: FoundationModelsBackendAvailability
+            var outcome: Result<String, Error>
+            private(set) var calls = 0
+
+            init(status: FoundationModelsBackendAvailability, outcome: Result<String, Error>) {
+                self.status = status
+                self.outcome = outcome
+            }
+            func availability() -> FoundationModelsBackendAvailability { status }
+            func contextSize() -> Int { 4096 }
+            func estimateInputTokens(systemPrompt: String, userPrompt: String) async throws -> Int { 200 }
+            func respond(systemPrompt: String, userPrompt: String, maxOutputTokens: Int) async throws -> String {
+                lock.withLock { calls += 1 }
+                return try outcome.get()
+            }
+        }
+
+        let appSupportEmpty = tempWorkspaceDir.appendingPathComponent("AppSupportEmpty", isDirectory: true)
+        try FileManager.default.createDirectory(at: appSupportEmpty, withIntermediateDirectories: true)
+
+        let input = ArchivalOCRInput(
+            frontMarginLeft: "Underwood & Underwood",
+            frontCaption: "The Antient Ruins of Palmyra, 1894."
+        )
+        let fmJSON = """
+        {"schemaVersion":1,"catalogNumber":"482","seriesName":null,"titleOriginal":"The Antient Ruins of Palmyra","titleJa":"パルミラ古代遺跡（FM）","captionSummaryJa":"パルミラ遺跡のステレオ写真。","locationOriginal":"Palmyra","countryISO":"SY","dateRange":{"startYear":1894,"endYear":1894,"circa":false,"basis":"caption"},"publisher":{"name":"Underwood & Underwood","offices":[],"patentOrCopyright":null},"subjects":["ruins"],"languageDetected":"en","ocrCorrections":[],"evidence":{}}
+        """
+
+        // Tier 2: Gemma 4 未導入 ＋ FoundationModels .available → .foundationModelsPrimary 採用
+        let fmAvailBackend = MockFMBackend(status: .available, outcome: .success(fmJSON))
+        let svcTier2 = ViewStereoLLMService(
+            overrideAppSupportBaseURL: appSupportEmpty,
+            injectedServer: CountingMockLLMServer(responseText: "{}"),
+            injectedFoundationModelsServer: FoundationModelsLLMServer(backend: fmAvailBackend)
+        )
+        XCTAssertFalse(svcTier2.isModelInstalled)
+        XCTAssertTrue(svcTier2.isFoundationModelsAvailable)
+        let resTier2 = await svcTier2.extractArchivalMetadata(input: input, existingCache: nil, forceRefresh: true)
+        XCTAssertEqual(resTier2.record.strategyRaw, StudioArchivalExtractionResult.StrategyUsed.foundationModelsPrimary.rawValue)
+        XCTAssertEqual(resTier2.record.metadata.titleJa, "パルミラ古代遺跡（FM）")
+        XCTAssertEqual(fmAvailBackend.calls, 1)
+
+        // Tier 2 → Tier 3: FoundationModels guardrailViolation 時は即座に Rule-Based へ退避
+        let fmGuardBackend = MockFMBackend(status: .available, outcome: .failure(StudioLLMError.guardrailBlocked("guardrailViolation")))
+        let svcGuard = ViewStereoLLMService(
+            overrideAppSupportBaseURL: appSupportEmpty,
+            injectedServer: CountingMockLLMServer(responseText: "{}"),
+            injectedFoundationModelsServer: FoundationModelsLLMServer(backend: fmGuardBackend)
+        )
+        let resGuard = await svcGuard.extractArchivalMetadata(input: input, existingCache: nil, forceRefresh: true)
+        XCTAssertEqual(resGuard.record.strategyRaw, StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue)
+        XCTAssertEqual(fmGuardBackend.calls, 1)
+
+        // Tier 3: Gemma 4 未導入 ＋ FoundationModels .modelNotReady → 静かに Rule-Based へ
+        let fmNotReadyBackend = MockFMBackend(status: .modelNotReady, outcome: .success(fmJSON))
+        let svcTier3 = ViewStereoLLMService(
+            overrideAppSupportBaseURL: appSupportEmpty,
+            injectedServer: CountingMockLLMServer(responseText: "{}"),
+            injectedFoundationModelsServer: FoundationModelsLLMServer(backend: fmNotReadyBackend)
+        )
+        let resTier3 = await svcTier3.extractArchivalMetadata(input: input, existingCache: nil, forceRefresh: true)
+        XCTAssertEqual(resTier3.record.strategyRaw, StudioArchivalExtractionResult.StrategyUsed.ruleBasedFallback.rawValue)
+        XCTAssertEqual(fmNotReadyBackend.calls, 0)
+
+        // Tier 1 優先: Gemma 4 導入済み時は FoundationModels を呼ばず Gemma 4 XPC を優先
+        let appSupportWithModel = tempWorkspaceDir.appendingPathComponent("AppSupportWithModel", isDirectory: true)
+        let modelURL = StudioLanguageModel.gemma4E2BCoreAI32K.defaultModelFileURL(
+            createParentIfMissing: true,
+            overrideAppSupportBaseURL: appSupportWithModel
+        )
+        try Data("stub".utf8).write(to: modelURL)
+
+        let gemmaJSON = """
+        {"schemaVersion":1,"catalogNumber":"482","seriesName":null,"titleOriginal":"The Antient Ruins of Palmyra","titleJa":"パルミラ古代遺跡（Gemma4）","captionSummaryJa":"Gemma 4 抽出。","locationOriginal":"Palmyra","countryISO":"SY","dateRange":{"startYear":1894,"endYear":1894,"circa":false,"basis":"caption"},"publisher":{"name":"Underwood & Underwood","offices":[],"patentOrCopyright":null},"subjects":["ruins"],"languageDetected":"en","ocrCorrections":[],"evidence":{}}
+        """
+        let gemmaServer = CountingMockLLMServer(responseText: gemmaJSON)
+        let fmUnusedBackend = MockFMBackend(status: .available, outcome: .success(fmJSON))
+        let svcTier1 = ViewStereoLLMService(
+            overrideAppSupportBaseURL: appSupportWithModel,
+            injectedServer: gemmaServer,
+            injectedFoundationModelsServer: FoundationModelsLLMServer(backend: fmUnusedBackend)
+        )
+        let resTier1 = await svcTier1.extractArchivalMetadata(input: input, existingCache: nil, forceRefresh: true)
+        XCTAssertEqual(resTier1.record.strategyRaw, StudioArchivalExtractionResult.StrategyUsed.promptOnlyPrimary.rawValue)
+        XCTAssertEqual(resTier1.record.metadata.titleJa, "パルミラ古代遺跡（Gemma4）")
+        XCTAssertEqual(gemmaServer.generateCallCount, 1)
+        XCTAssertEqual(fmUnusedBackend.calls, 0)
+    }
+
+    func testDiplomaticAndVisualVLMKeepSeparateLayersAndEvictVisionGPUOnHeavyWorkload() async throws {
+        // 1. 旧スキーマ JSON（新規 Diplomatic / Visual フィールド欠落）の後方互換デコード確認
+        let legacyJSON = """
+        {
+          "metadata": {
+            "schemaVersion": 1,
+            "titleOriginal": "Legacy Card",
+            "subjects": [],
+            "ocrCorrections": [],
+            "evidence": {}
+          },
+          "rawSourceHash": "deadbeef",
+          "strategyRaw": "promptOnlyPrimary",
+          "extractedAt": 0
+        }
+        """
+        let legacyDecoded = try JSONDecoder().decode(ArchivalLLMCacheRecord.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.metadata.titleOriginal, "Legacy Card")
+        XCTAssertNil(legacyDecoded.diplomaticTranscription)
+        XCTAssertNil(legacyDecoded.visualDescriptionEn)
+
+        // 2. Vision GPU 推論 → Diplomatic 原本層・視覚解説層を分離保存＋Vision GPU 時の積極的退避検証
+        let appSupportWithModel = tempWorkspaceDir.appendingPathComponent("AppSupportVLM", isDirectory: true)
+        let modelURL = StudioLanguageModel.gemma4E2BCoreAI32K.defaultModelFileURL(
+            createParentIfMissing: true,
+            overrideAppSupportBaseURL: appSupportWithModel
+        )
+        try Data("stub".utf8).write(to: modelURL)
+
+        let cardFrontURL = tempWorkspaceDir.appendingPathComponent("card_vlm_front.jpg")
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 120,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 120 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        ctx.setFillColor(red: 0.7, green: 0.65, blue: 0.55, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        let img = try XCTUnwrap(ctx.makeImage())
+        let dst = try XCTUnwrap(CGImageDestinationCreateWithURL(cardFrontURL as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(dst, img, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dst))
+
+        final class MockVLMServer: StudioLLMServing, @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var terminateCount = 0
+            private(set) var lastVisionBackend: String? = nil
+            private(set) var lastMaxVisionTokens: Int? = nil
+
+            func warmUp(modelPath: String, cacheDir: String, maxNumTokens: Int, timeoutSeconds: Double) async throws -> Double { 0.01 }
+            func warmUp(
+                modelPath: String,
+                cacheDir: String,
+                maxNumTokens: Int,
+                visionBackend: String?,
+                maxVisionTokens: Int?,
+                timeoutSeconds: Double
+            ) async throws -> Double {
+                lock.withLock {
+                    lastVisionBackend = visionBackend
+                    lastMaxVisionTokens = maxVisionTokens
+                }
+                return 0.01
+            }
+            func generate(_ request: StudioLLMGenerationRequest) async throws -> StudioLLMGenerationResponse {
+                if request.userPrompt.contains("subject_description_en") {
+                    return StudioLLMGenerationResponse(
+                        text: "{\"subject_description_en\":\"Outdoor crowd before columns.\",\"subject_description_ja\":\"列柱建築前の屋外群衆。\",\"iptc_keywords\":[\"stereograph\",\"crowd\"],\"estimated_era\":\"1880s-1900s, uncertainty: Moderate\",\"estimated_region\":\"uncertain\"}",
+                        elapsedSeconds: 0.03
+                    )
+                }
+                return StudioLLMGenerationResponse(
+                    text: "The Antient Publick Views shew Palmyra.\n\n**Rubber Stamp Text:**\nARCHIVE 1894",
+                    elapsedSeconds: 0.02
+                )
+            }
+            func cancelCurrentGeneration() async {}
+            func terminate() async { lock.withLock { terminateCount += 1 } }
+            func terminateImmediatelySync() { lock.withLock { terminateCount += 1 } }
+        }
+
+        let vlmServer = MockVLMServer()
+        let service = ViewStereoLLMService(
+            overrideAppSupportBaseURL: appSupportWithModel,
+            injectedServer: vlmServer
+        )
+
+        let dipOutcome = try await service.transcribeDiplomaticFromImage(
+            imageURL: cardFrontURL,
+            knownRotationDeg: 0,
+            autoDetectOrientation: false
+        )
+        XCTAssertEqual(vlmServer.lastVisionBackend, "gpu")
+        XCTAssertEqual(vlmServer.lastMaxVisionTokens, 280)
+        XCTAssertTrue(dipOutcome.result.diplomaticText.contains("Antient Publick"))
+        XCTAssertEqual(dipOutcome.result.stampText, "ARCHIVE 1894")
+
+        let visualOutcome = try await service.describeUnmarkedCardFromImage(imageURL: cardFrontURL)
+        XCTAssertEqual(visualOutcome.iptcKeywords, ["stereograph", "crowd"])
+        XCTAssertEqual(visualOutcome.estimatedRegion, "uncertain")
+
+        // Vision GPU アクティブ時は 32 GB RAM ＋ releaseAfterGeneration=false ＋ 600 MB 推定でも強制退避されること
+        let savedRelease = UserDefaults.standard.object(forKey: "VS.releaseAIModelsAfterGeneration")
+        defer {
+            if let v = savedRelease { UserDefaults.standard.set(v, forKey: "VS.releaseAIModelsAfterGeneration") }
+            else { UserDefaults.standard.removeObject(forKey: "VS.releaseAIModelsAfterGeneration") }
+        }
+        UserDefaults.standard.set(false, forKey: "VS.releaseAIModelsAfterGeneration")
+        let beforeTerm = vlmServer.terminateCount
+        service.evictForHeavyWorkloadIfNeeded(
+            estimatedBytes: 600 * 1024 * 1024,
+            physicalMemoryBytes: 32 * 1024 * 1024 * 1024
+        )
+        XCTAssertGreaterThan(vlmServer.terminateCount, beforeTerm)
+    }
 }

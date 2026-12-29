@@ -445,6 +445,7 @@ final class ViewStereoViewModel: ObservableObject {
     @Published var activeArchivalTranslationJa: String = ""
     @Published var isRunningArchivalLLM: Bool = false
     @Published var isRunningArchivalTranslation: Bool = false
+    @Published var isRunningVisionVLM: Bool = false
     @Published var archivalLLMWarningMessage: String? = nil
     @Published var archivalTranslationScriptWarnings: [String] = []
     /// 現在開いているカードに紐づく裏面（Verso）画像 URL（表裏 2 枚ドロップ・手動/自動ペアリングで設定）

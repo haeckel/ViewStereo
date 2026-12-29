@@ -914,3 +914,20 @@
 "Clear Strokes" = "Clear Strokes";
 "Apply Cross-Eye Brush" = "Apply Cross-Eye Brush";
 "Manual brush strokes: %d" = "Manual brush strokes: %d";
+
+/* Step 2: Gemma 4 Vision GPU & Apple FoundationModels Fallback */
+"Apple Foundation" = "Apple Foundation";
+"llm_foundation_models_running_banner" = "Analyzing with Apple Foundation Models (built-in)...";
+"llm_foundation_models_fallback_active_notice" = "Gemma 4 not installed; using built-in Apple Foundation Models (0 MB) for archival structuring.";
+"llm_foundation_models_guardrail_fallback_notice" = "Switched to rule-based parser due to Apple Foundation Models guardrail or context limit.";
+"llm_vision_gpu_running_banner" = "Analyzing image with Gemma 4 Vision (GPU)...";
+"llm_vision_no_target_image_warning" = "No target image loaded for Vision VLM analysis.";
+"llm_vision_diplomatic_button" = "Diplomatic VLM OCR";
+"llm_vision_diplomatic_help" = "Use Gemma 4 Vision (GPU) to transcribe handwritten or difficult text verbatim without modernizing archaic spelling (stamps separated).";
+"llm_vision_diplomatic_section_title" = "Diplomatic Verbatim Transcription (VLM)";
+"llm_vision_diplomatic_completed_status" = "Saved Diplomatic VLM transcription to auto cache.";
+"llm_vision_stamp_label" = "Rubber Stamp / Seal";
+"llm_vision_visual_tags_button" = "Visual Tags (Unmarked)";
+"llm_vision_visual_tags_help" = "Use Gemma 4 Vision (GPU) to generate objective EN/JA descriptions, IPTC keywords, and estimated era/region for unmarked cards.";
+"llm_vision_visual_section_title" = "Visual Description & IPTC Candidates (VLM)";
+"llm_vision_visual_tags_completed_status" = "Saved VLM visual description and tag candidates.";
