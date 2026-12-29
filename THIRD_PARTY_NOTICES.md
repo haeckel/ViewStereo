@@ -81,6 +81,44 @@ ViewStereo shares the following optional Core ML models across StereoStudio Labs
   - **MoGe-2 (ViT-B / ViT-L Normal)**: Microsoft Research — MIT License
   - **Depth Anything 3 (`DA3Mono-Large`)**: ByteDance Seed — Apache License 2.0
   - **Depth Anything V2 (Small / Large)**: Small (Apache License 2.0), Large (CC-BY-NC-4.0)
+- **WAFT-Stereo (`SynLarge/DAv2S-4`, `WAFTStereo_DAv2S_640_fp16.mlpackage` — On-Demand, macOS 27.0+ Apple Silicon)**
+  - **Authors**: Princeton Vision & Learning Lab (`princeton-vl/WAFT-Stereo`, ECCV 2026)
+  - **Role**: Optional stereo-specialized depth estimation engine (`640×640` FP16 Core ML `mlprogram`, converted via `scripts/export_waft_stereo_coreml.py` from Hugging Face `MemorySlices/WAFT-Stereo` `SynLarge/DAv2S-4.pth`) for high-precision 16-bit Depth Map, 16-bit RGB+D export, and `DepthStereo` / `SplatStereo` handoff (user-initiated on-demand download from `haeckel/StereoStudio-Models` with SHA-256 verification).
+  - **Repository**: [https://github.com/princeton-vl/WAFT-Stereo](https://github.com/princeton-vl/WAFT-Stereo)
+  - **Backbone Notice**: Initialized from **Depth Anything V2 Small** (`DAv2-S`), licensed under the **Apache License, Version 2.0** ([https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0)) (CC-BY-NC-4.0 Base/Large variants are not used).
+  - **License**: BSD 3-Clause License
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2026, Princeton Vision & Learning Lab
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 - **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm` — On-Demand, macOS 27.0+ Apple Silicon)**
   - **Authors**: Google LLC (LiteRT Community distribution on Hugging Face: [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm))
   - **Role**: Optional 100% on-device (offline) archival OCR structuring and Japanese translation drafting running on Apple Neural Engine (Core AI) via the isolated `jp.p-media.ViewStereo.LLMService.xpc` helper (user-initiated on-demand download from Hugging Face with SHA-256 verification).
