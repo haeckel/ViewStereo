@@ -18,11 +18,12 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
 
     // MARK: - Memory Management
 
-    /// 深度モデル・LaMa クリーンプレート・DDColor・NAFNet・RAFT および言語 AI（XPC）のキャッシュを一括解放する
+    /// 深度モデル・LaMa クリーンプレート・DDColor・NAFNet・RAFT・WAFT-Stereo および言語 AI（XPC）のキャッシュを一括解放する
     public func releaseCachedModels() {
         core.releaseCachedModels()
         StereoVintageRestorationEngine.releaseCachedModels()
         StudioRAFTFlowEngine.shared.releaseCachedModels()
+        StudioWAFTStereoEngine.shared.releaseCachedModels()
         ViewStereoLLMService.terminateSharedImmediatelySync()
     }
 

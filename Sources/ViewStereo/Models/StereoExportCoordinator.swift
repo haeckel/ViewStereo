@@ -234,6 +234,7 @@ enum StereoExportCoordinator {
         raftFlow: StudioRAFTFlowResult? = nil,
         raftShiftDeltaX: Double = 0.0,
         releaseRAFTAfterInference: Bool = false,
+        onDepthFallbackNotice: ((String) -> Void)? = nil,
         stagingRootURL: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> (id: String, directoryURL: URL) {
@@ -267,7 +268,8 @@ enum StereoExportCoordinator {
             precomputedDepthH: precomputedDepthH,
             raftFlow: raftFlow,
             raftShiftDeltaX: raftShiftDeltaX,
-            releaseRAFTAfterInference: releaseRAFTAfterInference
+            releaseRAFTAfterInference: releaseRAFTAfterInference,
+            onFallbackNotice: onDepthFallbackNotice
         )
         var sendRGB = guidePrimaryRGB
         if let mask = cardAlphaMask, mask.count >= width * height {
@@ -333,8 +335,9 @@ enum StereoExportCoordinator {
     }
 
     /// 書き出しまたは Studio Handoff 用のフル解像度深度配列（`.disparityNearHigh`: 白＝近・黒＝遠）を解決する。
-    /// - 単眼 2D→3D 時（`precomputedDepthValues != nil`）は RAFT を走らせず既存単眼深度を整形。
-    /// - 実写ステレオ時はキャッシュ済み `raftFlow`（未キャッシュ時はオンデマンド推論）から `StudioRAFTDepthMapGenerator` で生成。
+    /// - 単眼 2D→3D 時（`precomputedDepthValues != nil`）はステレオ推定を走らせず既存単眼深度を整形。
+    /// - 実写ステレオ時は設定（`VS.stereoDepthEngine`）と導入状態に応じて `WAFT-Stereo` を優先実行し、
+    ///   未導入・OFF・Gate 1〜3 異常検知・推論失敗時は自動的に現行 `RAFT768` へシームレス・フォールバックする。
     static func resolveFullResDepthForExportOrHandoff(
         physicalLeftRGB: [UInt8],
         physicalRightRGB: [UInt8],
@@ -348,11 +351,83 @@ enum StereoExportCoordinator {
         precomputedDepthH: Int = 0,
         raftFlow: StudioRAFTFlowResult? = nil,
         raftShiftDeltaX: Double = 0.0,
-        releaseRAFTAfterInference: Bool = false
+        releaseRAFTAfterInference: Bool = false,
+        stereoDepthPreference: StereoDepthEnginePreference = ViewStereoSettings.currentStereoDepthEnginePreference(),
+        waftInstalledOverride: Bool? = nil,
+        waftEstimatorOverride: ((_ leftRGB: [UInt8], _ rightRGB: [UInt8], _ width: Int, _ height: Int, _ options: StudioWAFTStereoOptions) throws -> StudioWAFTStereoResult)? = nil,
+        onFallbackNotice: ((String) -> Void)? = nil
     ) -> (depthValues: [Float], zeroDisparityPlane: Double?, sourceLabel: String)? {
         if let pre = precomputedDepthValues, precomputedDepthW > 0, precomputedDepthH > 0,
            let resampled = resampleDisparityMapBilinear(pre, srcW: precomputedDepthW, srcH: precomputedDepthH, dstW: width, dstH: height) {
             return (resampled, nil, "MonocularDepth")
+        }
+
+        let waftModel = StudioStereoDepthModel.waftStereoDAv2S640FP16
+        let waftInstalled = waftInstalledOverride ?? waftModel.isInstalled(preferredAppFolder: "ViewStereo")
+        let shouldTryWAFT = ViewStereoSettings.resolveShouldPreferWAFTStereo(
+            preference: stereoDepthPreference,
+            isWAFTInstalled: waftInstalled
+        )
+
+        if shouldTryWAFT {
+            if waftEstimatorOverride == nil {
+                ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 650 * 1024 * 1024)
+            }
+            // isSwapped == true 時は表示左眼＝物理 R、表示右眼＝物理 L として推論し、guidePrimaryRGB 座標と一致させる。
+            // 入力の physicalLeft/Right は既に最新 windowShiftX 適用済みのため、Refiner へは shiftDeltaX = 0.0 を渡して二重シフトを防ぐ。
+            let waftLeft = isSwapped ? physicalRightRGB : physicalLeftRGB
+            let waftRight = isSwapped ? physicalLeftRGB : physicalRightRGB
+            let waftOptions = StudioWAFTStereoOptions(
+                releaseAfterInference: releaseRAFTAfterInference,
+                existingRAFTFlowForDYGuard: raftFlow,
+                cardMask: cardAlphaMask,
+                cardMaskWidth: cardAlphaMask != nil ? width : 0,
+                cardMaskHeight: cardAlphaMask != nil ? height : 0
+            )
+            do {
+                let waftResult: StudioWAFTStereoResult
+                if let customEstimator = waftEstimatorOverride {
+                    waftResult = try customEstimator(waftLeft, waftRight, width, height, waftOptions)
+                } else {
+                    waftResult = try StudioWAFTStereoEngine.shared.estimateDisparity(
+                        leftRGB: waftLeft,
+                        rightRGB: waftRight,
+                        width: width,
+                        height: height,
+                        model: waftModel,
+                        preferredAppFolder: "ViewStereo",
+                        options: waftOptions
+                    )
+                }
+
+                if waftResult.isReliable,
+                   let refined = StudioWAFTStereoDepthRefiner.refine(
+                       guidePrimaryRGB: guidePrimaryRGB,
+                       width: width,
+                       height: height,
+                       waftResult: waftResult,
+                       cardMask: cardAlphaMask,
+                       shiftDeltaX: 0.0
+                   ) {
+                    NSLog(
+                        "[StereoExportCoordinator] WAFT-Stereo depth ready (%.1fms + refine %.1fms, units=%@, shift=%d, retry=%d)",
+                        waftResult.elapsedMs,
+                        refined.elapsedMs,
+                        waftResult.diagnostics.usedComputeUnitsLabel,
+                        waftResult.diagnostics.appliedShiftBucket,
+                        waftResult.diagnostics.usedRetryShift ? 1 : 0
+                    )
+                    return (refined.disparityNearHigh, refined.zeroDisparityPlane, "WAFT-Stereo")
+                }
+
+                let reason = waftResult.diagnostics.unreliableReason ?? "Refinement failed"
+                NSLog("[StereoExportCoordinator] WAFT-Stereo unreliable (%@); falling back to RAFT768.", reason)
+                onFallbackNotice?(reason)
+            } catch {
+                let reason = error.localizedDescription
+                NSLog("[StereoExportCoordinator] WAFT-Stereo inference failed (%@); falling back to RAFT768.", reason)
+                onFallbackNotice?(reason)
+            }
         }
 
         let resolvedFlow: StudioRAFTFlowResult
@@ -456,7 +531,8 @@ enum StereoExportCoordinator {
         precomputedDepthH: Int = 0,
         raftFlow: StudioRAFTFlowResult? = nil,
         raftShiftDeltaX: Double = 0.0,
-        releaseRAFTAfterInference: Bool = false
+        releaseRAFTAfterInference: Bool = false,
+        onDepthFallbackNotice: (@Sendable (String) -> Void)? = nil
     ) async throws -> [SpatialDeliveryItem] {
         if layout == .separateLR {
             let ext = imageFormat.fileExtension
@@ -529,6 +605,7 @@ enum StereoExportCoordinator {
                 raftFlow: raftFlow,
                 raftShiftDeltaX: raftShiftDeltaX,
                 releaseRAFTAfterInference: releaseRAFTAfterInference,
+                onDepthFallbackNotice: onDepthFallbackNotice,
                 to: tempURL
             )
         }.value
@@ -672,6 +749,7 @@ enum StereoExportCoordinator {
         raftFlow: StudioRAFTFlowResult? = nil,
         raftShiftDeltaX: Double = 0.0,
         releaseRAFTAfterInference: Bool = false,
+        onDepthFallbackNotice: ((String) -> Void)? = nil,
         to url: URL
     ) -> Bool {
         // 深度・RGB+D 書き出し時は物理 L/R 座標系と cardAlphaMask を保ったまま生成（フレーム枠の黒塗りで深度が汚染されるのを防ぐ）
@@ -706,7 +784,8 @@ enum StereoExportCoordinator {
                 precomputedDepthH: precomputedDepthH,
                 raftFlow: raftFlow,
                 raftShiftDeltaX: raftShiftDeltaX,
-                releaseRAFTAfterInference: releaseRAFTAfterInference
+                releaseRAFTAfterInference: releaseRAFTAfterInference,
+                onFallbackNotice: onDepthFallbackNotice
             ) else {
                 return false
             }

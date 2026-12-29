@@ -492,12 +492,14 @@ private struct AIModelsSettingsTab: View {
     private enum PendingDeleteAlert: Identifiable {
         case sam3
         case auxiliary(model: StudioAuxiliaryModel, ownerFolder: String)
+        case stereoDepth(model: StudioStereoDepthModel)
         case languageModel
 
         var id: String {
             switch self {
             case .sam3: return "sam3"
             case .auxiliary(let model, let owner): return "aux_\(model.rawValue)_\(owner)"
+            case .stereoDepth(let model): return "stereoDepth_\(model.rawValue)"
             case .languageModel: return "languageModel"
             }
         }
@@ -505,6 +507,7 @@ private struct AIModelsSettingsTab: View {
 
     @StateObject private var sam3Downloader = SAM3ModelDownloader()
     @StateObject private var auxDownloader = StudioAuxiliaryModelDownloader(appFolder: "ViewStereo")
+    @StateObject private var stereoDepthDownloader = StudioStereoDepthModelDownloader(appFolder: "ViewStereo")
     @ObservedObject private var llmService = ViewStereoLLMService.shared
     @AppStorage(StereoCardSAM3Fallback.modeDefaultsKey) private var sam3ModeRaw: String = SAM3SegmentationMode.fallback.rawValue
     @ObservedObject var settings: ViewStereoSettings
@@ -513,6 +516,8 @@ private struct AIModelsSettingsTab: View {
     @State private var llmActionNotice: String? = nil
     @State private var auxActionNotice: String? = nil
     @State private var auxStatusTick: Int = 0
+    @State private var stereoDepthActionNotice: String? = nil
+    @State private var stereoDepthStatusTick: Int = 0
     @State private var pendingDeleteAlert: PendingDeleteAlert? = nil
 
     private var isJapanese: Bool {
@@ -704,6 +709,11 @@ private struct AIModelsSettingsTab: View {
 
                 Divider()
 
+                // MARK: - 実写ステレオ深度 AI（WAFT-Stereo オンデマンド導入）
+                stereoDepthSection
+
+                Divider()
+
                 // MARK: - 内蔵修復・解析 AI モデル
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
@@ -850,6 +860,15 @@ private struct AIModelsSettingsTab: View {
                     message: Text(isJapanese ? msgJA : msgEN),
                     primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
                         performDeleteAuxiliaryModel(model)
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .stereoDepth(let model):
+                return Alert(
+                    title: Text(String(localized: "stereo_depth_delete_title")),
+                    message: Text(String(localized: "stereo_depth_delete_message")),
+                    primaryButton: .destructive(Text(isJapanese ? "削除" : "Delete")) {
+                        performDeleteStereoDepthModel(model)
                     },
                     secondaryButton: .cancel()
                 )
@@ -1036,7 +1055,7 @@ private struct AIModelsSettingsTab: View {
                                 }
                             }
                             .buttonStyle(StereoTintedButtonStyle(accent: .brightAmber, compact: true))
-                            .disabled(downloader.isDownloading || auxDownloader.isDownloading)
+                            .disabled(downloader.isDownloading || auxDownloader.isDownloading || stereoDepthDownloader.isDownloading)
                         }
                     }
 
@@ -1152,6 +1171,233 @@ private struct AIModelsSettingsTab: View {
             case .idleWarm:
                 return (String(localized: "llm_state_idle_warm"), .palestineGreen)
             }
+        }()
+
+        Text(label)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundColor(color)
+    }
+
+    private func performDeleteStereoDepthModel(_ model: StudioStereoDepthModel) {
+        do {
+            _ = try stereoDepthDownloader.deleteModel(model)
+            stereoDepthActionNotice = String(localized: "stereo_depth_deleted_notice")
+            stereoDepthStatusTick += 1
+        } catch {
+            stereoDepthDownloader.errorMessage = isJapanese
+                ? "削除に失敗しました: \(error.localizedDescription)"
+                : "Failed to delete: \(error.localizedDescription)"
+        }
+    }
+
+    private func stereoDepthEngineDisplayLabel(_ pref: StereoDepthEnginePreference) -> String {
+        switch pref {
+        case .auto:
+            return String(localized: "stereo_depth_engine_auto")
+        case .waftStereo:
+            return String(localized: "stereo_depth_engine_waft")
+        case .raft:
+            return String(localized: "stereo_depth_engine_raft")
+        }
+    }
+
+    @ViewBuilder
+    private var stereoDepthSection: some View {
+        let model = StudioStereoDepthModel.waftStereoDAv2S640FP16
+        let installed = model.isInstalled(preferredAppFolder: "ViewStereo")
+        let aneValid = installed && model.isANEPrewarmCacheValid()
+        let totalBytes = installed ? model.installedTotalBytes(preferredAppFolder: "ViewStereo") : 0
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "cube.transparent")
+                    .font(.title3)
+                    .foregroundColor(.brightTeal)
+                    .frame(width: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "stereo_depth_section_title"))
+                        .font(.headline)
+                    Text(String(localized: "stereo_depth_section_description"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 6)
+
+                stereoDepthStateBadge(
+                    isDownloading: stereoDepthDownloader.isDownloading,
+                    isPrewarming: stereoDepthDownloader.isPrewarmingANE,
+                    isInstalled: installed,
+                    isANEValid: aneValid
+                )
+            }
+
+            HStack(spacing: 10) {
+                Picker(String(localized: "stereo_depth_engine_picker_label"), selection: $settings.stereoDepthEngineRaw) {
+                    ForEach(StereoDepthEnginePreference.allCases) { pref in
+                        Text(stereoDepthEngineDisplayLabel(pref)).tag(pref.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: 420)
+                Spacer()
+            }
+
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isJapanese ? model.displayName : model.displayNameEN)
+                        .font(.system(.subheadline, design: .rounded).bold())
+
+                    Text(isJapanese ? model.badgeSummary : model.badgeSummaryEN)
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if installed {
+                        Text(String(
+                            format: String(localized: "stereo_depth_storage_format"),
+                            StudioLanguageModel.formatStorageBytes(totalBytes)
+                        ))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+
+                        if !aneValid && !stereoDepthDownloader.isPrewarmingANE {
+                            Text(String(localized: "stereo_depth_gpu_fallback_hint"))
+                                .font(.caption2)
+                                .foregroundColor(.brightAmber.opacity(0.92))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text(String(localized: "stereo_depth_uninstalled_hint"))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if stereoDepthDownloader.isDownloading {
+                    Button(String(localized: "Cancel")) {
+                        stereoDepthDownloader.cancelDownload()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if stereoDepthDownloader.isPrewarmingANE {
+                    Button(String(localized: "stereo_depth_skip_prewarm_button")) {
+                        stereoDepthDownloader.cancelPrewarm()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if installed {
+                    HStack(spacing: 6) {
+                        if !aneValid {
+                            Button(action: {
+                                stereoDepthActionNotice = nil
+                                stereoDepthDownloader.startBackgroundANEPrewarm(for: model)
+                            }) {
+                                Label(String(localized: "stereo_depth_prewarm_button"), systemImage: "bolt.fill")
+                            }
+                            .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true))
+                            .help(String(localized: "stereo_depth_prewarm_help"))
+                        }
+
+                        Button(role: .destructive) {
+                            pendingDeleteAlert = .stereoDepth(model: model)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(String(localized: "stereo_depth_delete_title"))
+                    }
+                } else {
+                    Button(String(localized: "stereo_depth_download_button")) {
+                        stereoDepthActionNotice = nil
+                        stereoDepthDownloader.downloadModel(model, prewarmANEAfterInstall: true) { _ in
+                            DispatchQueue.main.async {
+                                stereoDepthActionNotice = String(localized: "stereo_depth_installed_notice")
+                                stereoDepthStatusTick += 1
+                            }
+                        }
+                    }
+                    .buttonStyle(StereoTintedButtonStyle(accent: .brightTeal, compact: true))
+                    .disabled(downloader.isDownloading || auxDownloader.isDownloading || llmService.downloader.isDownloading)
+                }
+            }
+
+            if stereoDepthDownloader.isDownloading {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: stereoDepthDownloader.progress)
+                        .tint(.brightTeal)
+                    HStack {
+                        Text(stereoDepthDownloader.statusMessage)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.0f%%", stereoDepthDownloader.progress * 100.0))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
+                }
+            } else if stereoDepthDownloader.isPrewarmingANE {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(stereoDepthDownloader.statusMessage)
+                        .font(.caption)
+                        .foregroundColor(.brightAmber)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(7)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.brightAmber.opacity(0.10)))
+            }
+
+            if let err = stereoDepthDownloader.errorMessage {
+                Text(err)
+                    .font(.caption)
+                    .foregroundColor(.palestineRed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let notice = stereoDepthActionNotice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundColor(.palestineGreen)
+            }
+        }
+        .id(stereoDepthStatusTick)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+    }
+
+    @ViewBuilder
+    private func stereoDepthStateBadge(
+        isDownloading: Bool,
+        isPrewarming: Bool,
+        isInstalled: Bool,
+        isANEValid: Bool
+    ) -> some View {
+        let (label, color): (String, Color) = {
+            if isDownloading {
+                return (String(localized: "stereo_depth_state_downloading"), .brightAmber)
+            }
+            if isPrewarming {
+                return (String(localized: "stereo_depth_state_prewarming"), .brightAmber)
+            }
+            if isInstalled {
+                return isANEValid
+                    ? (String(localized: "stereo_depth_state_ready_ane"), .palestineGreen)
+                    : (String(localized: "stereo_depth_state_ready_gpu"), .brightTeal)
+            }
+            return (String(localized: "stereo_depth_state_uninstalled"), .secondary)
         }()
 
         Text(label)
@@ -1288,7 +1534,7 @@ private struct AIModelsSettingsTab: View {
                 .buttonStyle(.borderedProminent)
                 .tint(model.isColorizerModel ? .pink : .brightTeal)
                 .controlSize(.small)
-                .disabled(auxDownloader.isDownloading || downloader.isDownloading)
+                .disabled(auxDownloader.isDownloading || downloader.isDownloading || stereoDepthDownloader.isDownloading)
             }
         }
         .padding(.vertical, 4)

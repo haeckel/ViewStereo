@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CoreGraphics
 import ImageIO
+import os
 import StereoCore
 import StereoStudioCore
 import SwiftUI
@@ -10,6 +11,33 @@ import simd
 
 /// 単枚・Quick Export・調整レポート・Spatial Delivery・Send to Studio ハンドオフ接続
 extension ViewStereoViewModel {
+    /// 深度書き出し・Studio ハンドオフ経路で、事前に RAFT768 フル推論を走らせる必要があるか判定する。
+    /// - 単眼 2D→3D 時: 不要（単眼深度マップを使用）。
+    /// - Cross-Eye Patching 有効時: 2D 密フローが必須のため常に事前推論する。
+    /// - 実写ステレオ深度のみが必要かつ WAFT-Stereo が優先実行される場合:
+    ///   事前 RAFT 推論をスキップし、既存の `cachedRAFTFlow` のみ Gate 1 へ渡す（RAFT 二重実行を回避）。
+    nonisolated static func shouldPrefetchRAFTFlowForDepthPath(
+        needsDepth: Bool,
+        needsCrossEye: Bool,
+        isDepthSynthesized: Bool,
+        preference: StereoDepthEnginePreference = ViewStereoSettings.currentStereoDepthEnginePreference(),
+        isWAFTInstalled: Bool = StudioStereoDepthModel.waftStereoDAv2S640FP16.isInstalled(preferredAppFolder: "ViewStereo")
+    ) -> Bool {
+        if isDepthSynthesized {
+            return false
+        }
+        if needsCrossEye {
+            return true
+        }
+        guard needsDepth else {
+            return false
+        }
+        return !ViewStereoSettings.resolveShouldPreferWAFTStereo(
+            preference: preference,
+            isWAFTInstalled: isWAFTInstalled
+        )
+    }
+
     /// 現在の修復・整準済み画像を共有ステージング経由で他の StereoStudio アプリへハンドオフする
     func sendToStudioApp(_ target: StudioAppTarget) {
         guard hasLoadedImages else { return }
@@ -63,11 +91,17 @@ extension ViewStereoViewModel {
             let monoW = self.cachedDepthW
             let monoH = self.cachedDepthH
 
-            let cachedFlowForHandoff: CachedStereoRAFTFlow? = isDepthSynth
-                ? nil
-                : await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseAIModels)
+            let shouldPrefetchRAFT = Self.shouldPrefetchRAFTFlowForDepthPath(
+                needsDepth: true,
+                needsCrossEye: !crossEyeOpts.isIdentity,
+                isDepthSynthesized: isDepthSynth
+            )
+            let cachedFlowForHandoff: CachedStereoRAFTFlow? = shouldPrefetchRAFT
+                ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseAIModels)
+                : (isDepthSynth ? nil : self.cachedRAFTFlow)
             let flowToUse = cachedFlowForHandoff?.flow
             let flowDeltaTx = cachedFlowForHandoff.map { shiftX - $0.refWindowShiftX } ?? 0.0
+            let fallbackNoticeLock = OSAllocatedUnfairLock<String?>(initialState: nil)
 
             let result: Result<(id: String, directoryURL: URL), Error> = await Task.detached(priority: .userInitiated) {
                 defer {
@@ -97,7 +131,10 @@ extension ViewStereoViewModel {
                         precomputedDepthH: monoH,
                         raftFlow: flowToUse,
                         raftShiftDeltaX: flowDeltaTx,
-                        releaseRAFTAfterInference: releaseAIModels
+                        releaseRAFTAfterInference: releaseAIModels,
+                        onDepthFallbackNotice: { reason in
+                            fallbackNoticeLock.withLock { $0 = reason }
+                        }
                     )
                     return .success(written)
                 } catch {
@@ -109,8 +146,11 @@ extension ViewStereoViewModel {
             switch result {
             case .success(let written):
                 let opened = StudioHandoffManager.openTargetApp(target, id: written.id)
+                let fallbackSuffix = fallbackNoticeLock.withLock { $0 != nil }
+                    ? String(localized: "stereo_depth_raft_fallback_suffix")
+                    : ""
                 statusMessage = opened
-                    ? String(format: String(localized: "Sent to %@ (%@)"), target.displayName, title)
+                    ? String(format: String(localized: "Sent to %@ (%@)"), target.displayName, title) + fallbackSuffix
                     : String(format: String(localized: "Failed to launch %@."), target.displayName)
             case .failure(let error):
                 statusMessage = String(format: String(localized: "Handoff failed: %@"), error.localizedDescription)
@@ -227,12 +267,17 @@ extension ViewStereoViewModel {
                 let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
                 let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
                 let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-                let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
-                let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
+                let shouldPrefetchRAFT = Self.shouldPrefetchRAFTFlowForDepthPath(
+                    needsDepth: needsDepth,
+                    needsCrossEye: !crossEyeOpts.isIdentity,
+                    isDepthSynthesized: isDepthSynth
+                )
+                let cachedFlowForExport: CachedStereoRAFTFlow? = shouldPrefetchRAFT
                     ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
                     : self.cachedRAFTFlow
                 let flowToUse = cachedFlowForExport?.flow
                 let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
+                let fallbackNoticeLock = OSAllocatedUnfairLock<String?>(initialState: nil)
                 let ok = await Task.detached(priority: .userInitiated) {
                     StereoExportCoordinator.renderAndSaveSingleFile(
                         left: lRaw, right: rRaw, width: w, height: h,
@@ -252,11 +297,19 @@ extension ViewStereoViewModel {
                         raftFlow: flowToUse,
                         raftShiftDeltaX: flowDeltaTx,
                         releaseRAFTAfterInference: releaseRAFT,
+                        onDepthFallbackNotice: { reason in
+                            fallbackNoticeLock.withLock { $0 = reason }
+                        },
                         to: url
                     )
                 }.value
                 isProcessing = false
-                statusMessage = ok ? "Saved \(url.lastPathComponent)" : "Failed to save \(url.lastPathComponent)."
+                let fallbackSuffix = fallbackNoticeLock.withLock { $0 != nil }
+                    ? String(localized: "stereo_depth_raft_fallback_suffix")
+                    : ""
+                statusMessage = ok
+                    ? "Saved \(url.lastPathComponent)\(fallbackSuffix)"
+                    : "Failed to save \(url.lastPathComponent)."
             }
         }
     }
@@ -373,12 +426,17 @@ extension ViewStereoViewModel {
             let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
             let crossEyeOpts = self.effectiveCrossEyePatchOptions(ignorePreviewToggle: true)
             let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-            let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
-            let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
+            let shouldPrefetchRAFT = Self.shouldPrefetchRAFTFlowForDepthPath(
+                needsDepth: needsDepth,
+                needsCrossEye: !crossEyeOpts.isIdentity,
+                isDepthSynthesized: isDepthSynth
+            )
+            let cachedFlowForExport: CachedStereoRAFTFlow? = shouldPrefetchRAFT
                 ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
                 : self.cachedRAFTFlow
             let flowToUse = cachedFlowForExport?.flow
             let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
+            let fallbackNoticeLock = OSAllocatedUnfairLock<String?>(initialState: nil)
             let ok: Bool
             if layout == .separateLR {
                 let outL = baseDir.appendingPathComponent("\(base)_L.\(ext)")
@@ -429,13 +487,19 @@ extension ViewStereoViewModel {
                         raftFlow: flowToUse,
                         raftShiftDeltaX: flowDeltaTx,
                         releaseRAFTAfterInference: releaseRAFT,
+                        onDepthFallbackNotice: { reason in
+                            fallbackNoticeLock.withLock { $0 = reason }
+                        },
                         to: outURL
                     )
                 }.value
             }
             isProcessing = false
             if ok {
-                statusMessage = "Quick exported \(base) → \(baseDir.lastPathComponent)/"
+                let fallbackSuffix = fallbackNoticeLock.withLock { $0 != nil }
+                    ? String(localized: "stereo_depth_raft_fallback_suffix")
+                    : ""
+                statusMessage = "Quick exported \(base) → \(baseDir.lastPathComponent)/\(fallbackSuffix)"
                 if let activeID {
                     workspaceItemStatuses[activeID] = .completed
                 }
@@ -505,14 +569,19 @@ extension ViewStereoViewModel {
         let monoH = self.cachedDepthH
         let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         let needsDepth = (layout == .depthMap16 || layout == .rgbd)
-        let needsRAFT = (needsDepth || !crossEyeOpts.isIdentity) && !isDepthSynth
-        let cachedFlowForExport: CachedStereoRAFTFlow? = needsRAFT
+        let shouldPrefetchRAFT = Self.shouldPrefetchRAFTFlowForDepthPath(
+            needsDepth: needsDepth,
+            needsCrossEye: !crossEyeOpts.isIdentity,
+            isDepthSynthesized: isDepthSynth
+        )
+        let cachedFlowForExport: CachedStereoRAFTFlow? = shouldPrefetchRAFT
             ? await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
             : self.cachedRAFTFlow
         let flowToUse = cachedFlowForExport?.flow
         let flowDeltaTx = cachedFlowForExport.map { self.windowShiftX - $0.refWindowShiftX } ?? 0.0
+        let fallbackNoticeLock = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-        return try await StereoExportCoordinator.exportSingleDeliveryItems(
+        let items = try await StereoExportCoordinator.exportSingleDeliveryItems(
             left: lRaw,
             right: rRaw,
             width: w,
@@ -537,7 +606,14 @@ extension ViewStereoViewModel {
             precomputedDepthH: monoH,
             raftFlow: flowToUse,
             raftShiftDeltaX: flowDeltaTx,
-            releaseRAFTAfterInference: releaseRAFT
+            releaseRAFTAfterInference: releaseRAFT,
+            onDepthFallbackNotice: { reason in
+                fallbackNoticeLock.withLock { $0 = reason }
+            }
         )
+        if fallbackNoticeLock.withLock({ $0 != nil }) {
+            statusMessage = String(localized: "stereo_depth_raft_fallback_notice")
+        }
+        return items
     }
 }

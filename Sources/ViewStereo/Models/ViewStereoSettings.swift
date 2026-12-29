@@ -9,11 +9,56 @@ enum ViewStereoSettingsTab: Int, Hashable {
     case library = 2
 }
 
+/// 実写ステレオ深度マップ（16-bit 深度 / RGB+D / Studio ハンドオフ）のエンジン選択ポリシー
+enum StereoDepthEnginePreference: String, CaseIterable, Identifiable, Sendable {
+    /// 既定：WAFT-Stereo 導入済みなら優先、未導入または異常検知時は RAFT768 へ自動フォールバック
+    case auto = "auto"
+    /// WAFT-Stereo を優先（未導入・異常時は安全に RAFT768 へフォールバック）
+    case waftStereo = "waft_stereo"
+    /// 従来の RAFT768（同梱 2D 光フロー）を常に使用
+    case raft = "raft"
+
+    var id: String { rawValue }
+}
+
 /// アプリ設定（UI大文字モード・AI深度モデル・メモリ管理等）
 final class ViewStereoSettings: ObservableObject {
     static let shared = ViewStereoSettings()
+    static let stereoDepthEngineDefaultsKey = "VS.stereoDepthEngine"
 
     @Published var selectedSettingsTab: ViewStereoSettingsTab = .general
+
+    @Published var stereoDepthEngineRaw: String = UserDefaults.standard.string(forKey: ViewStereoSettings.stereoDepthEngineDefaultsKey) ?? StereoDepthEnginePreference.auto.rawValue {
+        didSet {
+            UserDefaults.standard.set(stereoDepthEngineRaw, forKey: Self.stereoDepthEngineDefaultsKey)
+        }
+    }
+
+    var preferredStereoDepthEngine: StereoDepthEnginePreference {
+        get { StereoDepthEnginePreference(rawValue: stereoDepthEngineRaw) ?? .auto }
+        set { stereoDepthEngineRaw = newValue.rawValue }
+    }
+
+    static func currentStereoDepthEnginePreference(defaults: UserDefaults = .standard) -> StereoDepthEnginePreference {
+        guard let raw = defaults.string(forKey: stereoDepthEngineDefaultsKey),
+              let pref = StereoDepthEnginePreference(rawValue: raw) else {
+            return .auto
+        }
+        return pref
+    }
+
+    /// 選択ポリシーとモデル導入状態から WAFT-Stereo 優先実行すべきか決定論的に判定する
+    static func resolveShouldPreferWAFTStereo(
+        preference: StereoDepthEnginePreference,
+        isWAFTInstalled: Bool
+    ) -> Bool {
+        switch preference {
+        case .raft:
+            return false
+        case .auto, .waftStereo:
+            return isWAFTInstalled
+        }
+    }
 
     @Published var autoSwapPseudoscopic: Bool = UserDefaults.standard.object(forKey: "VS.autoSwapPseudoscopic") as? Bool ?? true {
         didSet {

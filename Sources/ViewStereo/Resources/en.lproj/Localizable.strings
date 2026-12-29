@@ -931,3 +931,29 @@
 "llm_vision_visual_tags_help" = "Use Gemma 4 Vision (GPU) to generate objective EN/JA descriptions, IPTC keywords, and estimated era/region for unmarked cards.";
 "llm_vision_visual_section_title" = "Visual Description & IPTC Candidates (VLM)";
 "llm_vision_visual_tags_completed_status" = "Saved VLM visual description and tag candidates.";
+
+/* Step B: WAFT-Stereo Optional Stereo Depth Engine */
+"stereo_depth_section_title" = "Stereo Pair Depth AI (WAFT-Stereo)";
+"stereo_depth_section_description" = "Optional stereo-specialized depth engine for 16-bit Depth Map, 16-bit RGB+D, and Send to DepthStereo / SplatStereo. Color matching and Cross-Eye Patching remain on bundled RAFT768.";
+"stereo_depth_engine_picker_label" = "Stereo Depth Engine";
+"stereo_depth_engine_auto" = "Auto (WAFT-Stereo if installed, fallback to RAFT768)";
+"stereo_depth_engine_waft" = "WAFT-Stereo Preferred (Auto-Fallback on Anomaly)";
+"stereo_depth_engine_raft" = "RAFT768 Fixed (Bundled 2D Optical Flow)";
+"stereo_depth_state_uninstalled" = "Not Installed (RAFT768)";
+"stereo_depth_state_downloading" = "Downloading…";
+"stereo_depth_state_prewarming" = "Optimizing ANE…";
+"stereo_depth_state_ready_ane" = "ANE Ready";
+"stereo_depth_state_ready_gpu" = "GPU Ready";
+"stereo_depth_download_button" = "Download (~142 MB)";
+"stereo_depth_prewarm_button" = "Optimize ANE";
+"stereo_depth_prewarm_help" = "Pre-compile the Neural Engine cache in the background (~25 s) for faster and lower-memory inference.";
+"stereo_depth_skip_prewarm_button" = "Skip";
+"stereo_depth_storage_format" = "Storage used: %@ (Model + Compiled Core ML Cache)";
+"stereo_depth_gpu_fallback_hint" = "Ready on GPU now. Run Optimize ANE (or re-optimize after a macOS update) to enable Neural Engine acceleration.";
+"stereo_depth_uninstalled_hint" = "When not installed, ViewStereo uses the bundled RAFT768 model with zero extra storage.";
+"stereo_depth_delete_title" = "Delete WAFT-Stereo Model & Cache";
+"stereo_depth_delete_message" = "Delete the downloaded WAFT-Stereo model package and its Core ML compiled cache? Depth export will automatically return to bundled RAFT768, and you can re-download anytime.";
+"stereo_depth_deleted_notice" = "Deleted WAFT-Stereo model and Core ML cache.";
+"stereo_depth_installed_notice" = "Installed WAFT-Stereo. Optimizing for Neural Engine in the background…";
+"stereo_depth_raft_fallback_suffix" = " (RAFT768 auto-fallback)";
+"stereo_depth_raft_fallback_notice" = "Stereo depth switched automatically to RAFT768 fallback.";
