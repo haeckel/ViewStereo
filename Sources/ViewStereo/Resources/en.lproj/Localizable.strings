@@ -936,9 +936,9 @@
 "stereo_depth_section_title" = "Stereo Pair Depth AI (WAFT-Stereo)";
 "stereo_depth_section_description" = "Optional stereo-specialized depth engine for 16-bit Depth Map, 16-bit RGB+D, and Send to DepthStereo / SplatStereo. Color matching and Cross-Eye Patching remain on bundled RAFT768.";
 "stereo_depth_engine_picker_label" = "Stereo Depth Engine";
-"stereo_depth_engine_auto" = "Auto (WAFT-Stereo if installed, fallback to RAFT768)";
-"stereo_depth_engine_waft" = "WAFT-Stereo Preferred (Auto-Fallback on Anomaly)";
-"stereo_depth_engine_raft" = "RAFT768 Fixed (Bundled 2D Optical Flow)";
+"stereo_depth_engine_auto" = "Auto (Prefer WAFT-Stereo)";
+"stereo_depth_engine_waft" = "Prefer WAFT-Stereo";
+"stereo_depth_engine_raft" = "RAFT768 Only";
 "stereo_depth_state_uninstalled" = "Not Installed (RAFT768)";
 "stereo_depth_state_downloading" = "Downloading…";
 "stereo_depth_state_prewarming" = "Optimizing ANE…";

@@ -942,9 +942,9 @@
 "stereo_depth_section_title" = "実写ステレオ深度 AI (WAFT-Stereo)";
 "stereo_depth_section_description" = "16-bit 深度マップ・16-bit RGB+D 書き出しおよび DepthStereo / SplatStereo 連携用の高精度ステレオ深度エンジンです。色合わせや Cross-Eye 補完は引き続き同梱 RAFT768 を使用します。";
 "stereo_depth_engine_picker_label" = "ステレオ深度エンジン";
-"stereo_depth_engine_auto" = "自動（WAFT-Stereo 優先 / 未導入時は RAFT768）";
-"stereo_depth_engine_waft" = "WAFT-Stereo 優先（異常時は RAFT768 自動退避）";
-"stereo_depth_engine_raft" = "RAFT768 固定（同梱 2D オプティカルフロー）";
+"stereo_depth_engine_auto" = "自動（WAFT-Stereo 優先）";
+"stereo_depth_engine_waft" = "WAFT-Stereo 優先";
+"stereo_depth_engine_raft" = "RAFT768 固定";
 "stereo_depth_state_uninstalled" = "未導入 (RAFT768)";
 "stereo_depth_state_downloading" = "ダウンロード中…";
 "stereo_depth_state_prewarming" = "ANE 最適化中…";
