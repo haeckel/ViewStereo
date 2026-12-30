@@ -4,6 +4,41 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.8.0 リリースノート / Release Notes (2026.12.30)
+Edition: 2026.12 · macOS 27 Native（macOS 27.0+ ネイティブ世代）
+動作要件 / Requirement: macOS 27.0+ (Apple Silicon)
+※ macOS 14〜26 環境では最終互換版 v0.7.2 をご利用ください。
+
+==================================================
+【ViewStereo v0.8.0 新機能・改善点 / New Features & Improvements】
+==================================================
+- macOS 27.0+ ネイティブ基盤統一 ＆ 専用自動更新チャネル (`update-macos27.json`):
+  - 最小システム要件を macOS 27.0+（Apple Silicon）へ統一し、OS 要件ガード付きの専用自動アップデートチャネルへ移行しました（macOS 14〜26 最終互換版 v0.7.2 のチャネル・アーカイブは凍結保護）。
+- WAFT-Stereo 次世代ステレオ深度エンジン統合（オンデマンド・RAFT768 自動フォールバック付き）:
+  - 設定画面から `WAFT-Stereo DAv2S-4`（640×640 FP16 Core ML、BSD 3-Clause / DAv2-S Apache 2.0、SHA-256 検証付き）をオンデマンド取得し、実写ステレオペアからの高精度 16-bit 深度マップ・16-bit RGB+D 書き出しおよび `DepthStereo` / `SplatStereo` Handoff に利用できます（未導入時は同梱 RAFT768 へ自動フォールバック）。
+- Gemma 4 E2B Vision（GPU オンデマンド VLM）＋ Apple `FoundationModels` 3 段フォールバック:
+  - 独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc`）上で画像と OCR を直接理解する Gemma 4 E2B Vision GPU モード（MLDrift / Metal 3 キャッシュ分離管理・XPC 競合修正）を搭載しました。
+  - Gemma 4 未導入時は追加容量 0 MB の Apple Intelligence（`FoundationModels`）へ自動フォールバックし、さらに利用不可時はルールベース抽出へ安全に縮退する 3 段フォールバック構成としました。
+- 片眼 AI 3D サルベージ高品位化（2 層 LDI ソフト境界 Color Unmixing ＆ `highResTileMode` ROI LaMa）:
+  - `StereoStudioCore v1.1.0` のソフト境界 Color Unmixing と高解像度 ROI LaMa クリーンプレート生成を有効化し、片眼救済 3D 合成の輪郭ハロー・遮蔽破綻を大幅に軽減しました。
+- 内部アーキテクチャ整備:
+  - `ViewStereoModels` の 5 ドメイン分割と `StereoCardSegmenter` の Keep Arch 状態分離を実施しました。
+
+--------------------------------------------------
+[v0.8.0 New Features & Highlights]
+- macOS 27.0+ Native Foundation & Dedicated Update Channel (`update-macos27.json`):
+  - Unified the deployment target to macOS 27.0+ (Apple Silicon) and switched auto-updates to the OS-guarded `update-macos27.json` channel while preserving the frozen v0.7.2 release for macOS 14–26 users.
+- Optional WAFT-Stereo Depth Engine with RAFT768 Fallback:
+  - Added on-demand `WAFT-Stereo DAv2S-4` (640×640 FP16 Core ML, BSD 3-Clause / DAv2-S Apache 2.0, SHA-256 verified) with Settings UI for precision 16-bit depth maps, 16-bit RGB+D export, and `DepthStereo`/`SplatStereo` handoff, falling back seamlessly to bundled RAFT768 when not installed.
+- Gemma 4 E2B Vision GPU VLM + Apple `FoundationModels` 3-Tier Fallback:
+  - Integrated on-demand multimodal Gemma 4 E2B Vision GPU inference (separate MLDrift / Metal 3 cache management & XPC race fix) inside the isolated XPC helper, backed by a zero-footprint (0 MB) Apple `FoundationModels` Tier 2 fallback and Tier 3 rule-based fallback.
+- Single-Eye AI 3D Salvage Upgrade (2-Layer LDI Soft-Edge Color Unmixing & `highResTileMode` ROI LaMa):
+  - Enabled `StereoStudioCore v1.1.0` soft-edge Color Unmixing and high-resolution ROI LaMa clean-plate inpainting to suppress edge halos and disocclusion artifacts.
+- Core Modularization:
+  - Split `ViewStereoModels` into 5 domain extensions and isolated Keep Arch state in `StereoCardSegmenter`.
+
+==================================================
+
 ViewStereo v0.7.2 リリースノート / Release Notes (2026.12.29)
 Edition: 2026.12 · Shared Model Hub（共通モデル基盤エディション）
 

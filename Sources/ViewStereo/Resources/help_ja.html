@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.7.2)</title>
+<title>ViewStereo クイックリファレンス (v0.8.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.7.2</span>
+        <span class="ver-pill">v0.8.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -700,7 +700,7 @@
             <li><strong>時代別台紙プリセット（8種）：</strong> Original / Auto Sample / 1900s Keystone Dark / 1880s Buff / 1870s Terracotta・Victorian Green / 1860s Chrome Yellow / 1850s Ivory。</li>
             <li><strong>物理仕様：</strong> Standard (7×3.5 in) / Cabinet / Imperial、印画カット（Arched Top / Rounded / Square）。</li>
             <li><strong>表面 3 領域・裏面 Vision OCR ＆ 再読み取り：</strong> 暖色台紙での誤爆を抑え、下部キャプション分割スキャンと左右マージン全高 ±90° 自動回転で高精度抽出。「OCR 再読み取り」ボタンで再実行でき、活版風再印字＋EXIF/IPTC 埋込に対応。</li>
-            <li><strong>AI アーカイブ構造化 ＆ 日本語訳ドラフト（macOS 27.0+）：</strong> 独立 XPC 上の Gemma 4 E2B（ANE / 完全オフライン）で Pass 1 構造化抽出（<code>Original Title</code> 主表示＋日本語タイトル AI ドラフト・ブラウザ検索索引連携・<code>.vslib</code> 2層キャッシュ <code>auto/</code> 保存＆手動 <code>items/</code> 非上書き保護）とオンデマンド Pass 2 日本語訳ドラフト生成を実行。macOS 14〜26 ではルールベース簡易抽出で安全動作。</li>
+            <li><strong>AI アーカイブ構造化 ＆ 日本語訳ドラフト（Gemma 4 Vision GPU ＋ FoundationModels 3 段フォールバック）：</strong> 独立 XPC 上の Gemma 4 E2B（テキスト ANE ＋ オンデマンド Vision GPU〔MLDrift / Metal 3〕・完全オフライン）で画像と OCR を直接理解した Pass 1 構造化抽出・Pass 2 日本語訳ドラフト生成を実行。Gemma 4 未導入時は追加容量 0 MB の Apple <code>FoundationModels</code>（Apple Intelligence）へ自動フォールバックし、利用不可環境ではルールベース抽出へ安全に縮退します。</li>
           </ul>
         </div>
 
@@ -761,6 +761,17 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b00000. v0.8.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.0</span> macOS 27.0+ 基盤統一・WAFT-Stereo オンデマンド深度・Gemma 4 Vision GPU＋FoundationModels 3 段フォールバック・2 層 LDI ROI LaMa</h2>
+      <ul>
+        <li><strong>macOS 27.0+ ネイティブ基盤統一 ＆ 専用自動更新チャネル</strong>：最小動作要件を <strong>macOS 27.0+（Apple Silicon）</strong>へ統一し、OS 要件ガード付きの <code>update-macos27.json</code> チャネルへ移行しました（<code>macOS 14〜26</code> 環境では最終互換版 <code>v0.7.2</code> をアーカイブ維持）。</li>
+        <li><strong>WAFT-Stereo 次世代ステレオ深度エンジン（オンデマンド・RAFT768 自動フォールバック付き）</strong>：設定（<kbd>⌘</kbd><kbd>,</kbd>）＞「AI モデル」から <code>WAFT-Stereo DAv2S-4</code>（640×640 FP16 Core ML、BSD 3-Clause / DAv2-S Apache 2.0、SHA-256 検証付き）を導入でき、高精度 16-bit 深度マップ・16-bit RGB+D 書き出し・<code>DepthStereo</code> / <code>SplatStereo</code> 連携を実行できます（未導入時は同梱 RAFT768 へ自動フォールバック）。</li>
+        <li><strong>Gemma 4 E2B Vision（GPU オンデマンド VLM）＋ Apple <code>FoundationModels</code> 3 段フォールバック</strong>：独立 XPC Service 上で画像＋OCR を直接理解する Gemma 4 E2B Vision GPU モード（MLDrift / Metal 3 キャッシュ分離管理・XPC 競合修正）を搭載。Gemma 4 未導入時は追加容量 0 MB の Apple <code>FoundationModels</code>、利用不可時はルールベースへ自動縮退します。</li>
+        <li><strong>片眼 AI 3D サルベージ高品位化（2 層 LDI ソフト境界 Color Unmixing ＆ <code>highResTileMode</code> ROI LaMa）</strong>：前景エッジの色にじみ（ハロー）を抑制し、高解像度 ROI LaMa で背景遮蔽領域を精緻補完します。</li>
+      </ul>
     </section>
 
     <!-- 5b0000. v0.7.1 -->

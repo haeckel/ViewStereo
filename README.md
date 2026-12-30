@@ -1,9 +1,9 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.7.2-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.8.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
-[![Platform](https://img.shields.io/badge/platform-macOS%2014.0+-lightgrey.svg)](https://apple.co/macos)
-[![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20Stereo%20Window%20%7C%20Digital%20Remount-orange.svg)](https://viewstereo.p-media.jp/)
+[![Platform](https://img.shields.io/badge/platform-macOS%2027.0+-lightgrey.svg)](https://apple.co/macos)
+[![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20WAFT--Stereo%20%7C%20Gemma%204%20Vision-orange.svg)](https://viewstereo.p-media.jp/)
 
 **ViewStereo** is a professional macOS studio application for automatically detecting, geometrically rectifying, and restoring 19th-century historical stereoview cards (stereographs / stereo cards) and modern stereo photographs into pristine digital 3D media—including Apple Vision Pro Spatial Photos (MV-HEVC), Side-by-Side (SBS), Anaglyph, MPO, and digitally remounted archival stereoview cards.
 
@@ -11,11 +11,18 @@
 > **Early Development Status & User Participation / 開発初期段階のお知らせ**
 > **ViewStereo** is currently under **active development** and in an **early stage of development** (現在開発中・特に開発初期段階). Users who download and use this application are participating in **improving the app's specifications and debugging** (アプリの仕様向上およびデバッグ作業へのご協力). Please expect potential instability, unexpected bugs, and breaking changes to features or UI as development evolves.
 
-Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage, 3-region front-face & Verso Vision OCR, Cross-Eye Patching, on-device Language AI archival structuring (Gemma 4 E2B on Apple Silicon macOS 27.0+ via isolated XPC), and historical digital remounting in a native Dark-First macOS 14.0+ workflow (DMG ~**192 MiB / 201 MB**, ~**257 MB** expanded, with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
+Designed as the archival restoration and geometric alignment flagship in the **Stereo Creative Studio** family (alongside **2DtoStereo**, **SplatStereo**, **DepthStereo**, and **PanorStereo**), **ViewStereo** focuses exclusively on real stereoscopic photography—combining Core ML segmentation (`StereoCardSeg` + `SAM 2.1 Tiny` / `SAM 3`), 7-DoF symmetric homography optimization, intelligent stereo window placement, Single-Eye AI 3D Salvage (2-layer LDI soft-edge Color Unmixing & `highResTileMode` ROI LaMa), optional WAFT-Stereo stereo depth estimation, 3-region front-face & Verso Vision OCR, Cross-Eye Patching, on-device multimodal Language AI (Gemma 4 E2B Text ANE + Vision GPU via isolated XPC with zero-footprint Apple `FoundationModels` fallback), and historical digital remounting in a native Dark-First **macOS 27.0+** Apple Silicon workflow (with on-demand shared AI models). For dedicated 2D-to-3D photo and video conversion, use our companion app **2DtoStereo**.
 
 ---
 
 ## 🚀 Key Features
+
+### 🌟 v0.8.0 New: macOS 27.0+ Native Foundation, WAFT-Stereo Depth, Gemma 4 Vision GPU + FoundationModels 3-Tier Fallback & 2-Layer LDI ROI LaMa
+- **`macOS 27.0+` ネイティブ基盤統一（`Edition: 2026.12 · macOS 27 Native`）**: 最小システム要件を `macOS 27.0+`（Apple Silicon）へ統一し、OS 要件ガード付きの専用自動アップデートチャネル（`update-macos27.json`）へ移行しました（`macOS 14〜26` 環境向けには最終互換版 `v0.7.2` を公式サイト・GitHub Releases でアーカイブ維持します）。
+- **WAFT-Stereo 次世代ステレオ深度エンジン統合（オンデマンド・RAFT768 自動フォールバック付き）**: 設定画面から `WAFT-Stereo DAv2S-4`（640×640 FP16 Core ML、BSD 3-Clause / DAv2-S Apache 2.0、SHA-256 検証付き）をオンデマンド導入でき、実写ステレオペアからの高精度 16-bit 深度マップ・16-bit RGB+D 書き出し・`DepthStereo` / `SplatStereo` Handoff に対応しました（未導入時は同梱 RAFT768 へ自動フォールバック）。
+- **Gemma 4 E2B Vision（GPU オンデマンド VLM）＋ Apple `FoundationModels` 3 段フォールバック**: 独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc`）上で画像と OCR を直接理解する Gemma 4 E2B Vision GPU モード（MLDrift / Metal 3 キャッシュ分離管理・XPC 競合修正）を統合。Gemma 4 未導入時は追加容量 0 MB の Apple Intelligence（`FoundationModels`）へ自動フォールバックし、さらに利用不可環境ではルールベース抽出へ安全に縮退する 3 段構成を採用しました。
+- **片眼 AI 3D サルベージ高品位化（2 層 LDI ソフト境界 Color Unmixing ＆ `highResTileMode` ROI LaMa）**: `StereoStudioCore v1.1.0` のソフト境界 Color Unmixing と高解像度 ROI LaMa インペインティングを有効化し、片眼救済 3D 合成時の輪郭ハローや遮蔽領域の破綻を大幅に低減しました。
+- **内部アーキテクチャ整理**: `ViewStereoModels` の 5 ドメイン分割と `StereoCardSegmenter` の Keep Arch 状態分離を実施し、将来のマルチウィンドウ・保守性を強化しました。
 
 ### 🎯 v0.7.2 New: Inscribed Crop Inner, Unified WYSIWYG/Restored Handoff & Cross-Eye Export Parity
 - **矩形クロップ (`.cropInner`) の最大面積・軸平行内接矩形クロップ実装 ＆ アーチマスク整理**: 左右実マスク交差（高アルファ閾値＋解像度適応安全インセット）から最大面積・軸平行内接矩形を厳密算出し、四隅丸角・アーチ台紙角を完全除去（自動抽出および `maskGuideOverride` / Dewarp 両経路で一貫適用）。`.cropInner` 時の不要なアーチマスク残留も遮断しました。
@@ -247,9 +254,10 @@ flowchart LR
 
 ## 📦 System Requirements
 
-- **Operating System**: macOS 14.0 (Sonoma) or macOS 15.0+ (Sequoia)
-- **Hardware**: Apple Silicon Mac (M1 / M2 / M3 / M4, Pro / Max / Ultra) recommended
-- **Memory**: 8 GB RAM minimum (16 GB+ recommended for high-resolution 4K–8K archival scans and batch processing)
+- **Operating System**: **macOS 27.0 or later** (Apple Silicon Required)
+  - *For macOS 14 (Sonoma) – macOS 26 (Tahoe) users, the frozen final compatible release **`v0.7.2`** remains available on the [Official Website](https://viewstereo.p-media.jp/#download) and GitHub Releases.*
+- **Hardware**: Apple Silicon Mac (M1 / M2 / M3 / M4, Pro / Max / Ultra)
+- **Memory**: 8 GB RAM minimum (16 GB+ recommended for high-resolution 4K–8K archival scans, WAFT-Stereo, Gemma 4 E2B Vision, and batch processing)
 
 ---
 

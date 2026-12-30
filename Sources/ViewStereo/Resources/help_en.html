@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.7.2)</title>
+<title>ViewStereo Quick Reference (v0.8.0)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.7.2</span>
+        <span class="ver-pill">v0.8.0</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -645,7 +645,7 @@
             <li><strong>8 Era Mount Presets:</strong> Original, Auto Sample, 1900s Keystone Dark, 1880s Buff, 1870s Terracotta / Victorian Green, 1860s Chrome Yellow, 1850s Ivory.</li>
             <li><strong>Physical Specs:</strong> Standard (7×3.5 in), Cabinet, Imperial; Arched Top / Rounded / Square cuts.</li>
             <li><strong>3-Region Front-Face &amp; Verso Vision OCR &amp; Re-read:</strong> Avoids warm-mount false positives with tiled bottom-caption inner scanning and full-height ±90° side-margin auto-rotation; includes a "Re-read OCR" button alongside letterpress reprinting and EXIF/IPTC metadata embedding.</li>
-            <li><strong>AI Archival Structuring &amp; Japanese Draft (macOS 27.0+):</strong> Runs Gemma 4 E2B (ANE / 100% offline) inside an isolated XPC worker for Pass 1 structured extraction (<code>Original Title</code> primary display + Japanese AI title draft, File Browser search indexing, <code>.vslib</code> 2-layer cache saving to <code>auto/</code> without overwriting manual <code>items/</code>) and on-demand Pass 2 Japanese translation drafting. On macOS 14–26, rule-based parsing runs safely with guidance.</li>
+            <li><strong>AI Archival Structuring &amp; Japanese Draft (Gemma 4 Vision GPU + FoundationModels 3-Tier Fallback):</strong> Runs Gemma 4 E2B (Text ANE + on-demand Vision GPU via MLDrift / Metal 3, 100% offline) inside an isolated XPC worker for multimodal Pass 1 structuring and Pass 2 Japanese translation drafting. When Gemma 4 is not installed, automatically falls back to zero-footprint (0 MB) Apple <code>FoundationModels</code> (Apple Intelligence), then safely to rule-based extraction.</li>
           </ul>
         </div>
 
@@ -706,6 +706,17 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b00000. v0.8.0 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.0</span> macOS 27.0+ Native Foundation, WAFT-Stereo Depth, Gemma 4 Vision GPU + FoundationModels 3-Tier Fallback &amp; 2-Layer LDI ROI LaMa</h2>
+      <ul>
+        <li><strong>macOS 27.0+ Native Foundation &amp; Dedicated Update Channel</strong>: Unified the minimum requirement to <strong>macOS 27.0+ (Apple Silicon)</strong> and transitioned auto-updates to the OS-guarded <code>update-macos27.json</code> channel (frozen <code>v0.7.2</code> remains archived for macOS 14–26).</li>
+        <li><strong>Optional WAFT-Stereo Depth Engine (with RAFT768 Fallback)</strong>: Download <code>WAFT-Stereo DAv2S-4</code> (640×640 FP16 Core ML, BSD 3-Clause / DAv2-S Apache 2.0, SHA-256 verified) on demand via Settings (<kbd>⌘</kbd><kbd>,</kbd>) &gt; AI Models for precision 16-bit depth maps, 16-bit RGB+D export, and <code>DepthStereo</code> / <code>SplatStereo</code> handoff (automatically falls back to bundled RAFT768 when not installed).</li>
+        <li><strong>Gemma 4 E2B Vision (GPU On-Demand VLM) + Apple <code>FoundationModels</code> 3-Tier Fallback</strong>: Added multimodal Gemma 4 E2B Vision GPU inference (separate MLDrift / Metal 3 cache management &amp; XPC race fix) inside the isolated XPC helper, falling back automatically to zero-footprint (0 MB) Apple <code>FoundationModels</code> and then rule-based extraction.</li>
+        <li><strong>Single-Eye AI 3D Salvage Upgrade (2-Layer LDI Soft-Edge Color Unmixing &amp; <code>highResTileMode</code> ROI LaMa)</strong>: Suppresses foreground edge halos and improves disocclusion clean-plate inpainting at high resolution.</li>
+      </ul>
     </section>
 
     <!-- 5b0000. v0.7.1 -->

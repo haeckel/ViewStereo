@@ -1,13 +1,15 @@
-# ViewStereo ユーザーマニュアル v0.7.2
+# ViewStereo ユーザーマニュアル v0.8.0
 
 > [!NOTE]
 > **開発初期段階のご案内**
-> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.7.2）です。仕様変更や機能追加が頻繁に行われます。
+> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.8.0）です。仕様変更や機能追加が頻繁に行われます。
 
 > [!TIP]
-> **v0.7.2 の新機能（矩形クロップ最大内接化・Send to Studio 復元/WYSIWYG 統一・Cross-Eye 書き出し整合）**
-> - **矩形クロップ（`.cropInner`）の最大面積・軸平行内接矩形クロップ**: 左右実マスク交差から四隅丸角・アーチ台紙角を完全除去し、不要なアーチマスクの残留を遮断しました。
-> - **再整準順序修正 ＆ Send to Studio (Handoff) 統一**: `applyRecipeAndRealign()` の巻き戻しを遮断し、`Send to Studio` を通常 RGB+D 書き出しと同一の復元パイプライン＆WYSIWYG モード追従へ統一しました。
+> **v0.8.0 の新機能（macOS 27.0+ 基盤統一・WAFT-Stereo 深度・Gemma 4 Vision GPU＋FoundationModels 3 段フォールバック・2 層 LDI ROI LaMa）**
+> - **macOS 27.0+ ネイティブ基盤統一**: 最小システム要件を macOS 27.0+（Apple Silicon）へ統一し、OS 要件ガード付きの専用アップデートチャネル（`update-macos27.json`）へ移行しました（macOS 14〜26 最終互換版は `v0.7.2` としてアーカイブ維持）。
+> - **WAFT-Stereo オンデマンド深度エンジン**: `WAFT-Stereo DAv2S-4`（640×640 FP16 Core ML、BSD 3-Clause / DAv2-S Apache 2.0）による高精度 16-bit 深度マップ・RGB+D 書き出し・Handoff に対応（未導入時は同梱 RAFT768 へ自動フォールバック）。
+> - **Gemma 4 E2B Vision GPU ＋ Apple `FoundationModels` 3 段フォールバック**: 独立 XPC 上の Vision GPU 推論（MLDrift / Metal 3）を統合し、Gemma 4 未導入時は追加容量 0 MB の Apple `FoundationModels` → ルールベースへ自動縮退します。
+> - **片眼 AI 3D サルベージ高品位化**: 2 層 LDI ソフト境界 Color Unmixing ＆ `highResTileMode` ROI LaMa に対応しました。
 
 > [!TIP]
 > **v0.7.1 の新機能（片側破損の相互補完 Cross-Eye Patching：自動候補オーバーレイ ＆ 手動ブラシ補正）**
@@ -47,7 +49,7 @@ ViewStereo は、2D→3D 写真・動画変換の **2DtoStereo**、3D Gaussian S
 
 ## 2. システム要件とインストール
 
-- **対応OS**: **macOS 14.0 (Sonoma) 以降**（本体機能は macOS 14.0+ 維持。オプションのローカル言語 AI〔Gemma 4 E2B Core AI 4K–32K〕のみ **macOS 27.0 以降** の Apple Silicon で独立 XPC Service として動作し、macOS 14〜26 ではルールベース簡易抽出＋案内表示で安全動作）
+- **対応OS**: **macOS 27.0 以降（Apple Silicon 必須）**（`macOS 14〜26` 環境では最終互換版 `v0.7.2` をご利用ください）
 - **ハードウェア**: Apple Silicon Mac（M1 / M2 / M3 / M4 シリーズ推奨）
 - **メモリ**: 8 GB 以上（4K〜8Kの高解像度スキャンやバッチ処理・言語 AI 利用には 16 GB 以上を推奨）
 - **配布サイズ目安**: `ViewStereo.dmg` 約 **191 MiB（201 MB）**、展開後アプリ約 **256 MB**（オンデマンド共有 AI モデルを除く）
@@ -181,7 +183,7 @@ ViewStereo は `StereoCore` エンジンにより、左右画像を対称的に�
 - **アーカイブメタデータ (IPTC) 埋め込み**: 「書き出し時にアーカイブメタデータ (IPTC) を埋め込む」設定を追加し、全書き出し経路で IPTC/EXIF メタデータを付与できるようにしました。
 
 ### ローカル言語 AI によるアーカイブ OCR 構造化 ＆ 日本語訳ドラフト（v0.5.2・macOS 27.0+）
-- **独立 XPC Service による完全オフライン推論**: 設定（`⌘,`）＞「AI モデル」タブから **Gemma 4 E2B (Core AI 4K–32K)**（モデル本体約 `3.20 GB`、Apache 2.0、Hugging Face からレジューム・SHA-256 検証付きオンデマンド取得）＋永続 ANE キャッシュ（約 `1.11 GB`、事前空き容量 `6 GB` 以上、`~/Library/Application Support/StereoStudio/Models/` 共有保存）を導入できます。推論は独立 XPC Service（`jp.p-media.ViewStereo.LLMService.xpc` / `CLiteRTLM_mac` v0.21.0）上で完結し、`macOS 14〜26` ではルールベース簡易抽出＋案内表示で安全に動作します。
+- **独立 XPC Service による完全オフライン推論（Gemma 4 E2B Vision GPU ＋ Apple `FoundationModels` 3 段フォールバック）**: 設定（`⌘,`）＞「AI モデル」タブから **Gemma 4 E2B (Core AI 4K–32K / Vision GPU)**（モデル本体約 `3.20 GB`、Apache 2.0、Hugging Face からレジューム・SHA-256 検証付きオンデマンド取得）＋永続 ANE / MLDrift Vision GPU キャッシュ（共有フォルダ保存）を導入できます。Gemma 4 未導入時は追加容量 0 MB の Apple `FoundationModels`（Apple Intelligence）、さらに利用不可環境ではルールベース簡易抽出へ自動フォールバックします。
 - **初回最適化 ＆ ライフサイクル保護**: 初回のみ ANE 最適化（約 2〜3 分・一時ディスク約 `1 GB` 使用、完了後自動削除）が実行され、設定画面の「今すぐ最適化」ボタンで事前完了できます。運用時はアイドル自動停止（既定 `180 秒`、30 秒／180 秒／手動のみ切替可）、高メモリ推論（Depth Pro 2 / SAM 3 / NAFNet・DDColor）前の自動退避、同期終了による 0 MB リセットで安全にメモリを解放します。
 - **Pass 1 構造化抽出 ＆ Pass 2 日本語訳ドラフト**:
   - **1-shot ハイブリッド Pass 1**: 表面 OCR テキストから `Original Title`（主表示）・日本語タイトル AI ドラフト・撮影地・出版社・推定年代・要約・タグを抽出し、`.vslib` 既存 2 層キャッシュの `auto/` へ保存（手動確定した `items/` は非上書き保護）。ファイルブラウザの横断検索索引にも自動連携します。

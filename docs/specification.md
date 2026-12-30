@@ -1,7 +1,7 @@
-# ViewStereo Technical Specification (v0.7.2)
+# ViewStereo Technical Specification (v0.8.0)
 
 ## 1. System Overview
-**ViewStereo** is a native macOS 14.0+ (SwiftUI / AppKit) application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 3-region front-face OCR, Verso (card back) pairing & dedicated 4-way/multi-column Vision OCR (`StereoCardVersoAnalyzer`), on-device Language AI archival structuring (Gemma 4 E2B on macOS 27.0+ Apple Silicon via isolated XPC with `[CARD SIDE: VERSO_BODY]` support), and modern spatial photo export. It builds upon `StereoStudioCore` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), Vision, and Accelerate (LAPACK). Distribution footprint: `ViewStereo.dmg` ~**192 MiB (201 MB)**, ~**257 MB** expanded (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).
+**ViewStereo** is a native **macOS 27.0+ (Apple Silicon)** SwiftUI / AppKit application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 2-layer LDI soft-edge Color Unmixing & `highResTileMode` ROI LaMa Single-Eye AI 3D Salvage, optional WAFT-Stereo stereo depth estimation (with bundled RAFT768 fallback), 3-region front-face OCR, Verso (card back) pairing & dedicated 4-way/multi-column Vision OCR (`StereoCardVersoAnalyzer`), on-device multimodal Language AI archival structuring (Gemma 4 E2B Text ANE + Vision GPU via isolated XPC with zero-footprint Apple `FoundationModels` Tier 2 fallback), and modern spatial photo export. It builds upon `StereoStudioCore v1.1.0` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), FoundationModels, Vision, Metal, and Accelerate (LAPACK). Distribution footprint: `ViewStereo-macOS27.dmg` (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).
 
 ---
 
@@ -63,7 +63,7 @@ When `StereoCardMode` is `.cropInner` or `.keepArchBlack`:
 ### Stage 6: On-Device Language AI Archival Structuring & Translation (`ViewStereoLLMService.xpc`)
 - **OS Isolation & Runtime**:
   - Main app binary maintains `minos 14.0` with zero link dependency on LiteRT/Core AI.
-  - Isolated XPC Service (`jp.p-media.ViewStereo.LLMService.xpc`, `LSMinimumSystemVersion = 27.0`) embeds `CLiteRTLM_mac.xcframework` v0.21.0 (`arm64` Apple Core AI dispatch) to run **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm`)** 100% offline on Apple Neural Engine (`macOS 14–26` safely falls back to rule-based parsing with guidance).
+  - Isolated XPC Service (`jp.p-media.ViewStereo.LLMService.xpc`, `LSMinimumSystemVersion = 27.0`) embeds `CLiteRTLM_mac.xcframework` v0.21.0 (`arm64` Apple Core AI + MLDrift Metal 3 Vision GPU dispatch) to run **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm`)** 100% offline, with automatic Tier 2 fallback to zero-footprint Apple `FoundationModels` and Tier 3 rule-based extraction.
 - **Model Storage & ANE Lifecycle (`StudioLanguageModel` / `StudioLLMLifecycleController`)**:
   - On-demand Hugging Face download (~`3.20 GB`, Apache 2.0, resumable with SHA-256 verification) + persistent ANE cache (~`1.11 GB`, `>= 6 GB` free space pre-check) under `~/Library/Application Support/StereoStudio/Models/`.
   - First-run ANE optimization (~2–3 min, ~`1 GB` temporary disk auto-cleaned) with **Optimize Now** pre-warm button, idle auto-unload (default `180s`, configurable `30s` / `180s` / manual), automatic pre-inference eviction before high-memory workloads (Depth Pro 2 / SAM 3 / NAFNet / DDColor), and synchronous termination back to 0 MB.

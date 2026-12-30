@@ -121,7 +121,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - **Gemma 4 E2B (`gemma-4-E2B-it_coreai_4k_32k.litertlm` — On-Demand, macOS 27.0+ Apple Silicon)**
   - **Authors**: Google LLC (LiteRT Community distribution on Hugging Face: [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm))
-  - **Role**: Optional 100% on-device (offline) archival OCR structuring and Japanese translation drafting running on Apple Neural Engine (Core AI) via the isolated `jp.p-media.ViewStereo.LLMService.xpc` helper (user-initiated on-demand download from Hugging Face with SHA-256 verification).
+  - **Role**: Optional 100% on-device (offline) archival OCR structuring, Japanese translation drafting, and on-demand multimodal **Vision GPU (MLDrift / Metal 3)** card inspection running via the isolated `jp.p-media.ViewStereo.LLMService.xpc` helper (Apple Neural Engine / Core AI for text + Metal GPU for Vision, user-initiated on-demand download from Hugging Face with SHA-256 verification).
   - **Copyright**: Copyright Google LLC.
   - **License**: Apache License, Version 2.0 ([https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0))
   - **Trademark Notice**: "Google" and "Gemma" are trademarks of Google LLC. ViewStereo is an independent application and is not affiliated with, endorsed by, or sponsored by Google LLC.
@@ -134,8 +134,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **Repository**: [https://github.com/google-ai-edge/LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
 
 ## 8. Apple Frameworks
-- **Core ML & Apple Neural Engine**: Hardware-accelerated on-device inference for card segmentation, mask refinement, deblurring, colorization, and depth estimation.
+- **Core ML & Apple Neural Engine**: Hardware-accelerated on-device inference for card segmentation, mask refinement, deblurring, colorization, monocular depth, and WAFT-Stereo depth estimation.
+- **FoundationModels (Apple Intelligence — macOS 27.0+)**: Zero-footprint (0 MB) on-device system language model serving as the automatic Tier 2 fallback for archival OCR structuring when Gemma 4 E2B is not installed (gracefully degrading to rule-based extraction as Tier 3).
 - **Vision Framework**: Optical Character Recognition (OCR) for historical mount typography extraction, attention-based saliency detection for stereo window placement, and person segmentation for Cha-Cha motion masking.
 - **Accelerate (LAPACK / vImage)**: High-precision linear algebra (`dposv_`) and image processing.
 - **ImageIO & AVFoundation**: Native MV-HEVC Spatial Photo encoding and MPO multi-picture stereo container generation.
-- **SwiftUI & AppKit**: Native macOS Dark-First studio interface.
+- **SwiftUI & AppKit**: Native macOS 27.0+ Dark-First studio interface.
