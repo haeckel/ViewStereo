@@ -149,6 +149,7 @@ extension ViewStereoViewModel {
             cachedPreviewRebaselineField = nil
         } else {
             cachedRAFTFlow = nil
+            cachedWAFTBidirectional = nil
             latestRAFTDisparityAnalysis = nil
             cachedPreviewRebaselineField = nil
         }
@@ -157,6 +158,7 @@ extension ViewStereoViewModel {
     func clearColorCorrectionCache() {
         raftFlowGeneration += 1
         cachedRAFTFlow = nil
+        cachedWAFTBidirectional = nil
         latestRAFTDisparityAnalysis = nil
         cachedColorCorrectionModel = nil
         cachedColorCorrectionRefShiftX = 0.0
@@ -179,24 +181,37 @@ extension ViewStereoViewModel {
         maxDisparityPercent = baseMaxDisparityPercent * effScale
     }
 
-    /// キャッシュ済み共通 RAFT フローから現在の `isSwapped` / `windowShiftX` に対応する精密視差レンジを再評価し、
-    /// 信頼できる場合（インライア >= 10%）は `StereoDepthBudgetMeterView` 向けメトリクスを更新する（追加推論 0ms）。
+    /// キャッシュ済み共通 WAFT-Stereo 2 パス LRC または RAFT フローから現在の `isSwapped` / `windowShiftX` に対応する
+    /// 精密視差レンジを再評価し、信頼できる場合は `StereoDepthBudgetMeterView` 向けメトリクスを更新する（追加推論 0ms）。
     @discardableResult
     func refreshRAFTDisparityMetricsIfAvailable() -> Bool {
         guard isAligned,
               !stereoReconstructionMode.isDepthSynthesized,
-              let cached = cachedRAFTFlow,
               croppedWidth > 0, croppedHeight > 0 else {
             return false
         }
-        let analysis = StudioRAFTDisparityAnalyzer.analyze(
-            flow: cached.flow,
-            cardMask: alignedCardMask,
-            cardMaskWidth: croppedWidth,
-            cardMaskHeight: croppedHeight,
-            isSwapped: isSwapped,
-            shiftDeltaX: windowShiftX - cached.refWindowShiftX
-        )
+        let analysis: StudioRAFTDisparityAnalysis
+        if let waftCached = cachedWAFTBidirectional, waftCached.result.isReliable {
+            analysis = StudioRAFTDisparityAnalyzer.analyze(
+                waftBidirectional: waftCached.result,
+                cardMask: alignedCardMask,
+                cardMaskWidth: croppedWidth,
+                cardMaskHeight: croppedHeight,
+                isSwapped: isSwapped,
+                shiftDeltaX: windowShiftX - waftCached.refWindowShiftX
+            )
+        } else if let cached = cachedRAFTFlow {
+            analysis = StudioRAFTDisparityAnalyzer.analyze(
+                flow: cached.flow,
+                cardMask: alignedCardMask,
+                cardMaskWidth: croppedWidth,
+                cardMaskHeight: croppedHeight,
+                isSwapped: isSwapped,
+                shiftDeltaX: windowShiftX - cached.refWindowShiftX
+            )
+        } else {
+            return false
+        }
         latestRAFTDisparityAnalysis = analysis
         guard analysis.isReliable else { return false }
         baseNearParallaxPercent = analysis.nearPercent
@@ -236,20 +251,25 @@ extension ViewStereoViewModel {
             return
         }
 
-        guard let cached = cachedRAFTFlow else {
+        let hasWAFT = (cachedWAFTBidirectional?.result.isReliable == true)
+        let hasRAFT = (cachedRAFTFlow != nil)
+        if !hasWAFT && !hasRAFT {
             // 色合わせ OFF / Fast Histogram / プレビューキャッシュ直後等は 1 回だけオンデマンド推論してキャッシュ
             guard !isFetchingOnDemandFlowForRebaseline else { return }
             isFetchingOnDemandFlowForRebaseline = true
-            let releaseRAFT = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+            let releaseAI = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { self.isFetchingOnDemandFlowForRebaseline = false }
                 if self.isLoadedFromPreviewCache {
                     _ = await self.ensureFullResAlignedSynced()
-                } else {
-                    _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
                 }
-                if self.cachedRAFTFlow != nil {
+                // WAFT-Stereo が利用可能かつ優先設定なら 2 パス LRC を優先取得し、不通過・未導入時は RAFT へフォールバック
+                let waftRes = await self.resolveOrEstimateWAFTBidirectionalForCurrentAlignedPair(releaseAfterInference: releaseAI)
+                if waftRes == nil {
+                    _ = await self.resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseAI)
+                }
+                if self.cachedWAFTBidirectional?.result.isReliable == true || self.cachedRAFTFlow != nil {
                     self.reapplyBaselineScaleToPreview()
                 }
             }
@@ -258,8 +278,15 @@ extension ViewStereoViewModel {
 
         let pw = previewCroppedWidth
         let ph = previewCroppedHeight
-        let dtx = windowShiftX - cached.refWindowShiftX
         let swapped = isSwapped
+        let dtx: Double
+        if let waftCached = cachedWAFTBidirectional, waftCached.result.isReliable {
+            dtx = windowShiftX - waftCached.refWindowShiftX
+        } else if let cached = cachedRAFTFlow {
+            dtx = windowShiftX - cached.refWindowShiftX
+        } else {
+            return
+        }
 
         let field: StudioRAFTRebaselineField
         if let existing = cachedPreviewRebaselineField,
@@ -267,7 +294,18 @@ extension ViewStereoViewModel {
            existing.isSwapped == swapped,
            abs(existing.shiftDeltaX - dtx) <= 1e-4 {
             field = existing
-        } else {
+        } else if let waftCached = cachedWAFTBidirectional, waftCached.result.isReliable {
+            let built = StudioRAFTRebaseliner.prepareField(
+                waftBidirectional: waftCached.result,
+                width: pw,
+                height: ph,
+                isSwapped: swapped,
+                shiftDeltaX: dtx,
+                cardMask: previewAlignedCardMask
+            )
+            cachedPreviewRebaselineField = built
+            field = built
+        } else if let cached = cachedRAFTFlow {
             let built = StudioRAFTRebaseliner.prepareField(
                 flow: cached.flow,
                 width: pw,
@@ -278,6 +316,8 @@ extension ViewStereoViewModel {
             )
             cachedPreviewRebaselineField = built
             field = built
+        } else {
+            return
         }
 
         let res = StudioRAFTRebaseliner.synthesize(
@@ -311,6 +351,68 @@ extension ViewStereoViewModel {
             browserStore.adjustedItemKeys.insert(relKey)
         }
         invalidatePreviewCacheForCurrentItem()
+    }
+
+    /// 共通 1 枚 WAFT-Stereo 2 パス LRC キャッシュを返す（未キャッシュ時は物理整準済み L/R ペアから 1 回だけオンデマンド推論してキャッシュ）。
+    /// WAFT モデル未導入・RAFT 固定設定・単眼 2D→3D モード・信頼性ゲート不通過時は `nil` を返す。
+    func resolveOrEstimateWAFTBidirectionalForCurrentAlignedPair(
+        releaseAfterInference: Bool
+    ) async -> CachedStereoWAFTBidirectional? {
+        guard !stereoReconstructionMode.isDepthSynthesized else { return nil }
+        if let cached = cachedWAFTBidirectional, cached.result.isReliable {
+            return cached
+        }
+        let pref = ViewStereoSettings.currentStereoDepthEnginePreference()
+        let isInstalled = StudioStereoDepthModel.waftStereoDAv2S640FP16.isInstalled(preferredAppFolder: "ViewStereo")
+        guard ViewStereoSettings.resolveShouldPreferWAFTStereo(preference: pref, isWAFTInstalled: isInstalled) else {
+            return nil
+        }
+
+        let physL = isAligned ? (alignedPreColorLeftRGB ?? alignedLeftRGB) : rawLeftRGB
+        let physR = isAligned ? (alignedPreColorRightRGB ?? alignedRightRGB) : rawRightRGB
+        let w = activeWidth
+        let h = activeHeight
+        let mask = isAligned ? alignedCardMask : nil
+        let existingRAFT = cachedRAFTFlow?.flow
+        guard let l = physL, let r = physR, w >= 16, h >= 16,
+              l.count == w * h * 3, r.count == w * h * 3 else {
+            return nil
+        }
+        let refTx = windowShiftX
+        let estimated: StudioWAFTStereoBidirectionalResult? = await Task.detached(priority: .userInitiated) {
+            ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 600 * 1024 * 1024)
+            var opts = StudioWAFTStereoOptions(
+                computeMode: .autoHybrid,
+                releaseAfterInference: releaseAfterInference,
+                existingRAFTFlowForDYGuard: existingRAFT
+            )
+            if let mask, mask.count == w * h {
+                opts.cardMask = mask
+                opts.cardMaskWidth = w
+                opts.cardMaskHeight = h
+            }
+            return try? StudioWAFTStereoEngine.shared.estimateBidirectionalDisparity(
+                leftRGB: l,
+                rightRGB: r,
+                width: w,
+                height: h,
+                preferredAppFolder: "ViewStereo",
+                options: opts
+            )
+        }.value
+
+        guard let estimated, estimated.isReliable else { return nil }
+        raftFlowGeneration += 1
+        cachedWAFTBidirectional = CachedStereoWAFTBidirectional(
+            result: estimated,
+            refWidth: w,
+            refHeight: h,
+            refWindowShiftX: refTx,
+            sourceGeneration: raftFlowGeneration
+        )
+        cachedPreviewRebaselineField = nil
+        _ = refreshRAFTDisparityMetricsIfAvailable()
+        return cachedWAFTBidirectional
     }
 
     /// 共通 1 枚 RAFT フローキャッシュを返す（未キャッシュ時は現在の物理整準済み L/R ペアから 1 回だけオンデマンド推論してキャッシュ）。
@@ -378,6 +480,7 @@ extension ViewStereoViewModel {
         self.lastFullResRemoveNoise = effectiveRemoveUnilateralNoise
         self.lastFullResColorMode = lastColorMode
         self.cachedRAFTFlow = nil
+        self.cachedWAFTBidirectional = nil
         self.latestRAFTDisparityAnalysis = nil
         self.cachedColorCorrectionModel = nil
         self.cachedColorCorrectionRefShiftX = 0.0

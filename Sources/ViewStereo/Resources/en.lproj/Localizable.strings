@@ -957,3 +957,20 @@
 "stereo_depth_installed_notice" = "Installed WAFT-Stereo. Optimizing for Neural Engine in the background…";
 "stereo_depth_raft_fallback_suffix" = " (RAFT768 auto-fallback)";
 "stereo_depth_raft_fallback_notice" = "Stereo depth switched automatically to RAFT768 fallback.";
+
+/* MARK: - Multiview Export (WAFT-Stereo) */
+"MULTIVIEW EXPORT (WAFT-STEREO)" = "MULTIVIEW EXPORT (WAFT-STEREO)";
+"Synthesize intermediate views between L/R for smooth wiggle GIFs, Looking Glass Quilts, and lenticular prints." = "Synthesize intermediate views between L/R for smooth wiggle GIFs, Looking Glass Quilts, and lenticular prints.";
+"Smooth Wiggle" = "Smooth Wiggle";
+"6 Views" = "6 Views";
+"10 Views" = "10 Views";
+"Lenticular" = "Lenticular";
+"12 Views PNG..." = "12 Views PNG...";
+"Generating Smooth Wiggle GIF..." = "Generating Smooth Wiggle GIF...";
+"Multiview export failed: Disparity field unavailable." = "Multiview export failed: Disparity field unavailable.";
+"Exported Smooth Wiggle GIF: %@" = "Exported Smooth Wiggle GIF: %@";
+"Generating Looking Glass Quilt (%dx%d)..." = "Generating Looking Glass Quilt (%dx%d)...";
+"Exported Quilt PNG: %@" = "Exported Quilt PNG: %@";
+"Export Here" = "Export Here";
+"Generating %d Lenticular Views..." = "Generating %d Lenticular Views...";
+"Exported %d Lenticular Views: %@" = "Exported %d Lenticular Views: %@";

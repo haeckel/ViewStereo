@@ -1806,8 +1806,18 @@ final class ViewStereoViewModel: ObservableObject {
         let sourceGeneration: Int
     }
 
-    // 共通 RAFT フロー＆色合わせ・Re-baselining キャッシュ（現在編集中の 1 枚のみ保持し、画像切替・単眼2D→3D切替時に即解放）
+    /// 現在編集中の 1 枚に対する WAFT-Stereo 2 パス LRC キャッシュ（Re-baselining・密視差解析・多視点合成共用）
+    struct CachedStereoWAFTBidirectional: Sendable {
+        let result: StudioWAFTStereoBidirectionalResult
+        let refWidth: Int
+        let refHeight: Int
+        let refWindowShiftX: Double
+        let sourceGeneration: Int
+    }
+
+    // 共通 RAFT / WAFT-Stereo フロー＆色合わせ・Re-baselining キャッシュ（現在編集中の 1 枚のみ保持し、画像切替・単眼2D→3D切替時に即解放）
     var cachedRAFTFlow: CachedStereoRAFTFlow? = nil
+    var cachedWAFTBidirectional: CachedStereoWAFTBidirectional? = nil
     var latestRAFTDisparityAnalysis: StudioRAFTDisparityAnalysis? = nil
     var raftFlowGeneration: Int = 0
     var cachedRAFTFlowForColor: StudioRAFTFlowResult? { cachedRAFTFlow?.flow }
@@ -4774,29 +4784,53 @@ final class ViewStereoViewModel: ObservableObject {
                 alignedRightRGB = srcBaseR
                 lastFullResBaselineScale = 1.0
             } else {
-                let cachedFlow = await resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
-                if let flow = cachedFlow?.flow {
-                    let flowDeltaTx = curTx - (cachedFlow?.refWindowShiftX ?? curTx)
+                if let waftCached = await resolveOrEstimateWAFTBidirectionalForCurrentAlignedPair(releaseAfterInference: releaseRAFT),
+                   waftCached.result.isReliable {
+                    let waftDeltaTx = curTx - waftCached.refWindowShiftX
                     let reb = await Task.detached(priority: .userInitiated) {
-                        StudioRAFTRebaseliner.rebaseline(
-                            leftRGB: srcBaseL,
-                            rightRGB: srcBaseR,
+                        let field = StudioRAFTRebaseliner.prepareField(
+                            waftBidirectional: waftCached.result,
                             width: cw,
                             height: ch,
-                            flow: flow,
-                            scale: baselineScale,
                             isSwapped: swapped,
-                            shiftDeltaX: flowDeltaTx,
+                            shiftDeltaX: waftDeltaTx,
                             cardMask: mask
+                        )
+                        return StudioRAFTRebaseliner.synthesize(
+                            leftRGB: srcBaseL,
+                            rightRGB: srcBaseR,
+                            field: field,
+                            scale: baselineScale
                         )
                     }.value
                     alignedLeftRGB = reb.leftRGB
                     alignedRightRGB = reb.rightRGB
                     lastFullResBaselineScale = reb.appliedScale
                 } else {
-                    alignedLeftRGB = srcBaseL
-                    alignedRightRGB = srcBaseR
-                    lastFullResBaselineScale = 1.0
+                    let cachedFlow = await resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseRAFT)
+                    if let flow = cachedFlow?.flow {
+                        let flowDeltaTx = curTx - (cachedFlow?.refWindowShiftX ?? curTx)
+                        let reb = await Task.detached(priority: .userInitiated) {
+                            StudioRAFTRebaseliner.rebaseline(
+                                leftRGB: srcBaseL,
+                                rightRGB: srcBaseR,
+                                width: cw,
+                                height: ch,
+                                flow: flow,
+                                scale: baselineScale,
+                                isSwapped: swapped,
+                                shiftDeltaX: flowDeltaTx,
+                                cardMask: mask
+                            )
+                        }.value
+                        alignedLeftRGB = reb.leftRGB
+                        alignedRightRGB = reb.rightRGB
+                        lastFullResBaselineScale = reb.appliedScale
+                    } else {
+                        alignedLeftRGB = srcBaseL
+                        alignedRightRGB = srcBaseR
+                        lastFullResBaselineScale = 1.0
+                    }
                 }
             }
             return true

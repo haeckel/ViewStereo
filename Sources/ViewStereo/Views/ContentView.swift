@@ -3632,6 +3632,7 @@ struct ContentView: View {
     // MARK: - Section 5: Export & Batch Output Tab (⌘5 / ⌥⌘5)
 
     private var exportTabSection: some View {
+        VStack(spacing: 12) {
         InspectorAccordionSection(
             title: "EXPORT & BATCH OUTPUT",
             accentColor: .brightTeal,
@@ -3788,6 +3789,88 @@ struct ContentView: View {
                 }
             }
         }
+        }
+
+        multiviewExportSection
+        }
+    }
+
+    private var multiviewExportSection: some View {
+        let isDisabled = !vm.hasLoadedImages || vm.isProcessing || vm.isBatchRunning || vm.stereoReconstructionMode.isDepthSynthesized
+        return InspectorAccordionSection(
+            title: String(localized: "MULTIVIEW EXPORT (WAFT-STEREO)"),
+            accentColor: .cyan,
+            shortcutHint: "",
+            summary: nil,
+            borderColor: Color.cyan.opacity(0.35),
+            isExpanded: .constant(true)
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "Synthesize intermediate views between L/R for smooth wiggle GIFs, Looking Glass Quilts, and lenticular prints."))
+                    .appSystemFont(size: 10.5)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                // 1. スーパースムーズ・ウィグル (GIF)
+                HStack(spacing: 8) {
+                    Label(String(localized: "Smooth Wiggle"), systemImage: "film.stack")
+                        .appSystemFont(size: 11.5, weight: .semibold)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Button(String(localized: "6 Views")) {
+                        vm.exportSmoothWiggleGIF(steps: 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDisabled)
+
+                    Button(String(localized: "10 Views")) {
+                        vm.exportSmoothWiggleGIF(steps: 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDisabled)
+                }
+
+                Divider().opacity(0.25)
+
+                // 2. Looking Glass Quilt (PNG)
+                HStack(spacing: 8) {
+                    Label("Looking Glass", systemImage: "square.grid.3x3.fill")
+                        .appSystemFont(size: 11.5, weight: .semibold)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Button("5×9 (45)") {
+                        vm.exportLookingGlassQuiltPNG(cols: 5, rows: 9)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDisabled)
+
+                    Button("4×8 (32)") {
+                        vm.exportLookingGlassQuiltPNG(cols: 4, rows: 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDisabled)
+                }
+
+                Divider().opacity(0.25)
+
+                // 3. レンチキュラー印刷用 連番 PNG
+                HStack(spacing: 8) {
+                    Label(String(localized: "Lenticular"), systemImage: "photo.stack")
+                        .appSystemFont(size: 11.5, weight: .semibold)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Button(String(localized: "12 Views PNG...")) {
+                        vm.exportLenticularViews(viewCount: 12)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDisabled)
+                }
+            }
         }
     }
 

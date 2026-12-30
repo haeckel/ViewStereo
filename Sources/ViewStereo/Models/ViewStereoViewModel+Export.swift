@@ -616,4 +616,237 @@ extension ViewStereoViewModel {
         }
         return items
     }
+
+    // MARK: - Multiview Export (Smooth Wiggle GIF / Looking Glass Quilt / Lenticular)
+
+    /// WAFT-Stereo 2 パス LRC（優先）または RAFT768（フォールバック）から多視点合成用視差フィールドを構築する
+    private func resolveMultiviewRebaselineField(
+        width: Int,
+        height: Int,
+        releaseAIModels: Bool
+    ) async -> StudioRAFTRebaselineField? {
+        let swapped = isSwapped
+        let curTx = windowShiftX
+        let mask = activeCardMask
+
+        if let waftCached = await resolveOrEstimateWAFTBidirectionalForCurrentAlignedPair(releaseAfterInference: releaseAIModels),
+           waftCached.result.isReliable {
+            let dtx = curTx - waftCached.refWindowShiftX
+            return await Task.detached(priority: .userInitiated) {
+                StudioRAFTRebaseliner.prepareField(
+                    waftBidirectional: waftCached.result,
+                    width: width,
+                    height: height,
+                    isSwapped: swapped,
+                    shiftDeltaX: dtx,
+                    cardMask: mask
+                )
+            }.value
+        }
+
+        if let raftCached = await resolveOrEstimateRAFTFlowForCurrentAlignedPair(releaseAfterInference: releaseAIModels) {
+            let dtx = curTx - raftCached.refWindowShiftX
+            return await Task.detached(priority: .userInitiated) {
+                StudioRAFTRebaseliner.prepareField(
+                    flow: raftCached.flow,
+                    width: width,
+                    height: height,
+                    isSwapped: swapped,
+                    shiftDeltaX: dtx,
+                    cardMask: mask
+                )
+            }.value
+        }
+
+        return nil
+    }
+
+    /// L〜R 間を滑らかに多視点補間したスーパースムーズ・ウィグルグラム（GIF）を書き出す
+    func exportSmoothWiggleGIF(steps: Int = 6) {
+        guard hasLoadedImages, !isProcessing else { return }
+        let base = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.gif]
+        panel.nameFieldStringValue = "\(base)_SmoothWiggle.gif"
+        guard panel.runModal() == .OK, let outURL = panel.url else { return }
+
+        let releaseAI = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        isProcessing = true
+        statusMessage = String(localized: "Generating Smooth Wiggle GIF...")
+
+        Task {
+            defer { isProcessing = false }
+            if isAligned {
+                _ = await ensureFullResAlignedSynced()
+            }
+            guard let lRaw = activeLeftRGB, let rRaw = activeRightRGB else {
+                statusMessage = String(localized: "Export failed: No active image.")
+                return
+            }
+            let w = activeWidth
+            let h = activeHeight
+            let dispL = isSwapped ? rRaw : lRaw
+            let dispR = isSwapped ? lRaw : rRaw
+            let maskForExport = activeCardMask
+
+            guard let field = await resolveMultiviewRebaselineField(width: w, height: h, releaseAIModels: releaseAI),
+                  field.isReliable else {
+                statusMessage = String(localized: "Multiview export failed: Disparity field unavailable.")
+                return
+            }
+
+            let res: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try StereoMultiviewExporter.exportSmoothWiggleGIF(
+                        leftRGB: dispL,
+                        rightRGB: dispR,
+                        width: w,
+                        height: h,
+                        field: field,
+                        to: outURL,
+                        cardAlphaMask: maskForExport,
+                        steps: steps
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            switch res {
+            case .success:
+                statusMessage = String(format: String(localized: "Exported Smooth Wiggle GIF: %@"), outURL.lastPathComponent)
+            case .failure(let error):
+                statusMessage = String(format: String(localized: "Export failed: %@"), error.localizedDescription)
+            }
+        }
+    }
+
+    /// Looking Glass Studio 互換 Quilt PNG（例: 5x9 = 45 視点）を書き出す
+    func exportLookingGlassQuiltPNG(cols: Int = 5, rows: Int = 9) {
+        guard hasLoadedImages, !isProcessing else { return }
+        let base = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo"
+        let aspect = activeHeight > 0 ? Double(activeWidth) / Double(activeHeight) : 1.0
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = String(format: "%@_qs%dx%da%.2f.png", base, cols, rows, aspect)
+        guard panel.runModal() == .OK, let outURL = panel.url else { return }
+
+        let releaseAI = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        isProcessing = true
+        statusMessage = String(format: String(localized: "Generating Looking Glass Quilt (%dx%d)..."), cols, rows)
+
+        Task {
+            defer { isProcessing = false }
+            if isAligned {
+                _ = await ensureFullResAlignedSynced()
+            }
+            guard let lRaw = activeLeftRGB, let rRaw = activeRightRGB else {
+                statusMessage = String(localized: "Export failed: No active image.")
+                return
+            }
+            let w = activeWidth
+            let h = activeHeight
+            let dispL = isSwapped ? rRaw : lRaw
+            let dispR = isSwapped ? lRaw : rRaw
+            let maskForExport = activeCardMask
+
+            guard let field = await resolveMultiviewRebaselineField(width: w, height: h, releaseAIModels: releaseAI),
+                  field.isReliable else {
+                statusMessage = String(localized: "Multiview export failed: Disparity field unavailable.")
+                return
+            }
+
+            let res: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try StereoMultiviewExporter.exportLookingGlassQuiltPNG(
+                        leftRGB: dispL,
+                        rightRGB: dispR,
+                        width: w,
+                        height: h,
+                        field: field,
+                        to: outURL,
+                        cardAlphaMask: maskForExport,
+                        cols: cols,
+                        rows: rows
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            switch res {
+            case .success:
+                statusMessage = String(format: String(localized: "Exported Quilt PNG: %@"), outURL.lastPathComponent)
+            case .failure(let error):
+                statusMessage = String(format: String(localized: "Export failed: %@"), error.localizedDescription)
+            }
+        }
+    }
+
+    /// レンチキュラー印刷用の多眼連番 PNG をフォルダへ書き出す
+    func exportLenticularViews(viewCount: Int = 12) {
+        guard hasLoadedImages, !isProcessing else { return }
+        let base = leftURL?.deletingPathExtension().lastPathComponent ?? "ViewStereo"
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "Export Here")
+        guard panel.runModal() == .OK, let dirURL = panel.url else { return }
+
+        let targetDir = dirURL.appendingPathComponent("\(base)_Lenticular_\(viewCount)views", isDirectory: true)
+        let releaseAI = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        isProcessing = true
+        statusMessage = String(format: String(localized: "Generating %d Lenticular Views..."), viewCount)
+
+        Task {
+            defer { isProcessing = false }
+            if isAligned {
+                _ = await ensureFullResAlignedSynced()
+            }
+            guard let lRaw = activeLeftRGB, let rRaw = activeRightRGB else {
+                statusMessage = String(localized: "Export failed: No active image.")
+                return
+            }
+            let w = activeWidth
+            let h = activeHeight
+            let dispL = isSwapped ? rRaw : lRaw
+            let dispR = isSwapped ? lRaw : rRaw
+            let maskForExport = activeCardMask
+
+            guard let field = await resolveMultiviewRebaselineField(width: w, height: h, releaseAIModels: releaseAI),
+                  field.isReliable else {
+                statusMessage = String(localized: "Multiview export failed: Disparity field unavailable.")
+                return
+            }
+
+            let res: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try StereoMultiviewExporter.exportLenticularSequence(
+                        leftRGB: dispL,
+                        rightRGB: dispR,
+                        width: w,
+                        height: h,
+                        field: field,
+                        to: targetDir,
+                        baseName: base,
+                        cardAlphaMask: maskForExport,
+                        viewCount: viewCount
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            switch res {
+            case .success:
+                statusMessage = String(format: String(localized: "Exported %d Lenticular Views: %@"), viewCount, targetDir.lastPathComponent)
+            case .failure(let error):
+                statusMessage = String(format: String(localized: "Export failed: %@"), error.localizedDescription)
+            }
+        }
+    }
 }

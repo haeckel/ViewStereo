@@ -963,3 +963,20 @@
 "stereo_depth_installed_notice" = "WAFT-Stereo を導入しました。バックグラウンドで Neural Engine 最適化を実行しています…";
 "stereo_depth_raft_fallback_suffix" = "（RAFT768 自動フォールバック）";
 "stereo_depth_raft_fallback_notice" = "ステレオ深度を RAFT768 へ自動フォールバックして出力しました。";
+
+/* MARK: - Multiview Export (WAFT-Stereo) */
+"MULTIVIEW EXPORT (WAFT-STEREO)" = "多視点出力（WAFT-Stereo）";
+"Synthesize intermediate views between L/R for smooth wiggle GIFs, Looking Glass Quilts, and lenticular prints." = "左右2視点から中間視点を補間し、滑らかな動画や多眼フォーマットで書き出します。";
+"Smooth Wiggle" = "ウィグル GIF";
+"6 Views" = "6視点";
+"10 Views" = "10視点";
+"Lenticular" = "レンチキュラー";
+"12 Views PNG..." = "12視点 PNG 連番...";
+"Generating Smooth Wiggle GIF..." = "滑らかウィグル GIF を生成中...";
+"Multiview export failed: Disparity field unavailable." = "多視点出力に失敗しました: 視差フィールドを取得できません。";
+"Exported Smooth Wiggle GIF: %@" = "滑らかウィグル GIF を書き出しました: %@";
+"Generating Looking Glass Quilt (%dx%d)..." = "Looking Glass Quilt (%dx%d) を生成中...";
+"Exported Quilt PNG: %@" = "Quilt PNG を書き出しました: %@";
+"Export Here" = "ここに書き出す";
+"Generating %d Lenticular Views..." = "レンチキュラー %d 視点を生成中...";
+"Exported %d Lenticular Views: %@" = "レンチキュラー %d 視点を書き出しました: %@";
