@@ -1,4 +1,4 @@
-# ViewStereo Technical Specification (v0.8.0)
+# ViewStereo Technical Specification (v0.8.1)
 
 ## 1. System Overview
 **ViewStereo** is a native **macOS 27.0+ (Apple Silicon)** SwiftUI / AppKit application designed for automated archival stereoview restoration, geometric rectification, stereo window optimization, 2-layer LDI soft-edge Color Unmixing & `highResTileMode` ROI LaMa Single-Eye AI 3D Salvage, optional WAFT-Stereo stereo depth estimation (with bundled RAFT768 fallback), 3-region front-face OCR, Verso (card back) pairing & dedicated 4-way/multi-column Vision OCR (`StereoCardVersoAnalyzer`), on-device multimodal Language AI archival structuring (Gemma 4 E2B Text ANE + Vision GPU via isolated XPC with zero-footprint Apple `FoundationModels` Tier 2 fallback), and modern spatial photo export. It builds upon `StereoStudioCore v1.1.0` and `StereoCore` (`stalign_src`) and leverages Apple Silicon Neural Engine (Core ML / Core AI), FoundationModels, Vision, Metal, and Accelerate (LAPACK). Distribution footprint: `ViewStereo-macOS27.dmg` (with on-demand shared AI models stored under `~/Library/Application Support/StereoStudio/Models/`).

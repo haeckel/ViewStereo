@@ -4,6 +4,28 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.8.1 リリースノート / Release Notes (2026.12.30)
+Edition: 2026.12 · macOS 27 Native（macOS 27.0+ ネイティブ世代）
+動作要件 / Requirement: macOS 27.0+ (Apple Silicon)
+※ macOS 14〜26 環境では最終互換版 v0.7.2 をご利用ください。
+
+==================================================
+【ViewStereo v0.8.1 新機能・改善点 / New Features & Improvements】
+==================================================
+- WAFT-Stereo 2-Pass LRC リベースライン ＆ 高密度視差解析統合:
+  - `StereoStudioCore` の WAFT-Stereo 2-pass Left-Right Consistency（LRC）を視差量調整（Re-baselining）および高密度視差解析へ統合し、遮蔽境界の破綻を抑えた安定した視差再構築を実現しました。
+- 多視点出力（WAFT-Stereo）新搭載:
+  - 左右 2 視点から中間視点を補間合成する「多視点出力（WAFT-Stereo）」を追加。滑らかなウィグル GIF（`6視点` / `10視点`）、Looking Glass Quilt PNG、およびレンチキュラー印刷向け `12視点 PNG 連番...` の直接書き出しに対応しました。
+
+--------------------------------------------------
+[v0.8.1 New Features & Highlights]
+- WAFT-Stereo 2-Pass LRC Re-baselining & Disparity Analysis:
+  - Integrated `StereoStudioCore` WAFT-Stereo 2-pass Left-Right Consistency (LRC) verification into Depth Scale (Re-baselining) and dense disparity analysis for cleaner occlusion handling.
+- Multiview Export (WAFT-Stereo):
+  - Synthesizes intermediate views between L/R for Smooth Wiggle GIFs (`6 Views` / `10 Views`), Looking Glass Quilt PNGs, and lenticular `12 Views PNG...` sequences.
+
+==================================================
+
 ViewStereo v0.8.0 リリースノート / Release Notes (2026.12.30)
 Edition: 2026.12 · macOS 27 Native（macOS 27.0+ ネイティブ世代）
 動作要件 / Requirement: macOS 27.0+ (Apple Silicon)

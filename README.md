@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.8.0-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.8.1-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2027.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20WAFT--Stereo%20%7C%20Gemma%204%20Vision-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,10 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 ---
 
 ## 🚀 Key Features
+
+### 🎞️ v0.8.1 New: WAFT-Stereo 2-Pass LRC Re-baselining, Disparity Analysis & Multiview Export
+- **WAFT-Stereo 2-Pass LRC リベースライン ＆ 高密度視差解析統合**: `StereoStudioCore` の WAFT-Stereo 2-pass Left-Right Consistency（LRC）を視差量調整（Re-baselining）および高密度視差解析へ統合し、遮蔽境界の破綻を抑えた安定した視差再構築を実現しました。
+- **多視点出力（WAFT-Stereo）新搭載**: 左右 2 視点から中間視点を補間合成する「多視点出力（WAFT-Stereo）」を追加。滑らかなウィグル GIF（`6視点` / `10視点`）、Looking Glass Quilt PNG、およびレンチキュラー印刷向け `12視点 PNG 連番...` の直接書き出しに対応しました。
 
 ### 🌟 v0.8.0 New: macOS 27.0+ Native Foundation, WAFT-Stereo Depth, Gemma 4 Vision GPU + FoundationModels 3-Tier Fallback & 2-Layer LDI ROI LaMa
 - **`macOS 27.0+` ネイティブ基盤統一（`Edition: 2026.12 · macOS 27 Native`）**: 最小システム要件を `macOS 27.0+`（Apple Silicon）へ統一し、OS 要件ガード付きの専用自動アップデートチャネル（`update-macos27.json`）へ移行しました（`macOS 14〜26` 環境向けには最終互換版 `v0.7.2` を公式サイト・GitHub Releases でアーカイブ維持します）。

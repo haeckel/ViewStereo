@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.8.0)</title>
+<title>ViewStereo Quick Reference (v0.8.1)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.8.0</span>
+        <span class="ver-pill">v0.8.1</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -706,6 +706,15 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b000000. v0.8.1 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.1</span> WAFT-Stereo 2-Pass LRC Re-baselining, Disparity Analysis &amp; Multiview Export</h2>
+      <ul>
+        <li><strong>WAFT-Stereo 2-Pass LRC Re-baselining &amp; Disparity Analysis</strong>: Integrated <code>StereoStudioCore</code> WAFT-Stereo 2-pass Left-Right Consistency (LRC) verification into Depth Scale (Re-baselining) and dense disparity analysis for cleaner occlusion handling.</li>
+        <li><strong>Multiview Export (WAFT-Stereo)</strong>: Synthesizes intermediate views between L/R for Smooth Wiggle GIFs (<code>6 Views</code> / <code>10 Views</code>), Looking Glass Quilt PNGs, and lenticular <code>12 Views PNG...</code> sequences.</li>
+      </ul>
     </section>
 
     <!-- 5b00000. v0.8.0 -->

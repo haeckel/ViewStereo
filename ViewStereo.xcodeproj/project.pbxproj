@@ -13,6 +13,7 @@
 		SW0101010000000000000001 /* ViewStereoViewModel+RAFT.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */; };
 		SW0101020000000000000001 /* ViewStereoViewModel+Archival.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */; };
 		SW0101030000000000000001 /* ViewStereoViewModel+Export.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */; };
+		SW0101090000000000000001 /* StereoMultiviewExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201090000000000000001 /* StereoMultiviewExporter.swift */; };
 		SW0101040000000000000001 /* ViewStereoViewModel+Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */; };
 		SW0101050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */; };
 		SW0100030000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SW0200030000000000000001 /* ContentView.swift */; };
@@ -131,6 +132,7 @@
 		SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+RAFT.swift"; sourceTree = "<group>"; };
 		SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Archival.swift"; sourceTree = "<group>"; };
 		SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Export.swift"; sourceTree = "<group>"; };
+		SW0201090000000000000001 /* StereoMultiviewExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StereoMultiviewExporter.swift"; sourceTree = "<group>"; };
 		SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+Persistence.swift"; sourceTree = "<group>"; };
 		SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewStereoViewModel+BatchAndViewMaster.swift"; sourceTree = "<group>"; };
 		SW0200030000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -272,6 +274,7 @@
 				SW0201010000000000000001 /* ViewStereoViewModel+RAFT.swift */,
 				SW0201020000000000000001 /* ViewStereoViewModel+Archival.swift */,
 				SW0201030000000000000001 /* ViewStereoViewModel+Export.swift */,
+				SW0201090000000000000001 /* StereoMultiviewExporter.swift */,
 				SW0201040000000000000001 /* ViewStereoViewModel+Persistence.swift */,
 				SW0201050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift */,
 				SW0200660000000000000001 /* ViewStereoDomainTypes.swift */,
@@ -490,6 +493,7 @@
 				SW0101010000000000000001 /* ViewStereoViewModel+RAFT.swift in Sources */,
 				SW0101020000000000000001 /* ViewStereoViewModel+Archival.swift in Sources */,
 				SW0101030000000000000001 /* ViewStereoViewModel+Export.swift in Sources */,
+				SW0101090000000000000001 /* StereoMultiviewExporter.swift in Sources */,
 				SW0101040000000000000001 /* ViewStereoViewModel+Persistence.swift in Sources */,
 				SW0101050000000000000001 /* ViewStereoViewModel+BatchAndViewMaster.swift in Sources */,
 				SW0100030000000000000001 /* ContentView.swift in Sources */,
@@ -637,7 +641,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -662,7 +666,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -688,7 +692,7 @@
 					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
 				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";
@@ -716,7 +720,7 @@
 					"$(SRCROOT)/Vendor/CLiteRTLM_mac",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.8.1;
 				OTHER_LDFLAGS = "-lCLiteRTLM_mac";
 				PRODUCT_BUNDLE_IDENTIFIER = "jp.p-media.ViewStereo.LLMService";
 				PRODUCT_NAME = "jp.p-media.ViewStereo.LLMService";

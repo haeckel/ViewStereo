@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.8.0)</title>
+<title>ViewStereo クイックリファレンス (v0.8.1)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.8.0</span>
+        <span class="ver-pill">v0.8.1</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -761,6 +761,15 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b000000. v0.8.1 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.1</span> WAFT-Stereo 2-Pass LRC リベースライン・視差解析 ＆ 多視点出力（ウィグル GIF / Quilt / レンチキュラー）</h2>
+      <ul>
+        <li><strong>WAFT-Stereo 2-Pass LRC リベースライン ＆ 高密度視差解析統合</strong>：<code>StereoStudioCore</code> の WAFT-Stereo 2-pass Left-Right Consistency（LRC）を視差量調整（Re-baselining）および高密度視差解析へ統合し、遮蔽境界の破綻を抑えた安定した視差再構築を実現しました。</li>
+        <li><strong>多視点出力（WAFT-Stereo）新搭載</strong>：左右 2 視点から中間視点を補間合成する「多視点出力（WAFT-Stereo）」を追加。滑らかなウィグル GIF（<code>6視点</code> / <code>10視点</code>）、Looking Glass Quilt PNG、およびレンチキュラー印刷向け <code>12視点 PNG 連番...</code> の直接書き出しに対応しました。</li>
+      </ul>
     </section>
 
     <!-- 5b00000. v0.8.0 -->
