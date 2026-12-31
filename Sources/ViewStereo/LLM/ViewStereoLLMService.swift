@@ -585,9 +585,14 @@ final class ViewStereoLLMService: ObservableObject {
         await controller?.beginBatchSession()
     }
 
-    func endBatchSession() async {
-        let release = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+    func endBatchSession(forceShutdown: Bool = false) async {
+        let release = forceShutdown || ViewStereoSettings.shared.releaseAIModelsAfterGeneration
         await controller?.endBatchSession(releaseAfterGeneration: release)
+        if release {
+            setVisionGPUActiveFlag(false)
+            isBusy = false
+            statusBannerMessage = nil
+        }
         refreshModelStatus()
     }
 

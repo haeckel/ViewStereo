@@ -3716,7 +3716,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .tint(vm.batchWarningPolicy != .exportAll || vm.batchIncludeSubfolders || vm.batchSaveReport ? .brightTeal : .secondary)
+                .tint(vm.batchWarningPolicy != .exportAll || vm.batchIncludeSubfolders || vm.batchSaveReport || settings.batchPreExtractArchivalMetadata ? .brightTeal : .secondary)
                 .customTooltip(String(localized: "Batch & Output Settings"))
                 .popover(isPresented: $isShowingBatchSettingsPopover, arrowEdge: .leading) {
                     batchSettingsPopoverContent
@@ -3923,6 +3923,13 @@ struct ContentView: View {
                 .disabled(vm.isBatchRunning)
 
             Toggle(String(localized: "Embed Archival Metadata (IPTC) on Export"), isOn: $settings.embedArchivalMetadataOnExport)
+                .appSystemFont(size: 11.5)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(.brightTeal)
+                .disabled(vm.isBatchRunning)
+
+            Toggle(String(localized: "Pre-extract Card OCR & AI Metadata Before Batch"), isOn: $settings.batchPreExtractArchivalMetadata)
                 .appSystemFont(size: 11.5)
                 .toggleStyle(.switch)
                 .controlSize(.small)

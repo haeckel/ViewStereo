@@ -151,6 +151,15 @@ final class ViewStereoSettings: ObservableObject {
         }
     }
 
+    /// フォルダ一括処理（バッチ書き出し）の前に、未解析カードの表面・裏面 Vision OCR と
+    /// Gemma Text Pass 1 構造化抽出をまとめて先行実行し、完了後に Gemma XPC を 1 回だけ終了してから
+    /// 深度・整準・書き出しフェーズへ進むか（既定 false = 安全側オフ）
+    @Published var batchPreExtractArchivalMetadata: Bool = UserDefaults.standard.object(forKey: "VS.batchPreExtractArchivalMetadata") as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(batchPreExtractArchivalMetadata, forKey: "VS.batchPreExtractArchivalMetadata")
+        }
+    }
+
     @Published var startupFolderActionRaw: String = UserDefaults.standard.string(forKey: "VS.startupFolderAction") ?? StartupFolderAction.reopenLastFolder.rawValue {
         didSet {
             UserDefaults.standard.set(startupFolderActionRaw, forKey: "VS.startupFolderAction")

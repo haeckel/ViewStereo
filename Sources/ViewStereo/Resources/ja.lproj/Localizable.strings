@@ -856,6 +856,10 @@
 "Re-read OCR" = "OCR 再読み取り";
 "ocr_reread_button_help" = "元のステレオカード台紙の4領域から最新の Vision OCR でテキストを再読み取りします。";
 "Embed Archival Metadata (IPTC) on Export" = "書き出し時にアーカイブメタデータ (IPTC) を埋め込む";
+"Pre-extract Card OCR & AI Metadata Before Batch" = "バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出";
+"batch_phase1_ocr_progress_format" = "Phase 1/2 — 表裏 OCR 読取中 [%lld/%lld]: %@";
+"batch_phase1_llm_progress_format" = "Phase 1/2 — AI メタデータ抽出中 [%lld/%lld]: %@";
+"batch_phase1_releasing_llm_status" = "Phase 1/2 — 深度処理前に Gemma XPC を解放中...";
 "Symmetric" = "対称";
 "Color Match Strength" = "補正強度";
 "Reset color match strength to 100%" = "色補正強度を 100% に戻す";

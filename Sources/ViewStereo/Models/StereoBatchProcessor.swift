@@ -178,6 +178,7 @@ enum StereoBatchProcessor {
         let initialVerificationsSnapshot: [String: InitialStereoVerificationRecord]
         let archivalLLMSnapshot: [String: ArchivalLLMCacheRecord]
         let embedArchivalMetadataOnExport: Bool
+        let skipInitialLLMEviction: Bool
         let cachedStatusesSnapshot: [String: WorkspaceItemStatus]
         let renderer: MetalWarpRenderer?
     }
@@ -235,7 +236,9 @@ enum StereoBatchProcessor {
         onEvent: @escaping @Sendable (BatchEvent) async -> Void
     ) async {
         if !config.verifyOnly {
-            ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 2_500 * 1024 * 1024)
+            if !config.skipInitialLLMEviction {
+                ViewStereoLLMService.evictSharedForHeavyWorkloadIfNeeded(estimatedBytes: 2_500 * 1024 * 1024)
+            }
             do {
                 try FileManager.default.createDirectory(at: config.outDir, withIntermediateDirectories: true)
             } catch {

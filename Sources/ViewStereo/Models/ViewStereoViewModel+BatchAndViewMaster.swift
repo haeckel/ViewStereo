@@ -263,7 +263,9 @@ extension ViewStereoViewModel {
         itemsOverride: [StereoBatchItem]? = nil,
         verifyOnly: Bool = false,
         outputDirectoryOverride: URL? = nil,
-        suppressCompletionUI: Bool = false
+        suppressCompletionUI: Bool = false,
+        archivalPreExtractOverride: Bool? = nil,
+        llmServiceOverride: ViewStereoLLMService? = nil
     ) {
         guard !isBatchRunning else { return }
         let targetDir = inputDir ?? batchInputFolder ?? workspaceRootFolder ?? itemsOverride?.first?.leftURL.deletingLastPathComponent()
@@ -348,48 +350,35 @@ extension ViewStereoViewModel {
         }
 
         clearCardMountTexts()
-        let config = StereoBatchProcessor.BatchRunConfiguration(
-            items: items,
-            outDir: outDir,
-            verifyOnly: verifyOnly,
-            suppressCompletionUI: suppressCompletionUI,
-            warningPolicy: batchWarningPolicy,
-            cardMode: stereoCardMode,
-            useCoreML: useCoreMLCardSegmentation,
-            interpretation: workspaceDefaultInputInterpretation,
-            useMask: usePersonMotionMask,
-            useSaliency: useAttentionSaliency,
-            keepAR: keepOriginalAspectRatio,
-            colorMode: autoColorMode,
-            colorEngine: effectiveAutoColorEngine,
-            colorStrength: autoColorStrength,
-            baselineScale: stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale,
-            removeNoise: workspaceDefaultRemoveUnilateralNoise,
-            frameStyle: frameStyle,
-            exportLayout: exportLayout,
-            exportImageFormat: exportImageFormat,
-            isSwapped: isSwapped,
-            isNegativeInverted: isNegativeInverted,
-            autoSwapPseudoscopic: ViewStereoSettings.shared.autoSwapPseudoscopic,
-            saveReport: batchSaveReport,
-            preferredDepthEngine: ViewStereoSettings.shared.preferredDepthEngine,
-            virtualDepthBasePercent: virtualDepthBasePercent,
-            depthGamma: depthGamma,
-            releaseAIModelsAfterBatch: ViewStereoSettings.shared.releaseAIModelsAfterGeneration,
-            baseCardConfig: makeCardMountConfig(),
-            defaultRestorationOptions: restOpts,
-            defaultDetailOptions: detailOpts,
-            defaultColorOptions: colorOpts,
-            removeRedStampGlobal: removeRedStampGlobal,
-            defaultRemoveRedStamp: removeStamp,
-            rootForOCR: currentFolderRootURL(),
-            folderSettingsSnapshot: folderSettingsMap,
-            initialVerificationsSnapshot: initialVerificationsMap,
-            archivalLLMSnapshot: archivalLLMMap,
-            embedArchivalMetadataOnExport: ViewStereoSettings.shared.embedArchivalMetadataOnExport,
-            cachedStatusesSnapshot: workspaceItemStatuses,
-            renderer: metalRenderer
-        )
+        let rootForOCR = currentFolderRootURL() ?? targetDir
+        let shouldPreExtractArchival = !verifyOnly
+            && (archivalPreExtractOverride ?? ViewStereoSettings.shared.batchPreExtractArchivalMetadata)
+        let baseCardConfig = makeCardMountConfig()
+        let batchCardMode = stereoCardMode
+        let batchUseCoreML = useCoreMLCardSegmentation
+        let batchInterpretation = workspaceDefaultInputInterpretation
+        let batchUseMask = usePersonMotionMask
+        let batchUseSaliency = useAttentionSaliency
+        let batchKeepAR = keepOriginalAspectRatio
+        let batchColorMode = autoColorMode
+        let batchColorEngine = effectiveAutoColorEngine
+        let batchColorStrength = autoColorStrength
+        let batchBaselineScale = stereoReconstructionMode.isDepthSynthesized ? 1.0 : stereoBaselineScale
+        let batchRemoveNoise = workspaceDefaultRemoveUnilateralNoise
+        let batchFrameStyle = frameStyle
+        let batchExportLayout = exportLayout
+        let batchExportImageFormat = exportImageFormat
+        let batchIsSwapped = isSwapped
+        let batchIsNegativeInverted = isNegativeInverted
+        let batchAutoSwapPseudoscopic = ViewStereoSettings.shared.autoSwapPseudoscopic
+        let batchSaveReportFlag = batchSaveReport
+        let batchPreferredDepthEngine = ViewStereoSettings.shared.preferredDepthEngine
+        let batchVirtualDepthBasePercent = virtualDepthBasePercent
+        let batchDepthGamma = depthGamma
+        let batchReleaseAIModels = ViewStereoSettings.shared.releaseAIModelsAfterGeneration
+        let batchEmbedArchival = ViewStereoSettings.shared.embedArchivalMetadataOnExport
+        let batchWarningPolicySnapshot = batchWarningPolicy
+        let batchRenderer = metalRenderer
 
         isBatchQueueActive = false
         isBatchVerifyOnly = verifyOnly
@@ -406,6 +395,111 @@ extension ViewStereoViewModel {
         let runID = UUID()
         activeBatchRunID = runID
         batchTask = Task { [weak self] in
+            guard let self else { return }
+
+            var didShutdownLLMInPrepass = false
+            if shouldPreExtractArchival {
+                let prepass = await self.runArchivalBatchPrepass(
+                    items: items,
+                    folder: rootForOCR,
+                    cardMode: batchCardMode,
+                    useCoreML: batchUseCoreML,
+                    interpretation: batchInterpretation,
+                    llmService: llmServiceOverride,
+                    onProgress: { @MainActor [weak self] progress in
+                    guard let self, self.activeBatchRunID == runID else { return }
+                    switch progress {
+                    case .scanningOCR(let idx, let total, let label):
+                        self.batchCurrentFile = label
+                        self.batchTotalCount = total
+                        self.batchCompletedCount = idx
+                        self.batchProgress = Double(idx) / Double(max(1, total))
+                        self.statusMessage = String(
+                            format: String(localized: "batch_phase1_ocr_progress_format"),
+                            Int64(idx + 1),
+                            Int64(total),
+                            label
+                        )
+                    case .extractingLLM(let idx, let total, let label):
+                        self.batchCurrentFile = label
+                        self.batchTotalCount = total
+                        self.batchCompletedCount = idx
+                        self.batchProgress = Double(idx) / Double(max(1, total))
+                        self.statusMessage = String(
+                            format: String(localized: "batch_phase1_llm_progress_format"),
+                            Int64(idx + 1),
+                            Int64(total),
+                            label
+                        )
+                    case .shuttingDownLLM:
+                        self.statusMessage = String(localized: "batch_phase1_releasing_llm_status")
+                    }
+                })
+                didShutdownLLMInPrepass = prepass.didStartLLMSession
+
+                if prepass.wasCancelled || Task.isCancelled {
+                    guard self.activeBatchRunID == runID else { return }
+                    self.activeBatchRunID = nil
+                    self.isBatchRunning = false
+                    self.batchTask = nil
+                    self.batchCurrentFile = ""
+                    self.statusMessage = String(localized: "Batch processing cancelled.")
+                    return
+                }
+
+                // Phase 2 開始に向けて進捗カウンタをリセット
+                if self.activeBatchRunID == runID {
+                    self.batchTotalCount = items.count
+                    self.batchCompletedCount = 0
+                    self.batchProgress = 0.0
+                    self.batchCurrentFile = ""
+                }
+            }
+
+            let config = StereoBatchProcessor.BatchRunConfiguration(
+                items: items,
+                outDir: outDir,
+                verifyOnly: verifyOnly,
+                suppressCompletionUI: suppressCompletionUI,
+                warningPolicy: batchWarningPolicySnapshot,
+                cardMode: batchCardMode,
+                useCoreML: batchUseCoreML,
+                interpretation: batchInterpretation,
+                useMask: batchUseMask,
+                useSaliency: batchUseSaliency,
+                keepAR: batchKeepAR,
+                colorMode: batchColorMode,
+                colorEngine: batchColorEngine,
+                colorStrength: batchColorStrength,
+                baselineScale: batchBaselineScale,
+                removeNoise: batchRemoveNoise,
+                frameStyle: batchFrameStyle,
+                exportLayout: batchExportLayout,
+                exportImageFormat: batchExportImageFormat,
+                isSwapped: batchIsSwapped,
+                isNegativeInverted: batchIsNegativeInverted,
+                autoSwapPseudoscopic: batchAutoSwapPseudoscopic,
+                saveReport: batchSaveReportFlag,
+                preferredDepthEngine: batchPreferredDepthEngine,
+                virtualDepthBasePercent: batchVirtualDepthBasePercent,
+                depthGamma: batchDepthGamma,
+                releaseAIModelsAfterBatch: batchReleaseAIModels,
+                baseCardConfig: baseCardConfig,
+                defaultRestorationOptions: restOpts,
+                defaultDetailOptions: detailOpts,
+                defaultColorOptions: colorOpts,
+                removeRedStampGlobal: removeRedStampGlobal,
+                defaultRemoveRedStamp: removeStamp,
+                rootForOCR: rootForOCR,
+                folderSettingsSnapshot: self.folderSettingsMap,
+                initialVerificationsSnapshot: self.initialVerificationsMap,
+                archivalLLMSnapshot: self.archivalLLMMap,
+                embedArchivalMetadataOnExport: batchEmbedArchival,
+                skipInitialLLMEviction: didShutdownLLMInPrepass,
+                cachedStatusesSnapshot: self.workspaceItemStatuses,
+                renderer: batchRenderer
+            )
+
             await StereoBatchProcessor.runBatch(config: config) { @MainActor [weak self] event in
                 self?.handleBatchEvent(event, runID: runID, config: config)
             }

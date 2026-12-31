@@ -668,6 +668,322 @@ extension ViewStereoViewModel {
         }
     }
 
+    /// フォルダ一括処理の前段（Phase 1A: 表面・裏面 Vision OCR → Phase 1B: Gemma Text Pass 1 → 1 回終了）の結果サマリー
+    struct ArchivalBatchPrepassResult: Sendable {
+        let totalItems: Int
+        let frontOCRCount: Int
+        let versoOCRCount: Int
+        let llmExtractedCount: Int
+        let cacheHitCount: Int
+        let skippedEmptyCount: Int
+        let didStartLLMSession: Bool
+        let wasCancelled: Bool
+    }
+
+    /// Phase 1A で用いる表面 3 領域 OCR 結果
+    struct BatchFrontOCRResult: Sendable {
+        let bottomCaption: String
+        let leftMargin: String
+        let rightMargin: String
+    }
+
+    /// Phase 1A/1B 進捗イベント
+    enum ArchivalBatchPrepassProgress: Sendable {
+        case scanningOCR(index: Int, total: Int, label: String)
+        case extractingLLM(index: Int, total: Int, label: String)
+        case shuttingDownLLM
+    }
+
+    /// フォルダ一括バッチ前段のフェーズ分離アーカイブ解析（Phase 1A → Phase 1B → 1 回シャットダウン）。
+    /// - Phase 1A: 未解析カードの表面（Recto）および裏面（Verso）の Vision OCR を一括取得して `.vslib/auto/` へ保存。
+    /// - Phase 1B: 未キャッシュ対象が 1 件以上ある場合のみ `beginBatchSession()` で Gemma XPC を 1 回ウォーム保持して
+    ///   Pass 1 構造化抽出を連続実行し、完了／キャンセルを問わず必ず 1 回だけ `endBatchSession(forceShutdown: true)` で 0 MB 回収する。
+    /// - 未キャッシュ対象が 0 件の場合は `beginBatchSession()` / `warmUp` / `shutdown` を一切呼ばずに即終了する。
+    @discardableResult
+    func runArchivalBatchPrepass(
+        items: [StereoBatchItem],
+        folder: URL,
+        cardMode: StereoCardMode? = nil,
+        useCoreML: Bool? = nil,
+        interpretation: StereoInputInterpretation? = nil,
+        forceRefresh: Bool = false,
+        llmService: ViewStereoLLMService? = nil,
+        frontOCRProvider: (@Sendable (StereoBatchItem, FolderItemSettings?, StereoCardMode, Bool, StereoInputInterpretation) async -> BatchFrontOCRResult?)? = nil,
+        versoOCRProvider: (@Sendable (URL, Int?) async throws -> VersoOCRAnalysisResult)? = nil,
+        onProgress: (@MainActor (ArchivalBatchPrepassProgress) -> Void)? = nil
+    ) async -> ArchivalBatchPrepassResult {
+        let service = llmService ?? .shared
+        let activeCardMode = cardMode ?? stereoCardMode
+        let activeUseCoreML = useCoreML ?? useCoreMLCardSegmentation
+        let activeInterp = interpretation ?? workspaceDefaultInputInterpretation
+
+        let resolveFrontOCR: @Sendable (StereoBatchItem, FolderItemSettings?, StereoCardMode, Bool, StereoInputInterpretation) async -> BatchFrontOCRResult? = frontOCRProvider ?? { item, setting, mode, ml, interp in
+            await Task.detached(priority: .userInitiated) {
+                guard let loaded = StereoBatchProcessor.loadBatchPair(
+                    item: item,
+                    cardMode: mode,
+                    useCoreML: ml,
+                    interpretation: interp,
+                    maskGuideOverride: setting?.maskGuideOverride,
+                    dewarpParams: setting?.cardDewarpParams
+                ),
+                let ctx = loaded.mountContext else {
+                    return nil
+                }
+                let rec = await StereoCardMountRenderer.recognizeTextsFromOriginalMount(ctx: ctx)
+                return BatchFrontOCRResult(
+                    bottomCaption: rec.bottomCaption,
+                    leftMargin: rec.leftMargin,
+                    rightMargin: rec.rightMargin
+                )
+            }.value
+        }
+
+        let resolveVersoOCR: @Sendable (URL, Int?) async throws -> VersoOCRAnalysisResult = versoOCRProvider ?? { versoURL, rotOverride in
+            try await StereoCardVersoAnalyzer.analyze(
+                versoURL: versoURL,
+                rotationOverrideDeg: rotOverride
+            )
+        }
+
+        struct PendingLLMItem {
+            let item: StereoBatchItem
+            let relKey: String
+            let input: ArchivalOCRInput
+        }
+
+        let total = items.count
+        var frontOCRCount = 0
+        var versoOCRCount = 0
+        var cacheHitCount = 0
+        var skippedEmptyCount = 0
+        var pendingLLMItems: [PendingLLMItem] = []
+
+        // Phase 1A: 全対象カードの表面・裏面 Vision OCR を一括走査
+        for (idx, item) in items.enumerated() {
+            if Task.isCancelled {
+                return ArchivalBatchPrepassResult(
+                    totalItems: total,
+                    frontOCRCount: frontOCRCount,
+                    versoOCRCount: versoOCRCount,
+                    llmExtractedCount: 0,
+                    cacheHitCount: cacheHitCount,
+                    skippedEmptyCount: skippedEmptyCount,
+                    didStartLLMSession: false,
+                    wasCancelled: true
+                )
+            }
+
+            onProgress?(.scanningOCR(index: idx, total: total, label: item.displayLabel))
+
+            guard let relKey = WorkspaceFolderSettingsStore.relativeKey(for: item.leftURL, in: folder) else {
+                continue
+            }
+            let manual = folderSettingsMap[relKey]
+            var ver = initialVerificationsMap[relKey]
+
+            // 1. 表面（Recto）OCR 解決：手動入力 → キャッシュ済み → 未解析ならオンデマンド Vision OCR
+            var bottomCaption = (manual?.cardBottomCaption.isEmpty == false ? manual!.cardBottomCaption : (ver?.ocrBottomCaption ?? ""))
+            var leftMargin = (manual?.cardLeftMarginText.isEmpty == false ? manual!.cardLeftMarginText : (ver?.ocrLeftMargin ?? ""))
+            var rightMargin = (manual?.cardRightMarginText.isEmpty == false ? manual!.cardRightMarginText : (ver?.ocrRightMargin ?? ""))
+
+            let hasManualFrontText = !(manual?.cardBottomCaption.isEmpty ?? true)
+                || !(manual?.cardLeftMarginText.isEmpty ?? true)
+                || !(manual?.cardRightMarginText.isEmpty ?? true)
+            let hasCachedFrontOCR = (ver?.ocrBottomCaption != nil)
+
+            if !hasManualFrontText && !hasCachedFrontOCR {
+                if let frontRec = await resolveFrontOCR(item, manual, activeCardMode, activeUseCoreML, activeInterp) {
+                    bottomCaption = frontRec.bottomCaption
+                    leftMargin = frontRec.leftMargin
+                    rightMargin = frontRec.rightMargin
+                    frontOCRCount += 1
+
+                    let updatedVer: InitialStereoVerificationRecord
+                    if var existing = ver {
+                        existing.ocrBottomCaption = frontRec.bottomCaption
+                        existing.ocrLeftMargin = frontRec.leftMargin
+                        existing.ocrRightMargin = frontRec.rightMargin
+                        updatedVer = existing
+                    } else {
+                        // 未検証アイテムのステータスを "ok" と誤認させないよう "ocr_only" で保存
+                        updatedVer = InitialStereoVerificationRecord(
+                            verifiedAt: Date(),
+                            statusKind: "ocr_only",
+                            warningMessage: nil,
+                            verticalRMSE: 0.0,
+                            disparityRangePercent: 0.0,
+                            isPseudoscopic: false,
+                            isStereoMismatch: false,
+                            autoWindowShiftX: 0.0,
+                            autoIsSwapped: false,
+                            autoMaskGuide: nil,
+                            ocrBottomCaption: frontRec.bottomCaption,
+                            ocrTopCenter: "",
+                            ocrLeftMargin: frontRec.leftMargin,
+                            ocrRightMargin: frontRec.rightMargin
+                        )
+                    }
+                    ver = updatedVer
+                    initialVerificationsMap[relKey] = updatedVer
+                    try? WorkspaceFolderSettingsStore.saveItem(
+                        relKey: relKey,
+                        settings: manual,
+                        initialVerification: updatedVer,
+                        archivalLLM: archivalLLMMap[relKey],
+                        versoOCR: versoOCRMap[relKey],
+                        in: folder
+                    )
+                }
+            }
+
+            if Task.isCancelled {
+                return ArchivalBatchPrepassResult(
+                    totalItems: total,
+                    frontOCRCount: frontOCRCount,
+                    versoOCRCount: versoOCRCount,
+                    llmExtractedCount: 0,
+                    cacheHitCount: cacheHitCount,
+                    skippedEmptyCount: skippedEmptyCount,
+                    didStartLLMSession: false,
+                    wasCancelled: true
+                )
+            }
+
+            // 2. 裏面（Verso）OCR 解決：versoURL があり未キャッシュ／指紋不一致なら Vision OCR
+            var versoBody = ""
+            if let versoURL = item.versoURL {
+                let fp = Self.versoFingerprint(for: versoURL, rootFolder: folder)
+                let normalizedOverride = manual?.versoRotationOverride.map { StereoCardVersoAnalyzer.normalizedRotationDegrees($0) }
+                var matchedCachedVerso: VersoOCRCacheRecord? = nil
+                if let cachedVerso = versoOCRMap[relKey], cachedVerso.versoFingerprint == fp {
+                    let rotOK = (normalizedOverride != nil)
+                        ? (cachedVerso.appliedRotationDeg == normalizedOverride)
+                        : (cachedVerso.appliedRotationDeg == cachedVerso.detectedRotationDeg)
+                    if rotOK {
+                        matchedCachedVerso = cachedVerso
+                    }
+                }
+
+                if let cachedVerso = matchedCachedVerso {
+                    versoBody = cachedVerso.extractedText
+                } else {
+                    do {
+                        let analysis = try await resolveVersoOCR(versoURL, normalizedOverride)
+                        let record = VersoOCRCacheRecord(
+                            extractedText: analysis.rawText,
+                            detectedRotationDeg: analysis.detectedRotationDeg,
+                            appliedRotationDeg: analysis.appliedRotationDeg,
+                            isLikelyCatalogList: analysis.isLikelyCatalogList,
+                            versoFingerprint: fp,
+                            extractedAt: Date()
+                        )
+                        versoOCRMap[relKey] = record
+                        versoBody = record.extractedText
+                        versoOCRCount += 1
+                        try? WorkspaceFolderSettingsStore.saveVersoOCRCache(
+                            relKey: relKey,
+                            record: record,
+                            in: folder
+                        )
+                    } catch {
+                        NSLog("[ArchivalBatchPrepass] Verso OCR failed for %@: %@", versoURL.lastPathComponent, error.localizedDescription)
+                    }
+                }
+            } else if let cachedVerso = versoOCRMap[relKey] {
+                versoBody = cachedVerso.extractedText
+            }
+
+            // 3. 表面＋裏面入力構築と LLM キャッシュ事前判定
+            let input = ViewStereoLLMService.makeOCRInput(
+                bottomCaption: bottomCaption,
+                topCenter: "",
+                leftMargin: leftMargin,
+                rightMargin: rightMargin,
+                versoBody: versoBody,
+                sourceURL: item.leftURL
+            )
+            guard !input.isEmpty else {
+                skippedEmptyCount += 1
+                continue
+            }
+
+            let sourceHash = input.rawSourceHash()
+            if !forceRefresh,
+               let cachedLLM = archivalLLMMap[relKey],
+               cachedLLM.rawSourceHash == sourceHash {
+                cacheHitCount += 1
+                continue
+            }
+
+            pendingLLMItems.append(PendingLLMItem(item: item, relKey: relKey, input: input))
+        }
+
+        // 未キャッシュ対象が 0 件またはキャンセル済みなら LLM セッションを一切起動せず即完了
+        guard !pendingLLMItems.isEmpty, !Task.isCancelled else {
+            if frontOCRCount > 0 || versoOCRCount > 0 {
+                syncBrowserOCRSearchIndex()
+            }
+            return ArchivalBatchPrepassResult(
+                totalItems: total,
+                frontOCRCount: frontOCRCount,
+                versoOCRCount: versoOCRCount,
+                llmExtractedCount: 0,
+                cacheHitCount: cacheHitCount,
+                skippedEmptyCount: skippedEmptyCount,
+                didStartLLMSession: false,
+                wasCancelled: Task.isCancelled
+            )
+        }
+
+        // Phase 1B: Gemma Text Pass 1 を 1 回のバッチセッションで連続実行し、終了／キャンセル時は必ず 1 回シャットダウン
+        var llmExtractedCount = 0
+        var wasCancelled = false
+        isRunningArchivalLLM = true
+        archivalLLMWarningMessage = nil
+
+        await service.beginBatchSession()
+        for (llmIdx, pending) in pendingLLMItems.enumerated() {
+            if Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+            onProgress?(.extractingLLM(index: llmIdx, total: pendingLLMItems.count, label: pending.item.displayLabel))
+            let outcome = await service.extractArchivalMetadata(
+                input: pending.input,
+                existingCache: archivalLLMMap[pending.relKey],
+                forceRefresh: forceRefresh
+            )
+            archivalLLMMap[pending.relKey] = outcome.record
+            try? WorkspaceFolderSettingsStore.saveArchivalLLMCache(
+                relKey: pending.relKey,
+                record: outcome.record,
+                in: folder
+            )
+            llmExtractedCount += 1
+            if Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+        }
+
+        onProgress?(.shuttingDownLLM)
+        await service.endBatchSession(forceShutdown: true)
+        isRunningArchivalLLM = false
+        syncBrowserOCRSearchIndex()
+
+        return ArchivalBatchPrepassResult(
+            totalItems: total,
+            frontOCRCount: frontOCRCount,
+            versoOCRCount: versoOCRCount,
+            llmExtractedCount: llmExtractedCount,
+            cacheHitCount: cacheHitCount,
+            skippedEmptyCount: skippedEmptyCount,
+            didStartLLMSession: true,
+            wasCancelled: wasCancelled || Task.isCancelled
+        )
+    }
+
     /// フォルダ内の OCR 済みアイテムに対して一括で Pass 1 抽出を実行する（セッション中は XPC を保持し、完了後に解放ルール適用）
     func runBatchArchivalLLMExtraction(
         forceRefresh: Bool = false,
@@ -675,7 +991,7 @@ extension ViewStereoViewModel {
     ) {
         let llmService = service ?? .shared
         guard let folder = currentFolderRootURL() else { return }
-        let keys = Array(Set(initialVerificationsMap.keys).union(folderSettingsMap.keys)).sorted()
+        let keys = Array(Set(initialVerificationsMap.keys).union(folderSettingsMap.keys).union(versoOCRMap.keys)).sorted()
         guard !keys.isEmpty else { return }
 
         isRunningArchivalLLM = true
@@ -683,19 +999,18 @@ extension ViewStereoViewModel {
 
         Task {
             await llmService.beginBatchSession()
-            defer {
-                Task { await llmService.endBatchSession() }
-            }
             var processed = 0
             for key in keys {
                 if Task.isCancelled { break }
                 let manual = self.folderSettingsMap[key]
                 let ver = self.initialVerificationsMap[key]
+                let versoBody = self.versoOCRMap[key]?.extractedText ?? ""
                 let input = ViewStereoLLMService.makeOCRInput(
                     bottomCaption: (manual?.cardBottomCaption.isEmpty == false ? manual!.cardBottomCaption : (ver?.ocrBottomCaption ?? "")),
                     topCenter: "",
                     leftMargin: (manual?.cardLeftMarginText.isEmpty == false ? manual!.cardLeftMarginText : (ver?.ocrLeftMargin ?? "")),
                     rightMargin: (manual?.cardRightMarginText.isEmpty == false ? manual!.cardRightMarginText : (ver?.ocrRightMargin ?? "")),
+                    versoBody: versoBody,
                     sourceURL: nil
                 )
                 guard !input.isEmpty else { continue }
@@ -712,6 +1027,7 @@ extension ViewStereoViewModel {
                 )
                 processed += 1
             }
+            await llmService.endBatchSession()
             self.isRunningArchivalLLM = false
             self.syncBrowserOCRSearchIndex()
             self.statusMessage = String(

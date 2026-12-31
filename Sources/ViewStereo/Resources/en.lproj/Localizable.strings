@@ -850,6 +850,10 @@
 "Re-read OCR" = "Re-read OCR";
 "ocr_reread_button_help" = "Re-run Vision OCR on all 4 zones of the original stereoview card mount.";
 "Embed Archival Metadata (IPTC) on Export" = "Embed Archival Metadata (IPTC) on Export";
+"Pre-extract Card OCR & AI Metadata Before Batch" = "Pre-extract Card OCR & AI Metadata Before Batch";
+"batch_phase1_ocr_progress_format" = "Phase 1/2 — Reading card OCR [%lld/%lld]: %@";
+"batch_phase1_llm_progress_format" = "Phase 1/2 — Extracting AI metadata [%lld/%lld]: %@";
+"batch_phase1_releasing_llm_status" = "Phase 1/2 — Releasing Gemma XPC before depth pass...";
 "Symmetric" = "Symmetric";
 "Color Match Strength" = "Strength";
 "Reset color match strength to 100%" = "Reset color match strength to 100%";
