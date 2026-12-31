@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo クイックリファレンス (v0.8.1)</title>
+<title>ViewStereo クイックリファレンス (v0.8.2)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -423,7 +423,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> クイックリファレンス</div>
-        <span class="ver-pill">v0.8.1</span>
+        <span class="ver-pill">v0.8.2</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs.html">オンラインマニュアル ↗</a>
     </div>
@@ -761,6 +761,14 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">※ 適用後は Stage 2（アーチ枠・切り抜き）と 7-DoF 整準まで自動再計算されます。「湾曲 OFF」または <kbd>⌘</kbd><kbd>Z</kbd> でいつでも復帰可能です。</p>
       </div>
+    </section>
+
+    <!-- 5b0000000. v0.8.2 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.2</span> フェーズ分割バッチ先行抽出（表裏 OCR ＋ Gemma Text Pass 1 → 一括 XPC 解放 → 深度/書き出し）</h2>
+      <ul>
+        <li><strong>バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出（Phase 1/2 → Phase 2/2）</strong>：新トグル「バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出」を追加。<strong>Phase 1/2</strong> で対象カードの表裏 OCR 読取と Gemma 4 Text Pass 1 AI メタデータ抽出を先に一括完了し、深度推論前に Gemma XPC を <strong>1 回だけ解放</strong>してから、<strong>Phase 2/2</strong> で深度推論・修復・書き出しバッチをクリーンなメモリ状態で連続実行します（都度の XPC ロード／アンロードの繰り返しを解消）。</li>
+      </ul>
     </section>
 
     <!-- 5b000000. v0.8.1 -->

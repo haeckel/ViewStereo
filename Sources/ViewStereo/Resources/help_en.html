@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViewStereo Quick Reference (v0.8.1)</title>
+<title>ViewStereo Quick Reference (v0.8.2)</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="brand-badge">V</div>
         <div class="brand-title">View<span>Stereo</span> Quick Reference</div>
-        <span class="ver-pill">v0.8.1</span>
+        <span class="ver-pill">v0.8.2</span>
       </div>
       <a class="online-btn" href="https://viewstereo.p-media.jp/docs_en.html">Online Manual ↗</a>
     </div>
@@ -706,6 +706,14 @@
         </table>
         <p style="margin-top: 8px; margin-bottom: 0; font-size: 12px;">* Applying Dewarp automatically recalculates Stage 2 (arch/crop) and 7-DoF rectification. Revert anytime with Dewarp OFF or <kbd>⌘</kbd><kbd>Z</kbd>.</p>
       </div>
+    </section>
+
+    <!-- 5b0000000. v0.8.2 -->
+    <section class="card">
+      <h2><span class="sec-tag">v0.8.2</span> Phased Archival Pre-Pass for Batch (Front/Verso OCR + Gemma Text Pass 1 → Single XPC Shutdown → Depth/Export)</h2>
+      <ul>
+        <li><strong>Pre-extract Card OCR &amp; AI Metadata Before Batch (Phase 1/2 → Phase 2/2)</strong>: Adds the "Pre-extract Card OCR &amp; AI Metadata Before Batch" toggle. <strong>Phase 1/2</strong> runs front/verso OCR and Gemma 4 Text Pass 1 AI metadata extraction across the batch first, performs a <strong>single Gemma XPC shutdown</strong> to reclaim memory, and then <strong>Phase 2/2</strong> executes the depth, restoration, and export batch cleanly without repeated XPC reload thrashing.</li>
+      </ul>
     </section>
 
     <!-- 5b000000. v0.8.1 -->

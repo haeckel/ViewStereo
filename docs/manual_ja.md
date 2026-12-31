@@ -1,8 +1,8 @@
-# ViewStereo ユーザーマニュアル v0.8.1
+# ViewStereo ユーザーマニュアル v0.8.2
 
 > [!NOTE]
 > **開発初期段階のご案内**
-> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.8.1）です。仕様変更や機能追加が頻繁に行われます。
+> ViewStereo は現在アクティブに開発が進められている初期バージョン（v0.8.2）です。仕様変更や機能追加が頻繁に行われます。
 
 > [!TIP]
 > **v0.8.0 の新機能（macOS 27.0+ 基盤統一・WAFT-Stereo 深度・Gemma 4 Vision GPU＋FoundationModels 3 段フォールバック・2 層 LDI ROI LaMa）**

@@ -1,6 +1,6 @@
 # ViewStereo 🎞️✨
 
-[![Version](https://img.shields.io/badge/version-0.8.1-brightgreen.svg)](https://viewstereo.p-media.jp/)
+[![Version](https://img.shields.io/badge/version-0.8.2-brightgreen.svg)](https://viewstereo.p-media.jp/)
 [![Status](https://img.shields.io/badge/status-Early%20Development-amber.svg)](#development-status)
 [![Platform](https://img.shields.io/badge/platform-macOS%2027.0+-lightgrey.svg)](https://apple.co/macos)
 [![Technology](https://img.shields.io/badge/tech-Card%20Segmentation%20%7C%207--DoF%20Homography%20%7C%20WAFT--Stereo%20%7C%20Gemma%204%20Vision-orange.svg)](https://viewstereo.p-media.jp/)
@@ -16,6 +16,9 @@ Designed as the archival restoration and geometric alignment flagship in the **S
 ---
 
 ## 🚀 Key Features
+
+### ⚡ v0.8.2 New: Phased Archival Pre-Pass for Batch (Front/Verso OCR + Gemma Text Pass 1 → Single XPC Shutdown → Depth/Export)
+- **バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出（Phase 1/2 → Phase 2/2）**: 新トグル「バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出」を追加。Phase 1/2 で対象カードの表裏 OCR 読取と Gemma 4 Text Pass 1 AI メタデータ抽出を先に一括完了し、深度推論前に Gemma XPC を 1 回だけ解放してから、Phase 2/2 で深度推論・修復・書き出しバッチをクリーンなメモリ状態で連続実行します（都度の XPC ロード／アンロードの繰り返しを解消）。
 
 ### 🎞️ v0.8.1 New: WAFT-Stereo 2-Pass LRC Re-baselining, Disparity Analysis & Multiview Export
 - **WAFT-Stereo 2-Pass LRC リベースライン ＆ 高密度視差解析統合**: `StereoStudioCore` の WAFT-Stereo 2-pass Left-Right Consistency（LRC）を視差量調整（Re-baselining）および高密度視差解析へ統合し、遮蔽境界の破綻を抑えた安定した視差再構築を実現しました。

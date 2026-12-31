@@ -4,6 +4,24 @@ ViewStereo は現在開発中であり、特に開発初期段階のアプリケ
 
 ==================================================
 
+ViewStereo v0.8.2 リリースノート / Release Notes (2026.12.31)
+Edition: 2026.12 · macOS 27 Native（macOS 27.0+ ネイティブ世代）
+動作要件 / Requirement: macOS 27.0+ (Apple Silicon)
+※ macOS 14〜26 環境では最終互換版 v0.7.2 をご利用ください。
+
+==================================================
+【ViewStereo v0.8.2 新機能・改善点 / New Features & Improvements】
+==================================================
+- バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出（Phase 1/2 → Phase 2/2）:
+  - 新トグル「バッチ前にカード表裏 OCR・AI メタデータを先行一括抽出」を追加。Phase 1/2 で対象カードの表裏 OCR 読取と Gemma 4 Text Pass 1 AI メタデータ抽出を先に一括完了し、深度推論前に Gemma XPC を 1 回だけ解放してから、Phase 2/2 で深度推論・修復・書き出しバッチをクリーンなメモリ状態で連続実行します（都度の XPC ロード／アンロードの繰り返しを解消）。
+
+--------------------------------------------------
+[v0.8.2 New Features & Highlights]
+- Pre-extract Card OCR & AI Metadata Before Batch (Phase 1/2 → Phase 2/2):
+  - Adds the "Pre-extract Card OCR & AI Metadata Before Batch" toggle. Phase 1/2 runs front/verso OCR and Gemma 4 Text Pass 1 AI metadata extraction across the batch first, performs a single Gemma XPC shutdown to reclaim memory, and then Phase 2/2 executes the depth, restoration, and export batch cleanly without repeated XPC reload thrashing.
+
+==================================================
+
 ViewStereo v0.8.1 リリースノート / Release Notes (2026.12.30)
 Edition: 2026.12 · macOS 27 Native（macOS 27.0+ ネイティブ世代）
 動作要件 / Requirement: macOS 27.0+ (Apple Silicon)
