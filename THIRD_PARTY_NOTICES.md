@@ -77,7 +77,7 @@ ViewStereo shares the following optional Core ML models across StereoStudio Labs
   - **Authors**: Roman Suvorov et al. (Samsung AI Center, WACV 2022); Core ML conversion by Daisuke Majima ([mlboydaisuke/LaMa-CoreML](https://huggingface.co/mlboydaisuke/LaMa-CoreML))
   - **License**: Apache License, Version 2.0 ([http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0))
 - **Monocular Depth Estimation Models**:
-  - **Apple Depth Pro / Depth Pro 2**: Apple Machine Learning Research Model License Agreement (Apple AMLR)
+  - **Apple Depth Pro / Depth Pro 2 (Small / Base / Large / H+ — `depthpro2-{s,b,l,h}_w4.mlpackage`, Multi-function `res_854x480` / `res_1280x720`)**: Apple Machine Learning Research Model License Agreement (Apple AMLR — Non-commercial / Research Purposes only; user-initiated on-demand download, not bundled)
   - **MoGe-2 (ViT-B / ViT-L Normal)**: Microsoft Research — MIT License
   - **Depth Anything 3 (`DA3Mono-Large`)**: ByteDance Seed — Apache License 2.0
   - **Depth Anything V2 (Small / Large)**: Small (Apache License 2.0), Large (CC-BY-NC-4.0)

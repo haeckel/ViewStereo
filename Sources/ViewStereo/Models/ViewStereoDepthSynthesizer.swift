@@ -76,6 +76,8 @@ public final class ViewStereoDepthSynthesizer: @unchecked Sendable {
     private func evictLLMIfNeeded(for engine: StudioDepthEngine) {
         let estimatedBytes: Int64
         switch engine {
+        case .depthPro2Huge:
+            estimatedBytes = 6_000 * 1024 * 1024
         case .depthPro2Large, .depthPro:
             estimatedBytes = 4_000 * 1024 * 1024
         case .depthPro2Base, .moge2ViTL, .depthAnythingV3Mono, .depthAnythingV2Large:

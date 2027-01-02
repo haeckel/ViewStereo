@@ -243,7 +243,7 @@ final class ViewStereoSettings: ObservableObject {
         } else {
             // 初回起動時はシリーズ他アプリに既に導入済みの高精度エンジンがあれば優先選択する
             let priorityOrder: [StudioDepthEngine] = [
-                .depthPro2Large, .depthPro2Base, .moge2ViTL, .depthPro,
+                .depthPro2Huge, .depthPro2Large, .depthPro2Base, .moge2ViTL, .depthPro,
                 .depthAnythingV3Mono, .depthAnythingV2Large, .moge2ViTB,
                 .depthPro2Small, .depthAnythingV2Small
             ]
