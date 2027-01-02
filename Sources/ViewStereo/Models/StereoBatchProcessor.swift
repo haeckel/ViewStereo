@@ -413,6 +413,22 @@ enum StereoBatchProcessor {
             cardConfig.rightMarginText = rec.rightMargin
         }
 
+        // View-Master リール展開シーンでキャプション・左マージンが空ならリール OCR からフォールバック補完する
+        if let vmOrigin = ViewMasterReelProcessor.origin(forExtractedURL: item.leftURL) {
+            let vmCaption = vmOrigin.sceneCaption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let vmTitle = vmOrigin.reelTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if cardConfig.bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !vmCaption.isEmpty {
+                    cardConfig.bottomCaption = vmCaption
+                } else if !vmTitle.isEmpty {
+                    cardConfig.bottomCaption = "\(vmTitle) — Scene \(vmOrigin.sceneNumber)"
+                }
+            }
+            if cardConfig.leftMarginText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !vmTitle.isEmpty {
+                cardConfig.leftMarginText = vmTitle
+            }
+        }
+
         if cardConfig.textMode == .bottomDigest {
             let digest = StereoCardDigestResolver.resolve(
                 language: cardConfig.digestLanguage,

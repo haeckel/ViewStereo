@@ -76,6 +76,7 @@ public struct ViewMasterReelOrigin: Codable, Equatable, Hashable, Sendable {
     public let sceneNumber: Int
     public let reelTitle: String?
     public let sceneCaption: String?
+    public let reelCenterMetadataText: String?
     public let isBackScanned: Bool
 
     public init(
@@ -86,6 +87,7 @@ public struct ViewMasterReelOrigin: Codable, Equatable, Hashable, Sendable {
         sceneNumber: Int,
         reelTitle: String? = nil,
         sceneCaption: String? = nil,
+        reelCenterMetadataText: String? = nil,
         isBackScanned: Bool = false
     ) {
         self.sourceURL = sourceURL
@@ -95,6 +97,7 @@ public struct ViewMasterReelOrigin: Codable, Equatable, Hashable, Sendable {
         self.sceneNumber = sceneNumber
         self.reelTitle = reelTitle
         self.sceneCaption = sceneCaption
+        self.reelCenterMetadataText = reelCenterMetadataText
         self.isBackScanned = isBackScanned
     }
 
@@ -179,8 +182,8 @@ public struct ViewMasterStereoPair: Sendable {
 /// View-Master リールの自動検出・14コマ切り出し・7ペア生成を行うプロセッサ
 public enum ViewMasterReelProcessor {
 
-    /// キャッシュ互換性管理用のアルゴリズムバージョン
-    public static let algorithmVersion: Int = 2
+    /// キャッシュ互換性管理用のアルゴリズムバージョン（v3: OCR 5行/140文字緩和・中央出版情報保持・特許ガード・ノッチ未検出フォールバック）
+    public static let algorithmVersion: Int = 3
 
     /// 非リール判定・検出結果・抽出URL逆引きのインメモリ高速キャッシュ
     private static let cacheLock = NSLock()
@@ -413,6 +416,7 @@ public enum ViewMasterReelProcessor {
                     sceneNumber: pairIdx + 1,
                     reelTitle: ocr?.reelTitle,
                     sceneCaption: ocr?.sceneCaptions[pairIdx + 1],
+                    reelCenterMetadataText: ocr?.reelCenterMetadataText,
                     isBackScanned: det.isBackScanned
                 )
                 registerOrigin(origin, for: outURL)
@@ -469,6 +473,7 @@ public enum ViewMasterReelProcessor {
                             sceneNumber: pair.index + 1,
                             reelTitle: ocr?.reelTitle,
                             sceneCaption: ocr?.sceneCaptions[pair.index + 1],
+                            reelCenterMetadataText: ocr?.reelCenterMetadataText,
                             isBackScanned: det.isBackScanned
                         )
                         registerOrigin(origin, for: outURL)
@@ -1841,6 +1846,17 @@ public enum ViewMasterReelProcessor {
     public struct ReelOCRMetadata: Codable, Equatable, Sendable {
         public let reelTitle: String?
         public let sceneCaptions: [Int: String]
+        public let reelCenterMetadataText: String?
+
+        public init(
+            reelTitle: String?,
+            sceneCaptions: [Int: String],
+            reelCenterMetadataText: String? = nil
+        ) {
+            self.reelTitle = reelTitle
+            self.sceneCaptions = sceneCaptions
+            self.reelCenterMetadataText = reelCenterMetadataText
+        }
     }
 
     private static func loadOCRMetadata(from url: URL) -> [Int: ReelOCRMetadata] {
@@ -1890,42 +1906,47 @@ public enum ViewMasterReelProcessor {
             return nil
         }
 
-        // 2. 中央タイトル OCR
+        // 2. 中央タイトル ＆ 出版メタデータ OCR
         let centerLines = runVisionTextRecognition(on: centerPatch)
         let reelTitle = extractReelTitle(from: centerLines)
+        let centerMeta = extractCenterMetadataText(from: centerLines)
 
         // 3. 7 セクター放射状キャプション OCR（Scene 1...7）
+        // ノッチ未検出時でも phaseAngle 基準の 7 送り穴角からフォールバック抽出する
         var captions: [Int: String] = [:]
-        if let notch = detection.notchAngle {
-            let patchW = max(96, min(320, Int((R * 0.40).rounded())))
-            let patchH = max(64, min(220, Int((R * 0.26).rounded())))
-            for k in 0..<7 {
-                // Scene 1 (k=0) はノッチ角、Scene 2..7 は反時計回りに -2*step14 刻み
-                let secAngle = notch - CGFloat(2 * k) * step14
-                let pos = CGPoint(
-                    x: detection.center.x + R * 0.44 * cos(secAngle),
-                    y: detection.center.y + R * 0.44 * sin(secAngle)
-                )
-                let rot = secAngle + CGFloat.pi / 2.0
-                if let patch = cropRotatedRect(
-                    from: image,
-                    center: pos,
-                    size: CGSize(width: patchW, height: patchH),
-                    angle: rot,
-                    mirrorHorizontal: detection.isBackScanned
-                ) {
-                    let lines = runVisionTextRecognition(on: patch)
-                    if let cap = cleanSceneCaption(lines: lines, sceneNumber: k + 1) {
-                        captions[k + 1] = cap
-                    }
+        let baseSectorAngle = detection.notchAngle ?? (detection.phaseAngle + step14)
+        let patchW = max(96, min(360, Int((R * 0.44).rounded())))
+        let patchH = max(64, min(260, Int((R * 0.30).rounded())))
+        for k in 0..<7 {
+            // Scene 1 (k=0) はノッチ角、Scene 2..7 は反時計回りに -2*step14 刻み
+            let secAngle = baseSectorAngle - CGFloat(2 * k) * step14
+            let pos = CGPoint(
+                x: detection.center.x + R * 0.44 * cos(secAngle),
+                y: detection.center.y + R * 0.44 * sin(secAngle)
+            )
+            let rot = secAngle + CGFloat.pi / 2.0
+            if let patch = cropRotatedRect(
+                from: image,
+                center: pos,
+                size: CGSize(width: patchW, height: patchH),
+                angle: rot,
+                mirrorHorizontal: detection.isBackScanned
+            ) {
+                let lines = runVisionTextRecognition(on: patch)
+                if let cap = cleanSceneCaption(lines: lines, sceneNumber: k + 1) {
+                    captions[k + 1] = cap
                 }
             }
         }
 
-        if reelTitle == nil && captions.isEmpty {
+        if reelTitle == nil && centerMeta == nil && captions.isEmpty {
             return nil
         }
-        return ReelOCRMetadata(reelTitle: reelTitle, sceneCaptions: captions)
+        return ReelOCRMetadata(
+            reelTitle: reelTitle,
+            sceneCaptions: captions,
+            reelCenterMetadataText: centerMeta
+        )
     }
 
     private static func hasReadableMountContrast(in image: CGImage) -> Bool {
@@ -1975,39 +1996,73 @@ public enum ViewMasterReelProcessor {
         }
     }
 
-    private static func extractReelTitle(from lines: [String]) -> String? {
+    /// 特許番号行（`U. S. PAT. 2,189,285`, `ENG. PAT.`, `CAN. PAT.`, `FOR. PATS. PEND.` 等）を判定する。
+    /// catalogNumber 誤爆防止のためスペース入り表記も正規表現で確実に除外する。
+    static func isPatentLine(_ line: String) -> Bool {
+        let up = line.uppercased()
+        let pattern = #"(?:U\.?\s*S\.?|ENG\.?|CAN\.?|FOR\.?|OTHER\s+FOR\.?)\s*PATS?\.?"#
+        return up.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    static func extractReelTitle(from lines: [String]) -> String? {
         let boilerplate = [
             "VIEW-MASTER", "VIEWMASTER", "STEREO REEL", "MADE IN", "UP FOR VIEWER",
-            "UP FOR PROJECTOR", "U.S. PAT", "ENG. PAT", "CAN. PAT", "OTHER FOR",
-            "TM REG", "T.M. REG", "MARCA REG", "PORTLAND", "COPYRIGHT", "SAWYER",
-            "ALL RIGHTS RESERVED", "FISHER-PRICE", "EAST AURORA", "NEW YORK"
+            "UP FOR PROJECTOR", "TM REG", "T.M. REG", "MARCA REG", "PORTLAND",
+            "COPYRIGHT", "SAWYER", "ALL RIGHTS RESERVED", "FISHER-PRICE",
+            "EAST AURORA", "NEW YORK"
         ]
         let filtered = lines.filter { line in
             let up = line.uppercased()
             if up.count < 3 { return false }
+            if isPatentLine(line) { return false }
             return !boilerplate.contains { up.contains($0) }
         }
         guard !filtered.isEmpty else { return nil }
-        let joined = filtered.prefix(2).joined(separator: " - ")
-        return String(joined.prefix(64))
+        let joined = filtered.prefix(3).joined(separator: " - ")
+        return String(joined.prefix(96))
     }
 
-    private static func cleanSceneCaption(lines: [String], sceneNumber: Int) -> String? {
+    /// 中央ディスクから Archival LLM 用の出版・著作権・型番テキストを抽出する（特許番号・挿入ガイドのみ除外）。
+    static func extractCenterMetadataText(from lines: [String]) -> String? {
+        let noise = [
+            "UP FOR VIEWER", "UP FOR PROJECTOR", "MADE IN", "TM REG", "T.M. REG",
+            "MARCA REG", "ALL RIGHTS RESERVED"
+        ]
         let filtered = lines.filter { line in
-            let up = line.uppercased()
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.count < 2 { return false }
+            if isPatentLine(trimmed) { return false }
+            let up = trimmed.uppercased()
+            return !noise.contains { up.contains($0) }
+        }
+        guard !filtered.isEmpty else { return nil }
+        let joined = filtered.joined(separator: " | ")
+        return String(joined.prefix(240))
+    }
+
+    static func cleanSceneCaption(lines: [String], sceneNumber: Int) -> String? {
+        let filtered = lines.filter { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return false }
+            if trimmed == "\(sceneNumber)" || trimmed == "\(sceneNumber)." || trimmed == "\(sceneNumber))" {
+                return false
+            }
+            if isPatentLine(trimmed) { return false }
+            let up = trimmed.uppercased()
             if up.contains("COPYRIGHT") || up.contains("ALL RIGHTS") || up.contains("©") { return false }
             if up.contains("VIEW-MASTER") || up.contains("UP FOR") { return false }
             return true
         }
         guard !filtered.isEmpty else { return nil }
-        var text = filtered.prefix(2).joined(separator: " ")
-        // 先頭のシーン番号重複を除去（例: "1 Sesame Street" -> "Sesame Street"）
-        let prefixNum = "\(sceneNumber) "
-        if text.hasPrefix(prefixNum) {
-            text = String(text.dropFirst(prefixNum.count))
+        var text = filtered.prefix(5).joined(separator: " ")
+        // 先頭のシーン番号重複を除去（例: "1 Sesame Street" / "1. Sesame Street" -> "Sesame Street"）
+        let prefixes = ["\(sceneNumber) ", "\(sceneNumber). ", "\(sceneNumber)) "]
+        for prefix in prefixes where text.hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+            break
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return nil }
-        return String(trimmed.prefix(48))
+        return String(trimmed.prefix(140))
     }
 }

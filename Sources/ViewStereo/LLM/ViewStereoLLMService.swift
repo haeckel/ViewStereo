@@ -257,11 +257,13 @@ final class ViewStereoLLMService: ObservableObject {
     ) -> ArchivalOCRInput {
         var effectiveTop = topCenter.trimmingCharacters(in: .whitespacesAndNewlines)
         var effectiveCaption = bottomCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+        var effectiveLeftMargin = leftMargin.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // View-Master リール展開シーンの場合はリール OCR（reelTitle / sceneCaption / sceneNumber）を組み込む
+        // View-Master リール展開シーンの場合はリール OCR（reelTitle / sceneCaption / reelCenterMetadataText / sceneNumber）を組み込む
         if let url = sourceURL, let origin = ViewMasterReelProcessor.origin(forExtractedURL: url) {
             let reelTitle = origin.reelTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let sceneCap = origin.sceneCaption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let centerMeta = origin.reelCenterMetadataText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let sceneTag = "View-Master Scene \(origin.sceneNumber)"
             if effectiveTop.isEmpty {
                 effectiveTop = reelTitle.isEmpty ? sceneTag : "\(reelTitle) — \(sceneTag)"
@@ -274,10 +276,13 @@ final class ViewStereoLLMService: ObservableObject {
                     effectiveCaption = reelTitle.isEmpty ? "\(stem) — \(sceneTag)" : "\(reelTitle) — \(sceneTag)"
                 }
             }
+            if effectiveLeftMargin.isEmpty && !centerMeta.isEmpty {
+                effectiveLeftMargin = centerMeta
+            }
         }
 
         return ArchivalOCRInput(
-            frontMarginLeft: leftMargin.trimmingCharacters(in: .whitespacesAndNewlines),
+            frontMarginLeft: effectiveLeftMargin,
             frontMarginRight: rightMargin.trimmingCharacters(in: .whitespacesAndNewlines),
             frontTopCenter: effectiveTop,
             frontCaption: effectiveCaption,

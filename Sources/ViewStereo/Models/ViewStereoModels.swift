@@ -833,14 +833,30 @@ final class ViewStereoViewModel: ObservableObject {
         let key = currentFolderItemKey()
         let cache = key.flatMap { archivalLLMMap[$0] }
         let overrideMeta = activeArchivalMetadataOverride ?? key.flatMap { folderSettingsMap[$0]?.archivalMetadataOverride }
+        var effectiveBottomCaption = cardBottomCaption
+        var effectiveLeftMargin = cardLeftMarginText
+        if let url = leftURL, let vmOrigin = ViewMasterReelProcessor.origin(forExtractedURL: url) {
+            let vmCaption = vmOrigin.sceneCaption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let vmTitle = vmOrigin.reelTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if effectiveBottomCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !vmCaption.isEmpty {
+                    effectiveBottomCaption = vmCaption
+                } else if !vmTitle.isEmpty {
+                    effectiveBottomCaption = "\(vmTitle) — Scene \(vmOrigin.sceneNumber)"
+                }
+            }
+            if effectiveLeftMargin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !vmTitle.isEmpty {
+                effectiveLeftMargin = vmTitle
+            }
+        }
         let digest = StereoCardDigestResolver.resolve(
             language: cardDigestLanguage,
             manualPrimary: cardDigestManualPrimary,
             manualSecondary: cardDigestManualSecondary,
             archivalMetadataOverride: overrideMeta,
             archivalLLMCache: cache,
-            frontBottomCaption: cardBottomCaption,
-            frontLeftMargin: cardLeftMarginText,
+            frontBottomCaption: effectiveBottomCaption,
+            frontLeftMargin: effectiveLeftMargin,
             useFilenameAsCaption: cardUseFilenameAsCaption,
             sourceFilename: effectiveFilename
         )
@@ -853,8 +869,8 @@ final class ViewStereoViewModel: ObservableObject {
             digestLanguage: cardDigestLanguage,
             digestPrimaryText: digest.primaryLine,
             digestSecondaryText: digest.secondaryLine,
-            bottomCaption: cardBottomCaption,
-            leftMarginText: cardLeftMarginText,
+            bottomCaption: effectiveBottomCaption,
+            leftMarginText: effectiveLeftMargin,
             rightMarginText: cardRightMarginText,
             useFilenameAsCaption: cardUseFilenameAsCaption,
             sourceFilename: effectiveFilename,

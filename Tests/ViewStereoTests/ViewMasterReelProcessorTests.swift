@@ -326,4 +326,41 @@ final class ViewMasterReelProcessorTests: XCTestCase {
             XCTAssertLessThan(dets[2].center.x, dets[3].center.x)
         }
     }
+
+    func testDR6OCRTextFilteringAndPatentGuard() {
+        let centerLines = [
+            "DR-6",
+            "VIEW-MASTER",
+            "STEREO-ENGINEERED",
+            "U. S. PAT. 2,189,285",
+            "ENG. PAT. 538,492",
+            "CAN. PAT. 406,893",
+            "FOR. PATS. PEND.",
+            "POSITIVE ALIGNMENT",
+            "COPYRIGHT 1954",
+            "SAWYER'S INC.",
+            "PORTLAND 7, OREGON"
+        ]
+        let title = ViewMasterReelProcessor.extractReelTitle(from: centerLines)
+        XCTAssertNotNil(title)
+        XCTAssertTrue(title?.contains("DR-6") == true)
+        XCTAssertTrue(title?.contains("STEREO-ENGINEERED") == true)
+        XCTAssertFalse(title?.contains("2,189,285") == true, "スペース入り米国特許番号がタイトルに混入しないこと")
+
+        let meta = ViewMasterReelProcessor.extractCenterMetadataText(from: centerLines)
+        XCTAssertNotNil(meta)
+        XCTAssertTrue(meta?.contains("COPYRIGHT 1954") == true, "著作権年が保持されること")
+        XCTAssertTrue(meta?.contains("SAWYER'S INC.") == true, "出版社名が保持されること")
+        XCTAssertFalse(meta?.contains("2,189,285") == true, "特許番号がメタデータに混入しないこと")
+
+        let fourLineCaption = [
+            "1",
+            "FILM SPACING,",
+            "REGISTRATION AND",
+            "MOVEMENT IN",
+            "THE CAMERA...."
+        ]
+        let cleaned = ViewMasterReelProcessor.cleanSceneCaption(lines: fourLineCaption, sceneNumber: 1)
+        XCTAssertEqual(cleaned, "FILM SPACING, REGISTRATION AND MOVEMENT IN THE CAMERA....")
+    }
 }
